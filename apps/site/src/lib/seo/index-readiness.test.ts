@@ -3,7 +3,7 @@ import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import { assertIndexingResponse, projectRobotsAllows } from './index-readiness.ts';
 import { inspectSitemap } from './output-gate.ts';
-import { createPageDescriptor, serializePageDescriptor } from './page.ts';
+import { createPageDescriptor, indexPolicy, serializePageDescriptor } from './page.ts';
 const origin = 'https://example.test';
 const page = createPageDescriptor({
   path: '/',
@@ -37,6 +37,16 @@ test('public product and article images are crawlable while API data stays disal
     '/login/',
   ])
     assert.equal(projectRobotsAllows(actual, path), false, path);
+});
+
+test('only the three indexed account entry URLs can be crawled to read noindex', async () => {
+  const actual = await readFile(new URL('../../../public/robots.txt', import.meta.url), 'utf8');
+  for (const path of ['/admin', '/login', '/register']) {
+    assert.equal(projectRobotsAllows(actual, path), true, path);
+    assert.equal(indexPolicy(path), 'noindex,nofollow', path);
+    assert.equal(projectRobotsAllows(actual, `${path}/`), false, path);
+    assert.equal(projectRobotsAllows(actual, `${path}/details`), false, path);
+  }
 });
 test('actual initial HTML, self canonical and public crawl policy pass together', async () => {
   assert.equal((await check()).canonicalUrl, `${origin}/`);

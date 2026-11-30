@@ -1,5 +1,17 @@
 # 07 海外静态分发：与上海后端分开验证
 
+## 2026-11-30，美国文件传输及浏览器对照
+
+| 同一次官网发布的文件 | 洛杉矶完整 GET | 弗吉尼亚海滩完整 GET |
+| --- | ---: | ---: |
+| 耳机目录 HTML | 1.377 秒 | 1.220 秒 |
+| 约 60 KB 的目录 CSS | 1.304 秒 | 1.223 秒 |
+| 约 182 KB 的客户端 JS | 1.947 秒 | 1.613 秒 |
+
+两个美国节点都实际下载了这三个文件，状态均为 200。以上为独立 GET 的读数，各资源在浏览器里可以重叠加载。Google PageSpeed API 本次返回 429，未得到新的美国整页指标。 [HTML](https://api.globalping.io/v1/measurements/2AzetVCQ9AMKLvW1B00021b2E) · [CSS](https://api.globalping.io/v1/measurements/2YrCYdoGiuhkAs1II00021b2E) · [JS](https://api.globalping.io/v1/measurements/2PwW5TYTgi6SqtaAR00021b2E)
+
+另在本机用手机浏览器尺寸做对照。每页四次，从空浏览器缓存交替访问，先用官网资源，再从本地送出同一份 JS 和 CSS，以模拟很快的静态文件返回。目录首次内容显示的中间值由 478 毫秒降至 274 毫秒，商品页由 480 毫秒降至 246 毫秒。目录最大元素显示为 698 → 710 毫秒，商品页为 608 → 554 毫秒。两页最大的首屏元素都是图片，样本很少，暂时不能把 LCP 的变化归因于 CSS 或 JS。继续按独立子域的小范围试验判断实际冷、热缓存收益。 [Google 实际访客指标](https://web.dev/articles/vitals) · [Google 多地区站点说明](https://developers.google.com/search/docs/specialty/international/managing-multi-regional-sites)
+
 ## 2026-11-27 恢复海外试验
 
 先用一个独立测试入口验证腾讯 EdgeOne 的海外节点对公开静态文件的效果。先选一份现有 `/_astro/` 下带内容哈希的 CSS、一份 JavaScript。在腾讯控制台查账号是否已有可用站点、覆盖区域、计费和证书范围。可以使用现有额度后，再用独立子域与 CloudBase 源站连接。测试入口只供这批资源，正式页面继续由官网主域提供。上海 API、数据库和 Blog 在现有位置提供响应。

@@ -1,10 +1,13 @@
 # Diversity Innovations Limited — supplychainsai.com
-# Auth, admin, and form-result pages are private: keep them out of the index.
+# The exact account entry pages declare noindex. Crawlers must be able to read it.
 User-agent: *
 Allow: /
 Disallow: /admin
+Allow: /admin$
 Disallow: /login
+Allow: /login$
 Disallow: /register
+Allow: /register$
 Disallow: /account
 Disallow: /reset
 Disallow: /oem_submit_result

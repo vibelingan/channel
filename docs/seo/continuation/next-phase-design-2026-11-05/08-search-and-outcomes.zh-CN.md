@@ -1,5 +1,28 @@
 # 08 搜索平台与实际业务效果
 
+## 11 月 30 日，复查 Bing、Google 和官网
+
+在已有的 Chrome 重新登录 Bing，Site Explorer 显示 156 个已收录、0 个错误、10 条警告、191 个排除。展开目录后，读取到下列十个地址，并对每个地址向官网发出 GET。
+
+| 地址 | Bing 抓取记录 | 官网现状与处理 |
+| --- | --- | --- |
+| `/login` | 被 robots.txt 阻止，索引检查显示已收录 | 200，HTML 已有 `noindex,nofollow` |
+| `/register` | 被 robots.txt 阻止，索引检查显示已收录 | 200，HTML 已有 `noindex,nofollow` |
+| `/admin` | 被 robots.txt 阻止，索引检查显示已收录 | 200，HTML 已有 `noindex,nofollow` |
+| `/teardown-lab` | 11 月 21 日 404 | 404，旧内容已按发布配置隐藏 |
+| `/teardown-lab/lofree-flow-2-keyboard` | 9 月 28 日 404 | 404，旧内容已按发布配置隐藏 |
+| `/teardown-lab/oladance-ows-pro` | 9 月 27 日 404 | 404，旧内容已按发布配置隐藏 |
+| `/teardown-lab/clicbot-modular-robot` | 10 月 30 日 404 | 404，旧内容已按发布配置隐藏 |
+| `/blue-ocean/lumicogni-desktop-ai-hologram` | 10 月 16 日 404 | 404，旧内容已按发布配置隐藏 |
+| `/blue-ocean` | 9 月 20 日 404 | 404，旧内容已按发布配置隐藏 |
+| `/blog` | 11 月 4 日 404 | 308 到 `/blog/`，目标 200 |
+
+代码为前三个入口增加精确的抓取例外，让搜索引擎能读到已有的 `noindex`。带尾斜杠及更深的路径仍然受原有抓取规则限制，登录鉴权由原有应用及 API 执行。回归先确认旧规则挡住 `/admin`，再验证新规则、索引检查、公开页面清单及 IndexNow，共 24 项通过。部署后还要验证生产 `robots.txt` 和三页的 `noindex`，待 Bing 重抓后查看索引状态。另一次公开商品图片说明检查仍为 27 张图、0 张缺少 `alt` 属性。 [Bing 站点浏览器](https://www.bing.com/webmasters/siteexplorer?siteUrl=https%3A%2F%2Fsupplychainsai.com%2F) · [Bing 的永久移除说明](https://www.bing.com/webmasters/help?topicid=37c07477)
+
+Google 网页索引报告截至 11 月 27 日，已收录 560 个地址，未收录约 1,030 个。五个历史 4xx 条目的验证仍在进行。10 月 14 日至 11 月 27 日的网页搜索数据为 123 次展示、3 次点击。手机与桌面的真实访客速度报告截至 11 月 28 日仍缺样本。 [Google 网页索引](https://search.google.com/search-console/index?resource_id=https%3A%2F%2Fsupplychainsai.com%2F)
+
+CloudBase 网关显示，`www` 使用 `seo-canonical-redirect`，裸域同时接受 HTTP 和 HTTPS。带参数的裸域 HTTP 与 HTTPS GET 都返回 200，正文摘要一致，页面声明 HTTPS 目录为正式版。带 `www` 的 HTTP 返回 301 并保留路径和参数。测试子域仍返回 NXDOMAIN。当前环境凭证可以读取网关，DNSPod 拒绝了记录读取，证书接口没有接受凭证。 [Google 转址说明](https://developers.google.com/search/docs/crawling-indexing/301-redirects)
+
 ## 11 月 27 日，官网复核与未完事项
 
 正式网站的总地图、商品及公开页面地图、Blog 地图分别读到 HTTP 200。总地图包含两个子地图。静态地图 580 个地址，目前没有 `lastmod`。Blog 地图 5 个地址，其中 4 个带更新时间。网站地图列出官网提供的页面，搜索平台的入库进度以各自控制台为准。
