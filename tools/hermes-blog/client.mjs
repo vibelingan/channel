@@ -102,6 +102,11 @@ export function createBlogToolClient(config, { request = fetchFully, pause = del
       if (attempt < 2) await pause(250 * (attempt + 1));
     }
     if (!response) throw new BlogToolError('保存结果尚未确认。请保留同一个请求号和正文后再重试。');
+    if (response.status === 401 || response.status === 403)
+      throw new BlogToolError(
+        `网站拒绝了正式草稿工具的身份凭证或权限（HTTP ${response.status}）。请保留原文档编号，由发布机维护者核对连接。`,
+        response.status,
+      );
     if (![200, 201].includes(response.status))
       throw new BlogToolError(
         `网站拒绝了草稿请求（HTTP ${response.status}）。请检查凭证、内容或额度，不要换请求号重试。`,

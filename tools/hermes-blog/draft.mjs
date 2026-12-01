@@ -19,6 +19,11 @@ export async function saveKbDocument(client, binding, source) {
   const current = await client.getPublication(operationId);
   const sourceHash = kbSourceHash(input);
   if (current.sourceHash === sourceHash) return client.getImport(operationId);
+  if (input.slug === `vibekb-${source.documentId}`)
+    throw new BlogToolError(
+      '请保留网站草稿原有的作者和网址，补齐来源字段后再用同一文档编号同步正文。',
+      409,
+    );
   if (!current.canPublish)
     throw new BlogToolError('网站后台已有人修改这篇草稿，已保留人工修改，未用知识库正文覆盖。');
   const requestId = `draft-sync:${createHash('sha256')

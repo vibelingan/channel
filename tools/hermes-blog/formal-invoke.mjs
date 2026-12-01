@@ -109,6 +109,9 @@ try {
       ok: false,
       state: 'operation-unconfirmed',
       ...(error instanceof BlogToolError && error.receipt ? error.receipt : {}),
+      ...(error instanceof BlogToolError && Number.isInteger(error.status)
+        ? { httpStatus: error.status }
+        : {}),
       message:
         error instanceof BlogToolError
           ? error.message

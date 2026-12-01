@@ -71,6 +71,26 @@ test('invalid replies never become editable draft links; permanent failures are 
   );
   assert.equal(count, 1);
 });
+test('the official client sends Bearer and reports a rejected credential without diagnosing site setup', async () => {
+  let count = 0;
+  const client = createBlogToolClient(config, {
+    request: async (_method, _url, options) => {
+      count++;
+      assert.equal(options.headers.authorization, `Bearer ${config.credential}`);
+      return {
+        status: 401,
+        body: Buffer.from(
+          JSON.stringify({ error: { message: 'Draft integration is unavailable.' } }),
+        ),
+      };
+    },
+  });
+  await assert.rejects(client.createDraft(input), {
+    status: 401,
+    message: /网站拒绝了正式草稿工具的身份凭证/,
+  });
+  assert.equal(count, 1);
+});
 test('an isolated content task cannot create a second draft by changing its key', async () => {
   let count = 0;
   const client = createBlogToolClient(

@@ -17,6 +17,11 @@ WORKSPACE = 2
 SOURCE_PREFIX = "channel-blog-source-v1\n"
 MAX_BYTES = 256000
 FIELDS = {"title", "slug", "excerpt", "authorName", "seoTitle", "seoDescription", "format", "body"}
+LEGACY_FIELDS = {"SEO title": "seoTitle", "Intro": "excerpt", "Author": "authorName", "Slug": "slug"}
+
+
+class ArticleFormatError(ValueError):
+    """Safe feedback for a known source validation failure."""
 
 
 def private_json(path):
@@ -95,57 +100,74 @@ class KnowledgeBase:
 
 def validate_article(value):
     if not isinstance(value, dict) or set(value) - FIELDS or value.get("format") != "markdown":
-        raise ValueError("只接收网站 Markdown 草稿")
+        raise ArticleFormatError("只接收网站 Markdown 草稿")
     limits = {"title": 200, "slug": 120, "excerpt": 500, "authorName": 120,
               "seoTitle": 200, "seoDescription": 320, "body": 131072}
     for name, limit in limits.items():
         if name in value and (not isinstance(value[name], str) or len(value[name]) > limit):
-            raise ValueError("文章字段格式不正确")
+            raise ArticleFormatError("文章字段格式不正确")
     if not value.get("title", "").strip() or not value.get("body", "").strip():
-        raise ValueError("文章标题或正文缺失")
+        raise ArticleFormatError("文章标题或正文缺失")
     if not re.fullmatch(r"[a-z0-9]+(?:-[a-z0-9]+)*", value.get("slug", "")):
-        raise ValueError("文章需要稳定的英文网址名")
+        raise ArticleFormatError("文章需要稳定的英文网址名")
     if value.get("authorName") not in ("Diversity Technology Limited", "SupplyChainsAI"):
-        raise ValueError("文章作者与企业绑定不符")
+        raise ArticleFormatError("文章作者与企业绑定不符")
     return dict(value)
 
 
-def parse_document(document):
+def parse_document(document, *, plain_draft=False):
     if document.get("workspace_id") != WORKSPACE:
         raise ValueError("文章不在 diversity 工作区，未提交网站")
     content = document.get("content", "")
+    title = document.get("title")
+    if not isinstance(content, str) or not isinstance(title, str):
+        raise ArticleFormatError("知识库文章需要文字标题和 Markdown 正文")
     try:
         envelope = json.loads(content.removeprefix(SOURCE_PREFIX))
     except ValueError:
         envelope = None
-    if isinstance(envelope, dict):
-        if set(envelope) != {"channelBlogSource", "siteId", "article"} or envelope["channelBlogSource"] != 1 or envelope["siteId"] != SITE:
-            raise ValueError("知识库文章格式与站点不符")
+    if isinstance(envelope, dict) or content.startswith(SOURCE_PREFIX):
+        if (not isinstance(envelope, dict) or set(envelope) != {"channelBlogSource", "siteId", "article"}
+                or envelope["channelBlogSource"] != 1 or envelope["siteId"] != SITE):
+            raise ArticleFormatError("知识库文章格式与站点不符")
         article = validate_article(envelope["article"])
     else:
         # Existing document 201 uses a title followed by explicit metadata, then H2正文.
         parts = content.split("\n## ", 1)
-        if len(parts) != 2:
-            raise ValueError("现有文章缺少明确的正文起点")
         lines = parts[0].splitlines()
-        if not lines or lines[0] != "# " + document.get("title", ""):
-            raise ValueError("文章标题与知识库记录不一致")
-        labels = {"SEO title": "seoTitle", "Intro": "excerpt", "Author": "authorName", "Slug": "slug"}
-        article = {"title": document["title"], "format": "markdown", "body": "## " + parts[1]}
+        if plain_draft and not any(line.partition(":")[0] in LEGACY_FIELDS for line in lines[1:]):
+            return plain_markdown_draft(document_id(document.get("id")), title, content)
+        if len(parts) != 2:
+            raise ArticleFormatError("现有文章缺少明确的正文起点")
+        if not lines or lines[0] != "# " + title:
+            raise ArticleFormatError("文章标题与知识库记录不一致")
+        article = {"title": title, "format": "markdown", "body": "## " + parts[1]}
         for line in lines[1:]:
             if not line.strip():
                 continue
             name, separator, value = line.partition(":")
-            field = labels.get(name)
+            field = LEGACY_FIELDS.get(name)
             if not separator or not field or field in article:
-                raise ValueError("文章元数据需要整理，未猜测或改写正文")
+                raise ArticleFormatError("文章元数据需要整理，未猜测或改写正文")
             article[field] = value.strip()
         if len(article.get("excerpt", "")) <= 320:
             article["seoDescription"] = article.get("excerpt", "")
         article = validate_article(article)
-    if article["title"] != document.get("title"):
-        raise ValueError("文章内容与知识库标题不一致")
+    if article["title"] != title:
+        raise ArticleFormatError("文章内容与知识库标题不一致")
     return article
+
+
+def plain_markdown_draft(ident, title, content):
+    first, _, rest = content.partition("\n")
+    if first.startswith("# "):
+        if first.rstrip() != "# " + title:
+            raise ArticleFormatError("文章标题与知识库记录不一致")
+        content = re.sub(r"\A(?:[ \t]*\r?\n)+", "", rest)
+    return validate_article({
+        "title": title, "format": "markdown", "body": content,
+        "authorName": "SupplyChainsAI", "slug": f"vibekb-{ident}",
+    })
 
 
 def document_id(value):
@@ -154,11 +176,16 @@ def document_id(value):
     return value
 
 
-def fetch_document(kb, value):
+def read_document(kb, value):
     ident = document_id(value)
     document = kb.call("get_document", {"document_id": ident})
     if document.get("id") != ident:
         raise ValueError("知识库返回了不同文档")
+    return document
+
+
+def fetch_document(kb, value):
+    document = read_document(kb, value)
     parse_document(document)
     return document
 
@@ -256,7 +283,12 @@ def invoke(config, operation, payload, kb=None, execute=run_json):
         raise ValueError("草稿任务字段不正确")
     kb = kb or connect_kb(config)
     ident = save_source(kb, payload["article"]) if operation == "save" else document_id(payload["documentId"])
-    document = fetch_document(kb, ident)
+    document = read_document(kb, ident)
+    try:
+        article = parse_document(document, plain_draft=True)
+    except ArticleFormatError as error:
+        return {"ok": False, "documentId": ident, "workspaceId": WORKSPACE,
+                "status": "article-format-invalid", "message": str(error)}
     if config["role"] == "content":
         try:
             result = execute(["/usr/bin/ssh", "-F", config["sshConfig"], "-o", "BatchMode=yes",
@@ -268,7 +300,7 @@ def invoke(config, operation, payload, kb=None, execute=run_json):
     else:
         result = execute([config["python"], config["lockedInvoke"], "--node", config["node"],
                           "--bundle", config["invokeBundle"], "--credential", config["credentialFile"]],
-                         {"documentId": ident, "workspaceId": str(WORKSPACE), "article": parse_document(document)})
+                         {"documentId": ident, "workspaceId": str(WORKSPACE), "article": article})
     if result.get("ok") is False: return {**result, "documentId": ident, "workspaceId": WORKSPACE}
     if (result.get("state") != "ready" or not re.fullmatch(r"article-[a-f0-9]{64}", result.get("articleId", ""))
             or result.get("editUrl") != "https://supplychainsai.com/admin/?section=articles&article=" + result["articleId"]):

@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { BlogToolError } from './client.mjs';
+import { saveKbDocument } from './draft.mjs';
 import { kbDraftRequest } from './kb-draft.mjs';
 const binding = {
   siteId: 'supplychainsai.com',
@@ -40,4 +42,21 @@ test('workspace and site binding cannot come from a model or another customer do
   ])
     assert.throws(() => kbDraftRequest(binding, input));
   assert.throws(() => kbDraftRequest({ ...binding, siteId: 'other.example' }, source));
+});
+
+test('an adapted Markdown draft cannot replace previously registered article metadata', async () => {
+  const client = {
+    createDraft: async () => {
+      throw new BlogToolError('Existing draft', 409);
+    },
+    getPublication: async () => ({ sourceHash: 'different-source', canPublish: true }),
+    syncSource: () => assert.fail('must not replace the existing draft with default metadata'),
+  };
+  await assert.rejects(
+    saveKbDocument(client, binding, {
+      ...source,
+      article: { ...source.article, slug: 'vibekb-42', authorName: 'SupplyChainsAI' },
+    }),
+    /保留网站草稿原有的作者和网址/,
+  );
 });

@@ -121,6 +121,61 @@ class RelayTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             relay.parse_document(doc)
 
+    def test_plain_markdown_draft_uses_the_existing_document_and_preserves_the_intro(self):
+        title = "一封公开感谢信"
+        body = "正文开场，保留在第一个小标题之前。\n\n---\n\n## 原小标题\n\n[原链接](https://example.com)\n"
+        self.kb.documents[343] = {
+            "id": 343, "workspace_id": 2, "title": title, "content": f"# {title}\n\n{body}"
+        }
+        publisher = {
+            "siteId": relay.SITE, "workspaceId": 2, "role": "publisher",
+            "python": "/usr/bin/python3", "lockedInvoke": "/private/lock.py", "node": "/usr/bin/node",
+            "invokeBundle": "/private/bundle.mjs", "credentialFile": "/private/config",
+        }
+        content = {
+            "siteId": relay.SITE, "workspaceId": 2, "role": "content",
+            "sshConfig": "/private/ssh", "sshHost": "publisher",
+        }
+        article_id = "article-" + "a" * 64
+        calls = []
+
+        def save(command, payload):
+            calls.append((command, payload))
+            return {"state": "ready", "articleId": article_id,
+                    "editUrl": "https://supplychainsai.com/admin/?section=articles&article=" + article_id}
+
+        def handoff(command, payload):
+            self.assertEqual(command[-1], "channel-blog-submit")
+            self.assertEqual(payload, {"documentId": 343})
+            return relay.invoke(publisher, "submit", payload, kb=self.kb, execute=save)
+
+        result = relay.invoke(content, "submit", {"documentId": 343}, kb=self.kb, execute=handoff)
+        self.assertEqual(result["documentId"], 343)
+        self.assertEqual(self.kb.adds, 0)
+        command, payload = calls[0]
+        self.assertNotIn("--publication", command)
+        self.assertEqual(payload, {"documentId": 343, "workspaceId": "2", "article": {
+            "title": title, "format": "markdown", "authorName": "SupplyChainsAI",
+            "slug": "vibekb-343", "body": body,
+        }})
+        self.kb.documents[343].update(title="修订标题", content=body)
+        relay.invoke(content, "submit", {"documentId": 343}, kb=self.kb, execute=handoff)
+        self.assertEqual(calls[1][1]["article"]["slug"], calls[0][1]["article"]["slug"])
+        self.assertEqual(calls[1][1]["article"]["body"], body)
+
+    def test_invalid_source_reports_the_format_problem_and_keeps_the_document_id(self):
+        content = {"siteId": relay.SITE, "workspaceId": 2, "role": "content"}
+        self.kb.documents[343] = {
+            "id": 343, "workspace_id": 2, "title": "Original title",
+            "content": "# Different title\n\nThis should not be sent.",
+        }
+        result = relay.invoke(content, "submit", {"documentId": 343}, kb=self.kb,
+                              execute=lambda *args: self.fail("invalid article must not be sent"))
+        self.assertEqual(result["documentId"], 343)
+        self.assertFalse(result["ok"])
+        self.assertEqual(result["status"], "article-format-invalid")
+        self.assertIn("标题", result["message"])
+
     def test_publication_handoff_keeps_author_source_and_fixed_command(self):
         ident = relay.save_source(self.kb, {**ARTICLE, "authorName": "SupplyChainsAI"})
         config = {"siteId": relay.SITE, "workspaceId": 2, "role": "content", "sshConfig": "/private/ssh", "sshHost": "publisher"}
