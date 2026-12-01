@@ -1,12 +1,12 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { journalDummyDelivery } from './release-drill/journal.mjs';
-import { component, memoryStore, policy, runner } from './release-state-fixtures.mjs';
+import { clock, component, memoryStore, policy, runner } from './release-state-fixtures.mjs';
 import { createReleaseCoordinator } from './release/state.mjs';
 
 async function setup() {
   const store = memoryStore();
-  const coordinator = createReleaseCoordinator({ store, policy });
+  const coordinator = createReleaseCoordinator({ store, policy, clock: clock().now });
   await journalDummyDelivery({
     coordinator,
     owner: runner('A'),
