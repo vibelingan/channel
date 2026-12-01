@@ -250,10 +250,11 @@ test('public pages keep dedicated SEO metadata within review limits', async () =
       title: 'seoTitle',
       description: 'seoDescription',
     }),
-    assertLayoutBindings('../pages/ai-gadgets.astro', {
-      title: 'seoTitle',
-      description: 'seoDescription',
-    }),
+    assertLayoutBindings(
+      '../pages/ai-gadgets.astro',
+      { title: 'seoTitle', description: 'seoDescription' },
+      'DocumentLayout',
+    ),
     assertLayoutBindings('../pages/toys.astro', {
       title: 'seoTitle',
       description: 'seoDescription',
