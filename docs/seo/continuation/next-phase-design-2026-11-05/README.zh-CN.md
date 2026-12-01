@@ -1,5 +1,7 @@
 # 下一阶段 SEO：分模块技术设计与执行入口
 
+> 2026-12-01 首批交付：[搜索线索工具与页面性能实施](LEADS-AND-SPEED-EXECUTION-2026-12-01.zh-CN.md)。
+
 > 2026-11-30 复查：见[内容增长与速度执行方案](GROWTH-AND-SPEED-2026-11-30.zh-CN.md)，含正常网络 Chrome 基线、Lighthouse、压缩实测和 30% 提速验收。
 
 > 2026-11-20复查：46 分钟交付的阶段耗时、生产归档扫描、Google 988 个排除地址和 Alibaba 图片对照见[11 月 20 日复查](RELEASE-PACKAGE-SEARCH-2026-11-20.zh-CN.md)。
