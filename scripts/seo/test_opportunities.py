@@ -9,17 +9,23 @@ SCRIPT = Path(__file__).resolve().parents[1] / "seo-opportunities.py"
 
 
 class SearchOpportunitiesTest(unittest.TestCase):
-    def report(self, query_rows, page_rows):
+    def report(self, query_rows, page_rows, *, query_pages=None):
         with tempfile.TemporaryDirectory() as directory:
             queries = Path(directory) / "Queries.csv"
             pages = Path(directory) / "Pages.csv"
-            queries.write_text("Top queries,Clicks,Impressions,CTR,Position\n" + query_rows)
-            pages.write_text("Top pages,Clicks,Impressions,CTR,Position\n" + page_rows)
-            return subprocess.run(
-                [sys.executable, str(SCRIPT), "--start", "2026-11-01", "--end",
-                 "2026-11-28", "--queries", str(queries), "--pages", str(pages)],
-                capture_output=True, encoding="utf-8",
-            )
+            command = [
+                sys.executable, str(SCRIPT), "--start", "2026-11-01", "--end",
+                "2026-11-28",
+            ]
+            if query_rows is not None and page_rows is not None:
+                queries.write_text("Top queries,Clicks,Impressions,CTR,Position\n" + query_rows)
+                pages.write_text("Top pages,Clicks,Impressions,CTR,Position\n" + page_rows)
+                command.extend(["--queries", str(queries), "--pages", str(pages)])
+            if query_pages is not None:
+                pairs = Path(directory) / "query-pages.json"
+                pairs.write_text(json.dumps(query_pages))
+                command.extend(["--query-pages", str(pairs)])
+            return subprocess.run(command, capture_output=True, encoding="utf-8")
 
     def test_separates_rank_and_snippet_work_and_preserves_small_samples(self):
         result = self.report(
@@ -40,6 +46,38 @@ class SearchOpportunitiesTest(unittest.TestCase):
         bad = self.report("typo,10,2,500%,9\n", "")
         self.assertNotEqual(bad.returncode, 0)
         self.assertEqual(bad.stdout, "")
+
+
+    def test_keeps_search_console_query_page_pairs_separate_from_totals(self):
+        result = self.report(None, None, query_pages={
+            "responseAggregationType": "byPage",
+            "rows": [
+                {"keys": ["oem headset", "https://supplychainsai.com/headphones/"],
+                 "clicks": 0, "impressions": 18, "position": 21},
+                {"keys": ["oem headset", "https://supplychainsai.com/blog/headsets/"],
+                 "clicks": 0, "impressions": 6, "position": 6.5},
+            ],
+        })
+        self.assertEqual(result.returncode, 0, result.stderr)
+        report = json.loads(result.stdout)
+        self.assertNotIn("queries", report)
+        pairs = report["query_pages"]
+        self.assertEqual(pairs["rows_in_export"], 2)
+        self.assertEqual(pairs["improve_rank"][0]["query"], "oem headset")
+        self.assertEqual(pairs["review_result"][0]["url"], "https://supplychainsai.com/blog/headsets/")
+
+    def test_rejects_reversed_dimensions_and_foreign_site(self):
+        for keys in [
+            ["https://supplychainsai.com/headphones/", "oem headset"],
+            ["oem headset", "https://other.example/headphones/"],
+        ]:
+            with self.subTest(keys=keys):
+                result = self.report("", "", query_pages={
+                    "responseAggregationType": "byPage",
+                    "rows": [{"keys": keys, "clicks": 0, "impressions": 18, "position": 21}],
+                })
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("query and page", result.stderr)
 
 
 if __name__ == "__main__":
