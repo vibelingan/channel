@@ -1,5 +1,7 @@
 # 下一阶段 SEO：分模块技术设计与执行入口
 
+> [买家意图与 Blog 选题设计](BLOG-BUYER-INTENTS.zh-CN.md)，含官网已发布文章、首批内链和 sitemap 验收。
+>
 > 2026-12-01 首批交付：[搜索线索工具与页面性能实施](LEADS-AND-SPEED-EXECUTION-2026-12-01.zh-CN.md)。
 
 > 2026-11-30 复查：见[内容增长与速度执行方案](GROWTH-AND-SPEED-2026-11-30.zh-CN.md)，含正常网络 Chrome 基线、Lighthouse、压缩实测和 30% 提速验收。
