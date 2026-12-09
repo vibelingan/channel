@@ -1,5 +1,19 @@
 # 08 搜索平台与实际业务效果
 
+## 12 月 9 日，官网地图、搜索数据与提速复查
+
+[官网总地图](https://supplychainsai.com/sitemap-index.xml) 和两份子地图均可读取。静态地图列出 580 个地址。Blog 地图列出首页和 9 篇已发布文章，两份地图没有重复网址。9 篇文章均带真实修改日期。静态地图中没有修改日期，验收用的 528 件商品快照也没有公开版本变更时间。商品地图随公开商品网页交付更新。现有代码只在有真实公开版本时间时输出 `lastmod`，即给搜索引擎看的最后修改日期。下一次实际商品变更时应同时验收网页、日期和地图。若日期仍缺失，追查商品发布记录怎样传到地图。[静态地图](https://supplychainsai.com/sitemap-0.xml) · [Blog 地图](https://supplychainsai.com/blog/sitemap.xml)
+
+Google 继续读取 `robots.txt` 公布的总地图。已有 Search Console 提交记录，旧的 Google sitemap 通知接口已退役。Bing 另有 IndexNow，可通知新增、更新或撤下的具体网址。仓库的 `scripts/indexnow.mjs` 已能比较两份地图，通过五项针对性测试。当前尚无官网验证文件、定时运行及 Bing 接收回执的验收记录。启用前应以一篇实际发布的文章和一件实际更新的商品验证，观察同一变更重跑时是否只通知一次。Google 收录以网址检查为准，Bing 通知以接收回执为准。[Google 地图说明](https://developers.google.com/search/docs/crawling-indexing/sitemaps/build-sitemap) · [Google 旧通知接口退役说明](https://developers.google.com/search/blog/2023/06/sitemaps-lastmod-ping) · [Bing 提交通知](https://www.bing.com/webmasters/help/URL-Submission-62f2860b)
+
+本轮没有读到更新的搜索平台报表。最近可核对的 Google 读数截至 11 月 27 日，10 月 14 日起共 123 次展示、3 次点击，点击率约 2.4%。同一份较早的原始导出中，10 月 22 日至 11 月 4 日为 29 次展示、2 次点击，11 月 5 日至 18 日为 63 次展示、1 次点击。早期曝光增加，点击样本仍小。较早导出中的耳机目录和 AI 商品目录各 17 次展示、0 点击，平均位置分别为 19.0 和 55.35。这支持优先复核耳机目录对应的采购词。五条历史 4xx、视频是否被收录、Core Web Vitals 的访客数据，以及 Bing 警告的新进度，均以日后读到的新报表为准。官网独立工厂观看页本轮返回 200，网页可读。
+
+从 Search Console 导出搜索词和网址一起出现的数据，记录日期、展示、点击、平均位置。用 `scripts/seo-opportunities.py` 读取。它也能分别读取关键词和网页的 CSV，但两张表不能推导出哪个词匹配了哪个页。把 GEO 买家问题拿来找候选意图。比如实际耳机采购词若把买家带到泛目录，而目录排名靠后，先核对现有耳机目录和 OEM 服务页入口能否满足需求。排名已靠前且展示足够的词，再逐个核对搜索结果的标题和意图。文章正文和现有网址按本轮要求保留。[买家意图安排](BLOG-BUYER-INTENTS.zh-CN.md) · [Google 搜索数据接口](https://developers.google.com/webmaster-tools/v1/searchanalytics/query)
+
+线上 AI 商品目录仍使用 60,278 字节的目录样式，原公共样式为 102,102 字节。两版对照用的是同一商品数据。浏览器验过 12 个商品入口与询盘入口。本轮另用发布候选包、本机 Chrome、390 像素移动视口对首页和 AI 目录各测五组，交替延后一个 67,227 字节的校验脚本约 300 毫秒。延后组两页都能在脚本读完前显示内容，首批内容显示中位数首页为 52→52 毫秒，AI 目录为 36→24 毫秒。这些是本机诊断值。下一批先验静态压缩和首图请求等待，脚本拆分按筛选与询盘点击的实际响应来决定。核心内容显示时间降低 30% 仍待同条件的整页验收。[已发布的样式和对照过程](LEADS-AND-SPEED-EXECUTION-2026-12-01.zh-CN.md) · [本轮脚本延时原始测量](evidence/checkout-validation-script-timing-2026-12-09.json)
+
+裸域 HTTP 的 `/headphones/?page=2` 实测仍为 200。带 `www` 的 HTTP、HTTPS 均返回 301，转去 HTTPS 裸域并保留目录与参数。测试子域仍未验收。腾讯云 CLI 的单次授权链接到期时未收到回调，未生效独立凭证。下一步先确认 DNSPod 的域名记录权限、测试子域当前归属验证值和证书。确认测试子域 HTTPS 正常且 HTTP 一跳转去同一路径后，才处理裸域。
+
 ## 11 月 30 日，复查 Bing、Google 和官网
 
 在已有的 Chrome 重新登录 Bing，Site Explorer 显示 156 个已收录、0 个错误、10 条警告、191 个排除。展开目录后，读取到下列十个地址，并对每个地址向官网发出 GET。
