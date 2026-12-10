@@ -1,5 +1,21 @@
 # 08 搜索平台与实际业务效果
 
+## 12 月 11 日，Google 收录与 11 月同期比较
+
+在原 Chrome 已登录的 `https://supplychainsai.com/` 属性逐个检查。以下五页均显示“网址已在 Google 上”，Google 选定的正式网址都是受检网址。抓取日期按检查报告显示。[Google 网址检查说明](https://support.google.com/webmasters/answer/9012289)
+
+| 网页 | 最近抓取 | Google 选定的正式网址 |
+| --- | --- | --- |
+| 首页 | 12 月 3 日 | [`/`](https://supplychainsai.com/) |
+| OEM 服务 | 11 月 7 日 | [`/oem/`](https://supplychainsai.com/oem/) |
+| 耳机目录 | 12 月 8 日 | [`/headphones/`](https://supplychainsai.com/headphones/) |
+| 抽样商品 | 11 月 16 日 | [商品详情](https://supplychainsai.com/products/p-01121e8b-9503-4095-a889-0742a14c7f4c/) |
+| 抽样 Blog 成本文章 | 12 月 1 日 | [成本文章](https://supplychainsai.com/blog/cost-to-prototype-tool-and-land-a-product-from-china/) |
+
+同一站点、网页文本搜索，比较 11 月 1–8 日与 12 月 1–8 日。全站展示从 27 增至 64，点击从 0 增至 3，点击率从 0% 到 4.7%，平均排名从 47.5 到 21.2。AI Gadgets 目录贡献两次点击，首页贡献一次。Search Console 公开的两期搜索词共有八条，每条点击都是零。Google 会在词表中省略部分低频词，网站总点击仍计入，无法按词给这三次点击归因。两个区间显示的八条词均未在两期同时出现，平均排名的整体变化不能用来推断同个采购词上升。[同期对比报表](https://search.google.com/search-console/performance/search-analytics?resource_id=https%3A%2F%2Fsupplychainsai.com%2F&start_date=20261201&end_date=20261208&compare_start_date=20261101&compare_end_date=20261108&metrics=CLICKS%2CIMPRESSIONS%2CPOSITION) · [Google 词表与总数差异](https://support.google.com/webmasters/answer/17010575)
+
+精确筛选 OEM 服务页和抽样商品，两期均是 0 展示、0 点击。12 月这八天内三个有展示的 OEM／ODM 采购词，分别触发 Blog 首页两条、ODM 指南一条。优先完善 OEM 服务页上买家需要的服务范围、交接流程和采购入口，从现有 Blog 首页提供服务入口。耳机目录同期展示由 4 次增至 11 次、平均排名 45.0 到 15.5，仍是 0 点击。它已有 OEM 制造商标题，优先核对实际可承接的品类、定制和询盘信息。Blog 首页 13 次展示、成本文章 5 次展示，样本保留，继续观察数据积累。当前交付为后台核查和调整建议。
+
 ## 12 月 10 日，复查旧地图、五类网页与爬虫来访
 
 官网的 `/sitemap.xml` 返回 404。静态托管返回 `NoSuchKey`，表示这个地址没有对应的文件。`robots.txt` 公布的是 `/sitemap-index.xml`，历史 Google 和 Bing 的提交记录也是这个地址。本轮完整读回并解析了总地图和它引用的两份子地图，均返回 200。商品及其他静态页共 580 个网址，Blog 为首页加九篇文章。可查的仓库历史、地图提交记录和公开引用中，暂未发现旧地址被登记。12 月 1 日至 10 日的腾讯网关日志中，旧地址实际收到 15 次请求，均为 404。来源标识为浏览器、命令行或自动化浏览器，未出现 Googlebot 或 Bingbot。保留一跳 301 作为兼容建议。若发现旧提交、可靠外链或搜索爬虫曾使用它，再把该路径转到现有总地图并验收。现有证据无法把旧 404 与收录或曝光联系起来。[历史搜寻平台记录](../04-search-observation.zh-CN.md:39) · [官网与日志证据](evidence/sitemap-and-crawler-acceptance-2026-12-10.json)
