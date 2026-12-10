@@ -1,0 +1,226 @@
+{
+  "dateJst": "2026-12-10",
+  "publicHttp": [
+    {
+      "url": "https://supplychainsai.com/sitemap.xml",
+      "status": "404",
+      "content-type": "text/html",
+      "x-cloudbase-request-id": "ba0c4a96-886c-4919-a8d9-16de9966310d",
+      "x-cos-error-code": "NoSuchKey"
+    },
+    {
+      "url": "https://supplychainsai.com/sitemap-index.xml",
+      "status": "200",
+      "content-type": "application/xml",
+      "x-cloudbase-request-id": "bed5cdb2-9aaa-43a6-9a3f-3b33d4e03633",
+      "entryCount": 2,
+      "lastmod": 0,
+      "xmlRoot": "sitemapindex",
+      "children": [
+        "https://supplychainsai.com/blog/sitemap.xml",
+        "https://supplychainsai.com/sitemap-0.xml"
+      ]
+    },
+    {
+      "url": "https://supplychainsai.com/sitemap-0.xml",
+      "status": "200",
+      "content-type": "application/xml",
+      "x-cloudbase-request-id": "8e0e3d1e-b60e-4ba1-b0eb-e8af1f69a0ad",
+      "entryCount": 580,
+      "lastmod": 0,
+      "xmlRoot": "urlset",
+      "samplesInMap": [
+        "https://supplychainsai.com/",
+        "https://supplychainsai.com/oem/",
+        "https://supplychainsai.com/headphones/",
+        "https://supplychainsai.com/products/p-01121e8b-9503-4095-a889-0742a14c7f4c/"
+      ]
+    },
+    {
+      "url": "https://supplychainsai.com/blog/sitemap.xml",
+      "status": "200",
+      "content-type": "application/xml; charset=utf-8",
+      "x-cloudbase-request-id": "a26597c7-54d0-4be8-b03c-43bc04361fb4",
+      "entryCount": 10,
+      "lastmod": 9,
+      "xmlRoot": "urlset",
+      "samplesInMap": [
+        "https://supplychainsai.com/blog/cost-to-prototype-tool-and-land-a-product-from-china/"
+      ]
+    },
+    {
+      "url": "https://supplychainsai.com/robots.txt",
+      "status": "200",
+      "content-type": "text/plain",
+      "x-cloudbase-request-id": "f2223451-3a24-4161-ad05-191d2923416a",
+      "advertised": [
+        "https://supplychainsai.com/sitemap-index.xml"
+      ]
+    },
+    {
+      "url": "https://supplychainsai.com/",
+      "status": "200",
+      "content-type": "text/html",
+      "x-cloudbase-request-id": "612988ce-a24e-401b-b259-a3630b697b32",
+      "canonical": [
+        "https://supplychainsai.com/"
+      ],
+      "noindex": [],
+      "h1": 1,
+      "links": 34
+    },
+    {
+      "url": "https://supplychainsai.com/oem/",
+      "status": "200",
+      "content-type": "text/html",
+      "x-cloudbase-request-id": "86f0a0f5-c62a-4eff-9764-b2a28e85bd0c",
+      "canonical": [
+        "https://supplychainsai.com/oem/"
+      ],
+      "noindex": [],
+      "h1": 1,
+      "links": 34
+    },
+    {
+      "url": "https://supplychainsai.com/headphones/",
+      "status": "200",
+      "content-type": "text/html",
+      "x-cloudbase-request-id": "ed429c91-d78a-4f3f-b998-3bcfa058b067",
+      "canonical": [
+        "https://supplychainsai.com/headphones/"
+      ],
+      "noindex": [],
+      "h1": 1,
+      "links": 91
+    },
+    {
+      "url": "https://supplychainsai.com/products/p-01121e8b-9503-4095-a889-0742a14c7f4c/",
+      "status": "200",
+      "content-type": "text/html",
+      "x-cloudbase-request-id": "442f7d25-b124-4d2e-ba2a-8fd7deb62587",
+      "canonical": [
+        "https://supplychainsai.com/products/p-01121e8b-9503-4095-a889-0742a14c7f4c/"
+      ],
+      "noindex": [],
+      "h1": 1,
+      "links": 31
+    },
+    {
+      "url": "https://supplychainsai.com/blog/cost-to-prototype-tool-and-land-a-product-from-china/",
+      "status": "200",
+      "content-type": "text/html",
+      "x-cloudbase-request-id": "a49fefe3-1752-4f22-b23a-c7e9fd599c1a",
+      "canonical": [
+        "https://supplychainsai.com/blog/cost-to-prototype-tool-and-land-a-product-from-china/"
+      ],
+      "noindex": [],
+      "h1": 1,
+      "links": 32
+    },
+    {
+      "url": "http://supplychainsai.com/headphones/?page=2",
+      "status": "200",
+      "content-type": "text/html",
+      "x-cloudbase-request-id": "10a3c1b8-6b3a-46a6-b826-96678df13952",
+      "canonical": [
+        "https://supplychainsai.com/headphones/"
+      ],
+      "noindex": [],
+      "h1": 1,
+      "links": 91
+    },
+    {
+      "url": "http://www.supplychainsai.com/headphones/?page=2",
+      "status": "301",
+      "location": "https://supplychainsai.com/headphones/?page=2",
+      "x-cloudbase-request-id": "6ec299d5-9d2e-4d8d-97b8-c064aa4a54c5"
+    }
+  ],
+  "cloudBaseGateway": {
+    "startLocal": "2026-12-01 00:00:00",
+    "endLocal": "2026-12-10 10:40:00",
+    "timeZone": "Asia/Shanghai",
+    "legacyPath": {
+      "queryRequestId": "e73b5709-99ee-4572-ad40-b025b7eb04e1",
+      "path": "/sitemap.xml",
+      "count": 15,
+      "status404": 15,
+      "googlebotOrBingbotUserAgent": 0
+    },
+    "sampleCrawls": {
+      "queryRequestId": "22d54bff-746a-480d-8315-fb7e20db32b0",
+      "googleBotIpRange": "https://developers.google.com/crawling/ipranges/common-crawlers.json",
+      "bingBotIpRange": "https://www.bing.com/toolbox/bingbot.json",
+      "verified": [
+        {
+          "path": "/",
+          "engine": "bing",
+          "status": 200,
+          "count": 10,
+          "latestUtc": "2026-12-10T01:14:41.708Z"
+        },
+        {
+          "path": "/sitemap-index.xml",
+          "engine": "bing",
+          "status": 200,
+          "count": 8,
+          "latestUtc": "2026-12-09T14:19:47.585Z"
+        },
+        {
+          "path": "/blog/sitemap.xml",
+          "engine": "bing",
+          "status": 200,
+          "count": 8,
+          "latestUtc": "2026-12-09T11:40:42.114Z"
+        },
+        {
+          "path": "/sitemap-0.xml",
+          "engine": "bing",
+          "status": 200,
+          "count": 8,
+          "latestUtc": "2026-12-09T03:55:25.921Z"
+        },
+        {
+          "path": "/",
+          "engine": "google",
+          "status": 200,
+          "count": 1,
+          "latestUtc": "2026-12-08T23:28:25.868Z"
+        },
+        {
+          "path": "/blog/sitemap.xml",
+          "engine": "google",
+          "status": 200,
+          "count": 3,
+          "latestUtc": "2026-12-08T20:30:41.111Z"
+        },
+        {
+          "path": "/sitemap-0.xml",
+          "engine": "google",
+          "status": 200,
+          "count": 1,
+          "latestUtc": "2026-12-08T13:15:05.902Z"
+        },
+        {
+          "path": "/headphones/",
+          "engine": "google",
+          "status": 200,
+          "count": 3,
+          "latestUtc": "2026-12-08T09:02:39.483Z"
+        },
+        {
+          "path": "/blog/cost-to-prototype-tool-and-land-a-product-from-china/",
+          "engine": "bing",
+          "status": 200,
+          "count": 1,
+          "latestUtc": "2026-12-05T18:19:33.042Z"
+        }
+      ]
+    }
+  },
+  "indexNow": {
+    "mode": "preview",
+    "catalogAndArticlesObserved": 537,
+    "submitted": 0
+  }
+}

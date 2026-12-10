@@ -1,5 +1,17 @@
 # 08 搜索平台与实际业务效果
 
+## 12 月 10 日，复查旧地图、五类网页与爬虫来访
+
+官网的 `/sitemap.xml` 返回 404。静态托管返回 `NoSuchKey`，表示这个地址没有对应的文件。`robots.txt` 公布的是 `/sitemap-index.xml`，历史 Google 和 Bing 的提交记录也是这个地址。本轮完整读回并解析了总地图和它引用的两份子地图，均返回 200。商品及其他静态页共 580 个网址，Blog 为首页加九篇文章。可查的仓库历史、地图提交记录和公开引用中，暂未发现旧地址被登记。12 月 1 日至 10 日的腾讯网关日志中，旧地址实际收到 15 次请求，均为 404。来源标识为浏览器、命令行或自动化浏览器，未出现 Googlebot 或 Bingbot。保留一跳 301 作为兼容建议。若发现旧提交、可靠外链或搜索爬虫曾使用它，再把该路径转到现有总地图并验收。现有证据无法把旧 404 与收录或曝光联系起来。[历史搜寻平台记录](../04-search-observation.zh-CN.md:39) · [官网与日志证据](evidence/sitemap-and-crawler-acceptance-2026-12-10.json)
+
+首页、OEM 服务、耳机目录、一个商品和一篇 Blog 都在正式地图内。直接读取五页的完整 HTML 都是 200，各有指向自己的 HTTPS 正式网址声明，页面和响应头均未声明禁止索引。用爬虫实际来源地址核对腾讯网关记录，确认这段时间 Googlebot 成功读取了首页一次、耳机目录三次、静态地图一次、Blog 地图三次。Bingbot 成功读取了总地图和两份子地图各八次，也成功读取了样本 Blog 正文。网关记录能证明这些实际抓取。其他样本的最新抓取、五页实际收录和 Google 选定的网址，以 Search Console 的逐页检查为准。[Google 核验爬虫身份](https://developers.google.com/crawling/docs/crawlers-fetchers/verify-google-requests) · [Google 网址检查接口](https://developers.google.com/webmaster-tools/v1/urlInspection.index/inspect)
+
+当前会话尚未取得该 Google 站点属性的可读会话。最近可核实的搜索表现仍是 10 月 14 日至 11 月 27 日共 123 次展示、3 次点击。要更新 12 月结果，需要该站点的一次只读会话，以读取 Sitemap 报表、五个网址的索引记录和当月实际搜索词与网页数据。页面加载正常或确实被爬虫访问，都无法提供搜索词、展示、点击或平均位置。
+
+本轮 IndexNow 线上预览读取了 528 个商品和 9 篇已发布文章，提交 0 条。相关五项测试通过。当前仓库的 CI 工作流无 IndexNow 调度定义，仍缺生产域名验证、实际通知执行记录，以及 Bing 接收回执。静态地图仍无商品修改日期，Blog 有 9 个实质修改日期。下一次实际商品更新与 Blog 发布时，分别核对地图、变更检测和发送回执。[Bing 的 IndexNow 说明](https://www.bing.com/webmasters/help/indexnow-0z209wby)
+
+裸域 `http://supplychainsai.com/headphones/?page=2` 实测仍为 200，带 `www` 的 HTTP 地址为 301，直接转去保留路径与参数的 HTTPS 正式网址。测试子域的 CNAME 和归属验证 TXT 均查询不到。现有云开发身份能读取网关日志，但 DNSPod 明确拒绝它读取这个域名的记录，独立授权仍待完成。先给测试子域验证证书和一跳 301，再安排正式域名。[DNSPod 授权范围](https://cloud.tencent.com/document/product/598/99243)
+
 ## 12 月 9 日，官网地图、搜索数据与提速复查
 
 [官网总地图](https://supplychainsai.com/sitemap-index.xml) 和两份子地图均可读取。静态地图列出 580 个地址。Blog 地图列出首页和 9 篇已发布文章，两份地图没有重复网址。9 篇文章均带真实修改日期。静态地图中没有修改日期，验收用的 528 件商品快照也没有公开版本变更时间。商品地图随公开商品网页交付更新。现有代码只在有真实公开版本时间时输出 `lastmod`，即给搜索引擎看的最后修改日期。下一次实际商品变更时应同时验收网页、日期和地图。若日期仍缺失，追查商品发布记录怎样传到地图。[静态地图](https://supplychainsai.com/sitemap-0.xml) · [Blog 地图](https://supplychainsai.com/blog/sitemap.xml)
