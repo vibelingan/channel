@@ -1,5 +1,6 @@
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { expect, test } from '@playwright/test';
+import { parseArticleDraft } from '../../packages/articles/src/draft-repository.ts';
 import { appendArticleParagraph, chooseArticleCategory } from './helpers/article-editor-input.ts';
 import { signInAdminThroughUi } from './helpers/ui-admin-login.ts';
 const operation = process.env.E2E_IMPORT_OPERATION;
@@ -11,6 +12,57 @@ test('the exact imported draft supports human editing, preview and manual public
   test.setTimeout(180000);
   expect(process.env.GITHUB_ACTIONS).toBe('true');
   expect(process.env.E2E_SITE_URL).toBe('https://supplychainsai.com');
+  if (operation === 'category-review') {
+    // This private pilot has already been reviewed and withdrawn. Never append the review twice.
+    expect(process.env.GITHUB_REF).toBe('refs/heads/test');
+    expect(process.env.E2E_API_URL).toBe(
+      'https://diversity-123-d9grnqfux221323bb.service.tcloudbase.com',
+    );
+    const articleId = 'article-79b0419f77127ad6382dcab4bfe2b5ba58f152b3b8b7d89e93e5f1550c02a683';
+    await signInAdminThroughUi(
+      page,
+      process.env.E2E_ADMIN_EMAIL ?? '',
+      process.env.E2E_ADMIN_PASSWORD ?? '',
+    );
+    const open = async () => {
+      const response = page.waitForResponse((r) => {
+        if (!r.url().endsWith('/api/admin') || r.request().method() !== 'POST') return false;
+        const body = r.request().postDataJSON();
+        return (
+          body.action === 'articleDrafts' &&
+          body.data?.operation === 'get' &&
+          body.data?.articleId === articleId
+        );
+      });
+      await page.goto(`/admin/?section=articles&article=${articleId}`);
+      const draft = parseArticleDraft((await (await response).json()).data.draft);
+      expect(draft.id).toBe(articleId);
+      expect(draft.createdBy).toBe('integration:hermes-local-20261026');
+      expect(draft.content.slug).toBe('oem-brief-hermes-acceptance-20261026');
+      expect(draft.published).toBeNull();
+      await expect(page.getByLabel('Title', { exact: true })).toHaveValue(
+        'How to prepare a clear OEM headphone enquiry',
+      );
+      await expect(page.getByRole('textbox', { name: 'Article body' })).toContainText(
+        'Human review: confirm the approved requirements before requesting a quotation.',
+      );
+      return draft;
+    };
+    const before = await open();
+    if (before.revision === 3 && !before.content.intent) {
+      await chooseArticleCategory(page, 'OEM Development');
+      await page.getByRole('button', { name: 'Save draft', exact: true }).click();
+      await expect(page.getByText('Saved · revision 4', { exact: true })).toBeVisible();
+    }
+    const after = await open();
+    expect(after.revision).toBe(4);
+    expect(after.content).toEqual({ ...before.content, intent: 'oem-development' });
+    await page.getByRole('button', { name: 'Preview', exact: true }).click();
+    await expect(page.getByRole('region', { name: 'Draft preview' })).toContainText(
+      'OEM Development',
+    );
+    return;
+  }
   expect(['review', 'publish', 'withdraw']).toContain(operation);
   const fixture = JSON.parse(await readFile('output/blog-import/fixture.json', 'utf8')) as {
     articleId: string;

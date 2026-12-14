@@ -6,6 +6,7 @@ import { fetchFully } from '../smoke-http.mjs';
 import { connectBlogMcp } from './mcp-client.mjs';
 import { selectBlogTransitionProgram } from './prepare-asset-transition.mjs';
 import { prepareBlogUploadContext } from './prepare-upload-context.mjs';
+import { BLOG_BUILD_REF } from './server-build.mjs';
 import { checkBlogServerPackage } from './server-package-check.mjs';
 import { submitBlogServer } from './server-stage.mjs';
 
@@ -15,11 +16,11 @@ const serverName = 'blog-pages';
 if (
   process.env.BLOG_SERVER_STAGE_CONFIRM !== 'ISOLATED_BLOG_PAGES_ONLY' ||
   process.env.GITHUB_REPOSITORY !== 'vibelingan/channel' ||
-  process.env.GITHUB_REF !== 'refs/heads/feat/seo-foundation' ||
+  process.env.GITHUB_REF !== BLOG_BUILD_REF ||
   process.env.GITHUB_EVENT_NAME !== 'workflow_dispatch' ||
   !process.env.GITHUB_TOKEN
 )
-  throw Error('The reviewed manual SEO entry and existing credentials are required');
+  throw Error('The reviewed manual test entry and existing credentials are required');
 const codeSha = process.env.GITHUB_SHA;
 const operation = process.env.BLOG_SERVER_STAGE_OPERATION ?? 'create';
 if (!['create', 'update'].includes(operation)) throw Error('Explicit Blog operation required');
@@ -32,9 +33,9 @@ await createGithubReadClient({
   token: process.env.GITHUB_TOKEN,
   policy: {
     repository: 'vibelingan/channel',
-    trustedRef: 'refs/heads/feat/seo-foundation',
+    trustedRef: BLOG_BUILD_REF,
   },
-}).requireCI(codeSha);
+}).requireCI(codeSha, { allowManual: true });
 await mkdir('output/blog-server-stage', { recursive: true });
 const record = {
   envId,

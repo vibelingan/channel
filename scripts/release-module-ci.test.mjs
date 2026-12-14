@@ -9,7 +9,7 @@ const read = (name) =>
 
 function assertOffline(workflow) {
   assert.deepEqual(workflow.permissions, { contents: 'read' });
-  assert.deepEqual(Object.keys(workflow.jobs), ['ci', 'catalog', 'blog', 'ready']);
+  assert.deepEqual(Object.keys(workflow.jobs), ['blog-package', 'ci', 'catalog', 'blog', 'ready']);
   assert.deepEqual(workflow.jobs.ready.needs, ['ci', 'catalog', 'blog']);
   assert.equal(workflow.jobs.ready.if, 'always()');
   assert.equal(workflow.jobs.ready.environment, undefined);
@@ -21,12 +21,20 @@ function assertOffline(workflow) {
   assert.notEqual(workflow.concurrency.group, 'cloudbase-deploy-test');
   assert.equal(workflow.env, undefined);
   for (const [job, source] of [
+    ['blog-package', 'seo-blog-server'],
     ['ci', 'ci'],
     ['catalog', 'browser-regression'],
   ]) {
     assert.equal(workflow.jobs[job].uses, `./.github/workflows/${source}.yml`);
     assert.ok(Object.hasOwn(read(source).on, 'workflow_call'));
-    assert.deepEqual(Object.keys(workflow.jobs[job]).sort(), ['name', 'uses']);
+    if (job === 'blog-package') {
+      assert.deepEqual(Object.keys(workflow.jobs[job]).sort(), ['if', 'uses']);
+      assert.equal(
+        workflow.jobs[job].if,
+        "${{ github.ref == 'refs/heads/test' && github.event_name == 'workflow_dispatch' && endsWith(github.workflow_ref, '/.github/workflows/seo-module-1.yml@refs/heads/test') }}",
+      );
+      assert.deepEqual(read(source).permissions, { contents: 'read' });
+    } else assert.deepEqual(Object.keys(workflow.jobs[job]).sort(), ['name', 'uses']);
     for (const child of Object.values(read(source).jobs)) {
       assert.equal(child.environment, undefined);
       assert.equal(child.secrets, undefined);
@@ -71,6 +79,12 @@ test('module CI has only read permissions, offline tests and GitHub test artifac
 
 test('the CI guard detects credentials, deployments and a widened trigger', () => {
   for (const mutate of [
+    (w) => {
+      w.jobs['blog-package'].secrets = 'inherit';
+    },
+    (w) => {
+      w.jobs['blog-package'].if = 'always()';
+    },
     (w) => {
       w.jobs.ci.uses += '@main';
     },

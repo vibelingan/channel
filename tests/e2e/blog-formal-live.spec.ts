@@ -68,9 +68,14 @@ test('real administrator saves, uploads, previews, reopens and resolves a concur
     await page.getByRole('button', { name: 'Articles', exact: true }).click();
   await expect(page.getByRole('button', { name: 'New article', exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'New article', exact: true }).click();
-  await chooseArticleCategory(page, 'Supplier Quality & Audits');
+  await expect(
+    page.getByRole('combobox', { name: 'Category', exact: true }).and(page.locator('button')),
+  ).toHaveText('Choose a category');
   await page.getByLabel('Title', { exact: true }).fill(title);
   await page.getByRole('textbox', { name: 'Article body' }).fill(body);
+  await page.getByRole('button', { name: 'Save draft', exact: true }).click();
+  await expect(page.getByRole('alert')).toHaveText('Choose a category before saving this article.');
+  await chooseArticleCategory(page, 'Supplier Quality & Audits');
   const response = page.waitForResponse(
     (r) =>
       r.url().endsWith('/api/admin') &&
@@ -79,6 +84,8 @@ test('real administrator saves, uploads, previews, reopens and resolves a concur
   );
   await page.getByRole('button', { name: 'Save draft', exact: true }).click();
   const created = parseArticleDraft((await (await response).json()).data);
+  expect(created.content.intent).toBe('quality');
+  expect(created.published).toBeNull();
   await expect(page.getByText('Saved · revision 1', { exact: true })).toBeVisible();
   const photo = await readFile('apps/site/public/media/factory-oem.webp');
   const chooser = page.waitForEvent('filechooser');
@@ -103,6 +110,7 @@ test('real administrator saves, uploads, previews, reopens and resolves a concur
   await page.getByRole('button', { name: 'Close preview', exact: true }).click();
   await page.reload();
   await page.getByRole('button', { name: 'Articles', exact: true }).click();
+  await page.getByLabel('Search titles', { exact: true }).fill(title);
   await page
     .getByRole('row')
     .filter({ hasText: title })
@@ -112,6 +120,7 @@ test('real administrator saves, uploads, previews, reopens and resolves a concur
   const other = await context.newPage();
   await other.goto('/admin');
   await other.getByRole('button', { name: 'Articles', exact: true }).click();
+  await other.getByLabel('Search titles', { exact: true }).fill(title);
   await other
     .getByRole('row')
     .filter({ hasText: title })
@@ -159,4 +168,46 @@ test('real administrator saves, uploads, previews, reopens and resolves a concur
   await page.setViewportSize({ width: 390, height: 844 });
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   await page.screenshot({ path: 'output/blog-bootstrap/editor-mobile.png', fullPage: true });
+});
+
+test('category, title and cursor stay together on the live administrator API', async ({ page }) => {
+  test.setTimeout(120000);
+  await signInAdminThroughUi(
+    page,
+    process.env.E2E_ADMIN_EMAIL ?? '',
+    process.env.E2E_ADMIN_PASSWORD ?? '',
+  );
+  const list = (filter: Record<string, unknown>) =>
+    page.evaluate(async (criteria) => {
+      const token = localStorage.getItem('channel.token');
+      if (!token) throw Error('Authenticated administrator required');
+      const response = await fetch('/api/admin', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          action: 'articleDrafts',
+          token,
+          data: { operation: 'list', includeIntent: true, ...criteria },
+        }),
+      });
+      if (!response.ok) throw Error(`List returned HTTP ${response.status}`);
+      const { data } = await response.json();
+      return data as {
+        items: { id: string; title: string; intent?: string }[];
+        nextCursor: string | null;
+      };
+    }, filter);
+  const query = { intent: 'quality', query: 'supplier', limit: 1 };
+  const first = await list(query);
+  expect(first.nextCursor).toBeTruthy();
+  const second = await list({ ...query, cursor: first.nextCursor });
+  for (const result of [first, second]) {
+    expect(result.items).toHaveLength(1);
+    expect(result.items[0]?.intent).toBe('quality');
+    expect(result.items[0]?.title.toLowerCase()).toContain('supplier');
+  }
+  expect(first.items[0]?.id).not.toBe(second.items[0]?.id);
+  const unclassified = await list({ uncategorized: true, limit: 20 });
+  expect(unclassified.items.length).toBeGreaterThan(0);
+  expect(unclassified.items.every((row) => row.intent === undefined)).toBe(true);
 });

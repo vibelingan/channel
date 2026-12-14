@@ -98,10 +98,16 @@ test('the real public admin requests publication only for its owned acceptance a
   await expect(page.getByLabel('slug', { exact: true })).toHaveValue(
     /^oem-project-brief-acceptance-\d+$/,
   );
-  await expect(page.getByLabel('authorName', { exact: true })).toHaveValue(
-    'Diversity Technology Limited',
-  );
   const slug = await page.getByLabel('slug', { exact: true }).inputValue();
+  // The existing public acceptance article was re-signed. Never edit it during a category check.
+  const existing = operation === 'check' && slug === 'oem-project-brief-acceptance-40249243887';
+  await expect(page.getByLabel('authorName', { exact: true })).toHaveValue(
+    existing ? 'SupplyChainsAI' : 'Diversity Technology Limited',
+  );
+  if (existing)
+    await expect(
+      page.getByRole('combobox', { name: 'Category', exact: true }).and(page.locator('button')),
+    ).toHaveText('OEM Development');
   if (operation === 'update')
     await page
       .getByRole('textbox', { name: 'Article body' })
@@ -222,7 +228,8 @@ test('the real public admin requests publication only for its owned acceptance a
       await publicPage.goto('/blog/');
       const link = publicPage.locator(`main a[href="/blog/${slug}/"]`);
       if (operation === 'withdraw') await expect(link).toHaveCount(0);
-      else await expect(link.first()).toBeVisible();
+      else
+        await expect(publicPage.locator(`main article h2 a[href="/blog/${slug}/"]`)).toBeVisible();
     } finally {
       await publicPage.close();
     }

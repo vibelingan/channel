@@ -1,5 +1,6 @@
 name: Blog server HTTP acceptance
 on:
+  workflow_call:
   push:
     branches: [feat/seo-foundation]
   pull_request:

@@ -14,6 +14,11 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # An explicit test build creates a verified page package even after a [skip ci] merge.
+  # Deploy Test also calls this workflow. Only a standalone dispatch can produce a release input.
+  blog-package:
+    if: ${{ github.ref == 'refs/heads/test' && github.event_name == 'workflow_dispatch' && endsWith(github.workflow_ref, '/.github/workflows/seo-module-1.yml@refs/heads/test') }}
+    uses: ./.github/workflows/seo-blog-server.yml
   ci:
     name: Source, domain tests and runtime artifacts
     uses: ./.github/workflows/ci.yml

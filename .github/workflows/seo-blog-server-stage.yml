@@ -8,7 +8,7 @@ permissions:
   actions: read
 jobs:
   stage:
-    if: ${{ github.ref == 'refs/heads/feat/seo-foundation' && github.event_name == 'workflow_dispatch' }}
+    if: ${{ github.ref == 'refs/heads/test' && github.event_name == 'workflow_dispatch' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     environment: test
@@ -27,20 +27,15 @@ jobs:
         id: source
         with:
           script: |
-            async function verifiedRun(sha) {
-              const result = await github.rest.actions.listWorkflowRuns({
-                ...context.repo, workflow_id: 'seo-blog-server.yml', head_sha: sha, per_page: 20,
-              });
-              const run = result.data.workflow_runs.find(r =>
-                r.head_sha === sha && r.head_branch === 'feat/seo-foundation' &&
-                r.path === '.github/workflows/seo-blog-server.yml' && r.event === 'push' &&
-                r.status === 'completed' && r.conclusion === 'success' &&
-                r.repository?.full_name === 'vibelingan/channel' &&
-                r.head_repository?.full_name === 'vibelingan/channel'
-              );
-              if (!run) throw new Error(`No successful Blog HTTP build for ${sha}. No cloud write started.`);
-              return String(run.id);
-            }
+            const head = await github.rest.git.getRef({ ...context.repo, ref: 'heads/test' });
+            if (head.data.object.sha !== context.sha) throw new Error('The test branch has moved. Recheck the release.');
+            const { selectBlogBuild } = await import(process.cwd() + '/scripts/blog/server-build.mjs');
+            const verifiedRun = (sha, running = false) => selectBlogBuild({
+              sha, running,
+              list: async (workflow_id) => (await github.rest.actions.listWorkflowRuns({
+                ...context.repo, workflow_id, head_sha: sha, per_page: 100,
+              })).data.workflow_runs,
+            });
             core.setOutput('run_id', await verifiedRun(context.sha));
             if (${{ inputs.operation == 'update' }}) {
               const response = await fetch('https://supplychainsai.com/blog/health.json', {
@@ -51,7 +46,7 @@ jobs:
                   health.siteOrigin !== 'https://supplychainsai.com' || !/^[a-f0-9]{40}$/.test(health.releaseId))
                 throw new Error('Could not identify the running Blog program. No cloud write started.');
               core.setOutput('current_sha', health.releaseId);
-              core.setOutput('current_run_id', await verifiedRun(health.releaseId));
+              core.setOutput('current_run_id', await verifiedRun(health.releaseId, true));
             }
       - uses: actions/download-artifact@v4
         with:

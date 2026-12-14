@@ -557,7 +557,7 @@ jobs:
     secrets: inherit
 
   blog_server_stage:
-    if: ${{ github.ref == 'refs/heads/feat/seo-foundation' && inputs.mode == 'blog-server-stage' }}
+    if: ${{ github.ref == 'refs/heads/test' && inputs.mode == 'blog-server-stage' }}
     uses: ./.github/workflows/seo-blog-server-stage.yml
     secrets: inherit
 
@@ -599,7 +599,7 @@ jobs:
       TENCENTCLOUD_SECRETKEY: ${{ secrets.TENCENTCLOUD_SECRETKEY }}
 
   blog_server_update:
-    if: ${{ github.ref == 'refs/heads/feat/seo-foundation' && inputs.mode == 'blog-server-update' }}
+    if: ${{ github.ref == 'refs/heads/test' && inputs.mode == 'blog-server-update' }}
     uses: ./.github/workflows/seo-blog-server-stage.yml
     with:
       operation: update

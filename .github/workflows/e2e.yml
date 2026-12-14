@@ -11,6 +11,7 @@ on:
         options:
           - public
           - catalog-category
+          - blog-categories
           - admin
           - mutation
           - media-upload
@@ -71,6 +72,29 @@ jobs:
 
       - name: Install Playwright Chromium
         run: npx playwright install --with-deps chromium
+
+      - name: Check the Blog target before private draft acceptance
+        if: ${{ inputs.suite == 'blog-categories' }}
+        env:
+          SITE_URL: ${{ vars.SITE_URL }}
+        run: |
+          test "$GITHUB_REF" = refs/heads/test
+          test "$SITE_URL" = https://supplychainsai.com
+          test "$E2E_API_URL" = https://diversity-123-d9grnqfux221323bb.service.tcloudbase.com
+          ./apps/site/node_modules/.bin/tsx scripts/blog/article-version.mjs
+
+      - name: Check the existing publication and exercise only private acceptance drafts
+        if: ${{ github.ref == 'refs/heads/test' && inputs.suite == 'blog-categories' }}
+        env:
+          E2E_ADMIN_PASSWORD: ${{ secrets.E2E_ADMIN_PASSWORD }}
+          E2E_RECORD_ARTIFACTS: '0'
+          E2E_BLOG_FORMAL_LIVE: '1'
+          E2E_BLOG_DELIVERY_MODE: server
+          E2E_BLOG_PUBLICATION_OPERATION: check
+          E2E_BLOG_ARTICLE_ID: article-08c9c17b1eed3ddff3c0d8d1f1e893a84dc6da8d263b2e23dda2c884e154935b
+          E2E_IMPORT_OPERATION: category-review
+        run: |
+          pnpm exec playwright test tests/e2e/blog-{formal,import,publication}-live.spec.ts --project=chromium --workers=1 --retries=0
 
       - name: Run public E2E suite
         if: ${{ inputs.suite == 'public' || inputs.suite == 'catalog-category' }}

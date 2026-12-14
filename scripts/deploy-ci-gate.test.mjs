@@ -206,7 +206,24 @@ function assertReleaseGate(ci, release) {
   assert.equal(setting.if, undefined);
   assert.equal(setting['continue-on-error'], undefined);
   assert.equal(setting.env.CATALOG_SEO_RECORDING, "${{ vars.CATALOG_SEO_RECORDING || '0' }}");
-  for (const step of archive.steps.filter((step) => step !== setting)) {
+  const version = 'scripts/blog/article-version.mjs';
+  const guard = archive.steps.find((s) => s.run?.endsWith(version));
+  assert(guard && guard.env.SITE_URL === '${{ vars.SITE_URL }}');
+  assert.equal(
+    guard.if,
+    "${{ steps.catalog.outputs.required == 'true' && vars.BLOG_SERVER_ENABLED == '1' }}",
+  );
+  assert.equal(guard['continue-on-error'], undefined);
+  assert(
+    archive.steps.indexOf(guard) <
+      archive.steps.findIndex((s) => s.run?.includes('archive-catalog-renderer.ts')),
+  );
+  assert(
+    deploy.steps.some(
+      (s) => s.run?.endsWith(version) && s.if === "${{ vars.BLOG_SERVER_ENABLED == '1' }}",
+    ),
+  );
+  for (const step of archive.steps.filter((step) => step !== setting && step !== guard)) {
     assert.equal(step.if, "${{ steps.catalog.outputs.required == 'true' }}");
     assert.equal(step['continue-on-error'], undefined);
   }

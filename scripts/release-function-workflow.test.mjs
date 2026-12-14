@@ -28,7 +28,11 @@ test('all manual modes select exactly one job and retain the existing shared tar
       'startsWith',
       `return ${expression.slice(3, -2)}`,
     )(
-      { ref: policy.trustedRef },
+      {
+        ref: ['blog-server-stage', 'blog-server-update'].includes(mode)
+          ? 'refs/heads/test'
+          : policy.trustedRef,
+      },
       { mode, action, variant: mode === 'image-api-update' ? 'public-api' : undefined },
       (x, p) => x.startsWith(p),
     );

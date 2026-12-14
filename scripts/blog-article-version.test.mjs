@@ -33,10 +33,7 @@ test('a live Blog service without the header reads version 1 and stops a version
   assert.equal(result.ok, false);
   assert.equal(result.live, 1);
   assert.match(result.message, /reads article content version 1; this commit writes version 2/);
-  assert.match(
-    result.message,
-    /seo-blog-server-apis, seo-blog-server-stage, seo-blog-server-switch/,
-  );
+  assert.match(result.message, /seo-module-1 then blog-server-update on test/);
   assert.deepEqual(
     fake.calls.map(({ method, target, options }) => [method, target, options.redirect]),
     [['GET', url, 'manual']],

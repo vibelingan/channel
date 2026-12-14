@@ -96,6 +96,11 @@ jobs:
         with: {node-version: 22.13.0, cache: pnpm}
       - run: pnpm install --frozen-lockfile --ignore-scripts
         if: ${{ steps.catalog.outputs.required == 'true' }}
+      - name: Check Blog compatibility before the first renderer archive write
+        if: ${{ steps.catalog.outputs.required == 'true' && vars.BLOG_SERVER_ENABLED == '1' }}
+        env:
+          SITE_URL: ${{ vars.SITE_URL }}
+        run: ./apps/site/node_modules/.bin/tsx scripts/blog/article-version.mjs
       - name: Preserve this approved site program before normal delivery
         if: ${{ steps.catalog.outputs.required == 'true' }}
         env:

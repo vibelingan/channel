@@ -3,13 +3,13 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
 import { fetchFully } from '../smoke-http.mjs';
 
-// The Blog page service is deployed on its own (seo-blog-server-apis / -stage / -switch), not by
-// the test deploy. It parses published articles strictly, so content written by a newer admin
+// Update the independent page service with blog-server-update on test.
+// It parses published articles strictly, so content written by a newer admin
 // makes /blog/ unavailable until that service can read it. Its middleware reports the version.
 export const ARTICLE_VERSION_HEADER = 'x-channel-blog-article-version';
 const remedy =
   'Deploy the Blog page service from a commit containing this change first ' +
-  '(workflows seo-blog-server-apis, seo-blog-server-stage, seo-blog-server-switch), then rerun this deploy.';
+  '(run seo-module-1 then blog-server-update on test, verify the public article version), then rerun this deploy.';
 
 /** Decides from one completed response. The header was added with version 2; absent means 1. */
 export function blogArticleVersionDecision({ url, status, header, required }) {

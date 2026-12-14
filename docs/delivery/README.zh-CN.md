@@ -1,5 +1,11 @@
 # SEO / Blog：当前进度与执行入口
 
+## 2026-12-15 Blog 分类发布复核
+
+- PR #94 合入 `test` 的 `ef6b23eb` 和 `86b14ecd` 目录树相同。后者的 CI、浏览器和 HTTP 检查通过。先确认旧服务没有文章版本头，手动检查拒绝版本 1，再执行[资源预载](https://github.com/vibelingan/channel/actions/runs/49330446374)和[页面更新](https://github.com/vibelingan/channel/actions/runs/49331401877)。实际响应为 `86b14ecd`、文章版本 2。
+- [旧接口准备程序](https://github.com/vibelingan/channel/actions/runs/49332346485)在写入前拒绝超出 1.5 MiB 的后台候选包。首页和站点地图正常，但质量分类页返回 503。[单独更新公开接口](https://github.com/vibelingan/channel/actions/runs/49333093616)后，该分类页恢复 200。[草稿导入](https://github.com/vibelingan/channel/actions/runs/49332513532)已更新，沿用原发布授权。浏览器逐类核对 2、2、1、3、2、1、1 篇，12 个正文地址和站点地图相符。真实库中质量分类搜索 supplier 命中两篇，未分类草稿 16 篇，按游标分页结果与逐条核对一致。
+- 核对 `scripts/blog/check-api-source.mjs`、`server-stage.mjs`、`configure-server.ts`、`deploy-test.yml` 后，把“先执行 apis、stage、switch”改成[已有服务从 test 更新](../blog/README.zh-CN.md#现有-blog-服务如何从-test-发布)，明确区分资源预载、程序上线和用户实际访问。保留旧分支的其他业务入口。版本检查覆盖可选的商品归档和普通部署。原隔离函数实测拒绝已过期窗口，不能算作线上通过。
+
 ## 2026-12-14 Blog 按七大买家意图归类
 
 从 `main` 的 `7085db46` 切出 `feat/blog-intents`，已在分支实现[分类规则和更新顺序](../blog/README.zh-CN.md#按买家意图管理文章)。本地用官网 12 篇公开标题和摘要逐类核对，11 篇归入七类，一封致谢信保留在全部列表。未改云端记录、权限、线上程序或群助手配置。
