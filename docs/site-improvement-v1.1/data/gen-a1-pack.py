@@ -9,7 +9,9 @@
 import json, re, csv, sys, os
 
 DEFAULT_SRC = os.path.expanduser('~/v11-audit-archive/products-live.json')
-DEFAULT_OUT_DIR = os.path.expanduser('~/v11-audit-archive')
+DEFAULT_OUT_DIR = os.path.abspath(os.path.join(
+    os.path.dirname(__file__), '../../..', 'output', 'site-improvement-v1.1'
+))
 
 # 评审后: 移除 "Customization Options" 三行承诺(印标/包装/颜色材料)。
 # Lead Time & Ordering 两行为非承诺口径(均 confirm 措辞), 保留。
@@ -270,8 +272,10 @@ def verify_rows(rows: list[dict]) -> list[tuple[str, int]]:
 
 
 def main(argv: list[str]) -> int:
-    src = argv[1] if len(argv) > 1 else DEFAULT_SRC
-    out_dir = argv[2] if len(argv) > 2 else DEFAULT_OUT_DIR
+    paths = [arg for arg in argv[1:] if arg != '--verify']
+    src = paths[0] if paths else DEFAULT_SRC
+    out_dir = paths[1] if len(paths) > 1 else DEFAULT_OUT_DIR
+    os.makedirs(out_dir, exist_ok=True)
     prods = json.load(open(src, encoding='utf-8'))
     rows = [transform(p) for p in prods]
     out_csv = os.path.join(out_dir, 'a1-copy-pack.csv')

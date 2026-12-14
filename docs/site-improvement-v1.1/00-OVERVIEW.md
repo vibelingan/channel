@@ -52,12 +52,12 @@
 # ~/v11-audit-archive/products-live.json (字段含 images/moq/priceSummary)
 # 1. 重生成 + 11 类残留自检(退出码非 0 即有残留)
 python3 docs/site-improvement-v1.1/data/gen-a1-pack.py \
-  ~/v11-audit-archive/products-live.json ~/v11-audit-archive --verify
+  ~/v11-audit-archive/products-live.json --verify
 # 2. 规则回归测试(22 用例,含 iPhone 复数回归:防残留单个 s、防误删 HIFI Phone)
 python3 docs/site-improvement-v1.1/data/test_a1_pack_rules.py
 ```
 
-输出目录中有 `a1-copy-pack.csv` 和 `a1-copy-pack.json`，均不入仓。生成器有 22 项回归测试，涵盖拼写、兼容性及包装清单与定制承诺的区分。
+默认输出目录 `output/site-improvement-v1.1/` 中有 `a1-copy-pack.csv` 和 `a1-copy-pack.json`，均不入仓。生成器有 22 项回归测试，涵盖拼写、兼容性及包装清单与定制承诺的区分。
 
 ## 目录和详情的桌面与手机复测
 
@@ -71,7 +71,7 @@ python3 docs/site-improvement-v1.1/data/test_a1_pack_rules.py
 
 - `products-live.json` 是按公开列表分页顺序保存的 528 条商品记录。`subcat-map.json` 按三个子类 ID 保存实际查询返回的商品 ID 数组。`taxonomy-headphones.json` 和 `taxonomy-ai-gadgets.json` 保存分类接口的完整响应。
 - `snapshot-samples10.json` 包含 01 文档中十款商品和普通详情。用站点的 `collectProductSnapshot` 从样本取得快照，标为 `fixture`，按预览地址用 `decodeProductSnapshot` 校验。通用的 `seo:fixture` 样例不含这十款商品。
-- 每款另存 `<商品ID>-view.json`，内容为公开接口 `/api/products/<商品ID>/detail?page=1&pageSize=50&view=sections-media&pagination=byte-budget-v1` 的完整 JSON 响应。普通详情与分页详情的版本必须相同。图片通过官网读取，运行时需要联网。
+- 每款另存 `<商品ID>-view.json`，内容为公开接口 `/api/products/<商品ID>/detail?page=1&pageSize=50&view=sections-media&pagination=byte-budget-v1` 的完整 JSON 响应。普通详情与分页详情的版本必须相同。测试含响应式图片的正式站点代码时，另加 `&media=responsive-v1` 读取每款真实响应，保存为 `<商品ID>-responsive.json`。两个版本按查询参数分开回放。图片通过官网按原路径和尺寸参数读取，运行时需要联网。
 
 从仓库根目录运行。下面以本次复核快照中的本机地址为例。使用其它归档时，让预览地址和端口与快照的 `siteOrigin` 一致。命令只用于本地预览。
 
@@ -86,13 +86,13 @@ export LOCAL_URL=http://127.0.0.1:48738
 ) && python3 -m http.server 48738 --bind 127.0.0.1 --directory apps/site/dist
 ```
 
-另开终端，在同一仓库根目录设置相同的 `ARCHIVE_DIR` 和 `LOCAL_URL` 后执行以下命令。默认对照站点为 `https://supplychainsai.com`。脚本按 2026-12-14 的目录校验，复用前先检查商品数量及第二页样本是否变化。每次使用单独的归档副本，以免覆盖历史结果。
+另开终端，在同一仓库根目录设置相同的 `ARCHIVE_DIR` 和 `LOCAL_URL` 后执行以下命令。默认对照站点为 `https://supplychainsai.com`。脚本按 2026-12-14 的目录校验，复用前先检查商品数量及第二页样本是否变化。输入归档只用于读取。
 
 ```bash
 node docs/site-improvement-v1.1/data/verify-flow-two.js
 ```
 
-结果保存在归档目录下的 `flow-two-result-20261214.json` 和 `shots/flow2-20261214/`，不提交到仓库。
+每次运行在 `output/site-improvement-v1.1/` 下新建独立目录，保存结果 JSON 和截图。浏览器脚本可通过 `OUTPUT_DIR` 另选输出位置。生成文件不提交到仓库。
 
 ## 待甲方确认(汇总)
 

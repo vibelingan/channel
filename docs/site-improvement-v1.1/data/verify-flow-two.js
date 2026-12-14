@@ -23,7 +23,9 @@ const ARCHIVE = process.env.ARCHIVE_DIR || path.join(process.env.HOME, 'v11-audi
 const LIVE = process.env.LIVE_URL || 'https://supplychainsai.com';
 const LOCAL = process.env.LOCAL_URL || 'http://localhost:4399';
 const DAY = '20261214';
-const SNAPDIR = path.join(ARCHIVE, 'shots', `flow2-${DAY}`);
+const OUTPUT =
+  process.env.OUTPUT_DIR ||
+  path.resolve(import.meta.dirname, '../../../output/site-improvement-v1.1');
 
 const rows = JSON.parse(fs.readFileSync(path.join(ARCHIVE, 'products-live.json'), 'utf8'));
 const snap = JSON.parse(fs.readFileSync(path.join(ARCHIVE, 'snapshot-samples10.json'), 'utf8'));
@@ -38,22 +40,32 @@ if (
 ) {
   throw new Error('Expected 10 sample products and a matching local fixture origin');
 }
-const views = new Map(
-  sampleIds.map((id) => {
-    const payload = JSON.parse(fs.readFileSync(path.join(ARCHIVE, `${id}-view.json`), 'utf8'));
-    const view = payload.data;
-    if (
-      !payload.ok ||
-      view?._id !== id ||
-      !view.revision ||
-      view.revision !== details.get(id)?.revision ||
-      view.variants?.page !== 1 ||
-      view.variants.pageSize !== 50
-    )
-      throw new Error(`Mismatched sections-media archive: ${id}`);
-    return [id, payload];
-  }),
-);
+function readViews(suffix) {
+  return new Map(
+    sampleIds.map((id) => {
+      const payload = JSON.parse(
+        fs.readFileSync(path.join(ARCHIVE, `${id}-${suffix}.json`), 'utf8'),
+      );
+      const view = payload.data;
+      if (
+        !payload.ok ||
+        view?._id !== id ||
+        !view.revision ||
+        view.revision !== details.get(id)?.revision ||
+        view.variants?.page !== 1 ||
+        view.variants.pageSize !== 50
+      )
+        throw new Error(`Mismatched sections-media archive: ${id}`);
+      return [id, payload];
+    }),
+  );
+}
+const views = readViews('view');
+const responsiveViews = sampleIds.some((id) =>
+  fs.existsSync(path.join(ARCHIVE, `${id}-responsive.json`)),
+)
+  ? readViews('responsive')
+  : new Map();
 const subcatMap = JSON.parse(fs.readFileSync(path.join(ARCHIVE, 'subcat-map.json'), 'utf8')); // {childId: [productId]}
 const id2cat = new Map();
 for (const [cat, ids] of Object.entries(subcatMap)) for (const id of ids) id2cat.set(id, cat);
@@ -63,6 +75,10 @@ for (const fam of ['headphones', 'ai-gadgets']) {
 }
 const CAT_LABELS = ['Wired Headphones', 'Office Headphones', 'Bluetooth Headphones'];
 
+fs.mkdirSync(OUTPUT, { recursive: true });
+const runDir = fs.mkdtempSync(path.join(OUTPUT, 'flow-two-'));
+const SNAPDIR = path.join(runDir, 'shots');
+console.log('Report directory', runDir);
 const results = { pass: [], fail: [], shots: [], live: {}, local: {} };
 function ok(name) {
   results.pass.push(name);
@@ -88,7 +104,7 @@ async function apiMocks(page) {
   await page.route('**/api/images/*', async (route) => {
     const url = new URL(route.request().url());
     try {
-      const r = await fetch(new URL(url.pathname, LIVE).toString(), {
+      const r = await fetch(new URL(`${url.pathname}${url.search}`, LIVE).toString(), {
         signal: AbortSignal.timeout(25_000),
       });
       const buf = Buffer.from(await r.arrayBuffer());
@@ -141,10 +157,11 @@ async function apiMocks(page) {
       // 只回放实际采集的查询，普通详情不能代替带媒体的分页详情。
       const q = url.searchParams;
       if (q.size) {
-        const view = views.get(id);
+        const responsive = q.get('media') === 'responsive-v1';
+        const view = (responsive ? responsiveViews : views).get(id);
         if (
           view &&
-          q.size === 4 &&
+          q.size === (responsive ? 5 : 4) &&
           q.get('view') === 'sections-media' &&
           q.get('pagination') === 'byte-budget-v1' &&
           q.get('page') === '1' &&
@@ -553,7 +570,7 @@ let browser;
     env: 'AFTER=本地 preview(无后端)+Playwright mock /api(528 款线上真实导出; subcategoryIds 过滤=线上逐款分配实测拉取, 全选456/蓝牙263/无参460); SSG 家族页首屏 of 9=build fixture 环境产物(生产 build 用真实 API); BEFORE=线上现站真实 UI',
   };
   fs.writeFileSync(
-    path.join(ARCHIVE, `flow-two-result-${DAY}.json`),
+    path.join(runDir, `flow-two-result-${DAY}.json`),
     JSON.stringify(summary, null, 1),
   );
   console.log('SUMMARY', JSON.stringify(summary, null, 1));
