@@ -386,8 +386,12 @@ export function createArticleImportPublicationService(
             'CONFLICT',
             'The text changed after image placement. Confirm the intended layout; images will not be silently removed.',
           );
+        // Sync never changes a stored category: only the admin and the category tool do.
+        // The original's category is taken only when the article has none stored yet.
+        const intent = draft.content.intent ?? prepared.content.intent;
         const content = {
           ...prepared.content,
+          ...(intent === undefined ? {} : { intent }),
           body:
             importHash(prepared.content.body) === importHash(oldSource.content.body)
               ? draft.content.body

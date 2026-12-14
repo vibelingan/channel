@@ -319,6 +319,53 @@ test('a category change on a public article with no pending edits publishes at o
   assert.equal(synced.revision, 3);
   const afterSync = await f.repo.get({ actorId: 'admin', articleId: f.imported.articleId });
   assert.equal(afterSync?.content.intent, 'quality');
+  // A revised original that still carries its own (old or other) category does not move it back.
+  for (const [i, intent] of ['oem-development', 'wholesale'].entries()) {
+    const current = await f.publication.state(credential, f.imported.operationId);
+    const revised = await f.publication.sync(credential, f.imported.operationId, {
+      requestId: `revised-original-with-category-${i}`,
+      expectedRevision: current.revision,
+      expectedContentHash: current.contentHash,
+      expectedSourceHash: current.sourceHash,
+      source: { ...source, intent, excerpt: `Revised original ${i}.` },
+    });
+    assert.equal(revised.revision, current.revision + 1);
+    const kept = await f.repo.get({ actorId: 'admin', articleId: f.imported.articleId });
+    assert.equal(kept?.content.intent, 'quality');
+    assert.equal(kept?.content.excerpt, `Revised original ${i}.`);
+  }
+});
+
+test('source sync takes the original category only when the article has none stored', async (t) => {
+  const f = await setup(t);
+  // An article saved before categories were required: no stored category.
+  const row = f.rows.get(`articleDrafts/${f.imported.articleId}`) as {
+    draft: { content: Record<string, unknown> };
+  };
+  const { intent: _stored, ...uncategorized } = row.draft.content;
+  row.draft.content = uncategorized;
+  const draft = await f.repo.get({ actorId: 'admin', articleId: f.imported.articleId });
+  assert.equal(draft?.content.intent, undefined);
+  assert(draft);
+  const { intent: _omitted, ...withoutIntent } = source;
+  const first = await f.publication.sync(credential, f.imported.operationId, {
+    requestId: 'original-still-without-category',
+    expectedRevision: draft.revision,
+    expectedContentHash: articleContentHash(draft.content),
+    expectedSourceHash: f.request.expectedSourceHash,
+    source: { ...withoutIntent, excerpt: 'Still no category.' },
+  });
+  const stillNone = await f.repo.get({ actorId: 'admin', articleId: f.imported.articleId });
+  assert.equal(stillNone?.content.intent, undefined);
+  await f.publication.sync(credential, f.imported.operationId, {
+    requestId: 'original-gains-category',
+    expectedRevision: first.revision,
+    expectedContentHash: first.contentHash,
+    expectedSourceHash: first.sourceHash,
+    source: { ...source, intent: 'specs-certifications' },
+  });
+  const taken = await f.repo.get({ actorId: 'admin', articleId: f.imported.articleId });
+  assert.equal(taken?.content.intent, 'specs-certifications');
 });
 
 test('pending edits, private and withdrawn articles get the category in the draft only', async (t) => {

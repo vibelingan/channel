@@ -229,7 +229,7 @@ test('the category tool publishes a clean public article at once, retries to the
   assert.equal(set.articleId, first.articleId);
   assert.equal(set.message, '已改为「验厂与品质」并更新公开文章，访客现在可见。');
   assert.equal(accepted(first.articleId).content.intent, 'quality');
-  const tasks = releases().length;
+  let tasks = releases().length;
   const retried = await setArticleCategory(f.client, binding, ask);
   assert.deepEqual({ ...retried, replayed: false }, set);
   assert.equal(retried.replayed, true);
@@ -243,6 +243,18 @@ test('the category tool publishes a clean public article at once, retries to the
     { request: f.request },
   );
   assert.equal(again.alreadyPublished, true);
+  // A revised original that still says 'oem-development' is synced and published; the category stays.
+  const revised = await publishKbDocument(
+    f.client,
+    binding,
+    { ...selected, article: { ...selected.article, title: 'Prepared article, revised' } },
+    { ...approval, messageRef: 'wecom:customer:message-revised' },
+    { request: f.request },
+  );
+  assert.equal(revised.state, 'published');
+  assert.equal(accepted(first.articleId).content.title, 'Prepared article, revised');
+  assert.equal(accepted(first.articleId).content.intent, 'quality');
+  tasks = releases().length;
 
   // Pending edits: the category goes to the draft only, visitors keep the published version.
   const d = await f.repo.get({ actorId: 'admin', articleId: first.articleId });
