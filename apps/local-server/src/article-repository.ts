@@ -223,8 +223,6 @@ export function createLocalArticleRepository(transaction: ArticleTransaction): A
         }
         if (input.intent && input.uncategorized)
           throw new ArticleDraftError('VALIDATION_ERROR', 'Choose one article list filter.');
-        if (input.intent && input.uncategorized)
-          throw new ArticleDraftError('VALIDATION_ERROR', 'Choose one article list filter.');
         const rows = readDraftRecords(store)
           .map((row) => row.draft)
           .filter(
