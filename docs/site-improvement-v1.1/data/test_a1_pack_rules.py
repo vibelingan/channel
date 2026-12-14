@@ -44,15 +44,32 @@ class NameTests(unittest.TestCase):
 
     def test_iphone_removed_with_flag(self):
         name, flags = gen.clean_name('Factory Wholesale S Price I Phone Beat Headset')
-        self.assertNotRegex(name, r'i[\s-]?phone', name)
+        self.assertNotRegex(name, r'i[\s_-]?phones?', name)
         self.assertTrue(any('A-2' in f for f in flags))
         name2, flags2 = gen.clean_name('Stereo HiFi Earphones for iphone Headset')
-        self.assertNotRegex(name2, r'i[\s-]?phone')
+        self.assertNotRegex(name2, r'i[\s_-]?phones?')
+        self.assertTrue(any('A-2' in f for f in flags2))
+
+    def test_iphone_plural_removed_no_residue_s(self):
+        # 评审复算 87b9b584: 复数 "Iphones" 曾漏检且剥离残留单个 s 拼成 "Wirelesss"
+        name, flags = gen.clean_name(
+            'Business Noise-Canceling Microphone  Headset Long-Lasting Wireless Iphones Headphones'
+        )
+        self.assertEqual(
+            name,
+            'Business Noise-Canceling Microphone Headset Long-Lasting Wireless Headphones',
+        )
+        self.assertNotRegex(name, r'i[\s_-]?phones?')
+        self.assertTrue(any('A-2' in f for f in flags))
 
     def test_hifi_phone_not_false_positive(self):
         name, flags = gen.clean_name('HIFI Phone Headsets Stereo')
         self.assertIn('HIFI Phone', name)
         self.assertFalse(any('A-2' in f for f in flags))
+        # 复数形态同样不得误删("HIFI Phones" 词中的 I 不作 iPhone 起点)
+        name2, flags2 = gen.clean_name('Subwoofer HIFI Phones Stereo Headsets')
+        self.assertIn('HIFI Phones', name2)
+        self.assertFalse(any('A-2' in f for f in flags2))
 
 
 class DescriptionTests(unittest.TestCase):
@@ -133,9 +150,31 @@ class DescriptionTests(unittest.TestCase):
             'description': 'free wired control/mic 3.5mm wired headphones for iphone | Drivers Size | 40mm',
         }
         desc, flags = gen.clean_description(p)
-        self.assertNotRegex(desc, r'i[\s-]?phone')
+        self.assertNotRegex(desc, r'i[\s_-]?phones?')
         self.assertIn('Drivers Size', desc)
         self.assertTrue(any('A-2' in f for f in flags))
+
+    def test_iphone_plural_compatibility_removed(self):
+        # 复数兼容表述("for iphones")同样移除并标待核, 不残留单个 s
+        p = {
+            'name': 'V Wireless Headset', 'moq': 100,
+            'description': 'BT 5.0 stable connection for iphones and tablets | Driver | 40mm',
+        }
+        desc, flags = gen.clean_description(p)
+        self.assertNotRegex(desc, r'i[\s_-]?phones?')
+        self.assertNotIn('for s', desc)
+        self.assertIn('Driver', desc)
+        self.assertTrue(any('A-2' in f for f in flags))
+
+    def test_cell_phone_word_not_false_positive(self):
+        # "Cell Phone"/"to Phones" 是普通电话表述, 不是 Apple iPhone 兼容
+        p = {
+            'name': 'C Cell Phone Headset', 'moq': 100,
+            'description': 'BT connections to Phones, Tablets, TV and PC | Driver | 40mm',
+        }
+        desc, flags = gen.clean_description(p)
+        self.assertIn('Phones, Tablets', desc)
+        self.assertFalse(any('A-2' in f for f in flags))
 
     def test_customization_pending_flag_only_without_evidence(self):
         p_no_ev = {'name': 'A Headset', 'moq': 10,
@@ -171,6 +210,15 @@ class TransformVerifyTests(unittest.TestCase):
         good = {'name_after': 'Clean Name', 'description_after': 'Wireless headset with 40mm driver, OEM supported'}
         counts2 = dict(gen.verify_rows([good]))
         self.assertTrue(all(v == 0 for v in counts2.values()), counts2)
+
+    def test_verify_rows_detects_iphone_plural(self):
+        # 复数 "Iphones" 残留必须被自检逮住(本轮漏检根因: verify 词边界单数)
+        bad = {'name_after': 'Long-Lasting Wireless Iphones Headphones', 'description_after': ''}
+        counts = dict(gen.verify_rows([bad]))
+        self.assertEqual(counts['iPhone'], 1)
+        ok = {'name_after': 'Long-Lasting Wireless Headphones', 'description_after': 'for Cell Phones'}
+        counts2 = dict(gen.verify_rows([ok]))
+        self.assertEqual(counts2['iPhone'], 0)
 
 
 if __name__ == '__main__':

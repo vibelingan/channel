@@ -12,7 +12,15 @@
 | 337 款商品描述模板 | `Our 4,000m2 factory employs more than 4 R&D team members...` | 商品数据(阿里同步模板) |
 | 页脚 | 制造伙伴=`Channel Technology Limited`(channel-hk.com),法律主体=`Diversity Innovations Limited` | `i18n/content/en-US.md` footer |
 
-**核实结论**:两套数字分属两个主体。"4,000m²、4 人"来自制造伙伴 Channel Technology 的阿里供应商资料,被商品模板写成 "Our factory"(归属错误);首页 "5,000+m²、40+" 为 Diversity Innovations 营销口径。
+**原文出处(已核实的事实)**:两套数字来自两个不同原文。337 款商品模板原文写
+`Our 4,000m2 factory employs more than 4 R&D team members...`(阿里同步模板);首页/OEM
+页原文写 `5000+ m² Facility / 40+ Engineers`(Diversity Innovations 营销口径);页脚并列
+两个主体:制造伙伴=`Channel Technology Limited`(channel-hk.com),法律主体=`Diversity Innovations Limited`。
+
+**归属判断(初步推断,未获甲方确认,待核)**:按页脚主体分工推断,"4,000m²、4 人"疑似指
+制造伙伴 Channel Technology 的阿里供应商资料(商品模板把它写成 "Our factory" 属归属表述
+错误);首页 "5,000+m²、40+" 疑似 Diversity Innovations 营销口径。**两套数字各指哪座工厂、
+哪个主体,均需甲方确认后才能定稿**。
 
 **需甲方确认**:
 1. 各数字所指工厂、人员范围及统计日期;
@@ -71,13 +79,13 @@ and global delivery`)及该家族 SEO 描述(`i18n/content/catalog/en-US.md:183`
 
 ## A-2 iPhone 兼容机型资料
 
-7 款商品名称/描述含 iPhone 表述(含 1 款乱码 "I Phone Beat"),本批文案包已全部移除兼容表述并逐款标记待核。**需甲方提供资料支持的适用机型清单**,再按方案"仅列有资料支持的兼容型号"恢复表述。
+8 款商品名称/描述含 iPhone 变体表述(af1b6ac4 评审复算后口径:单数词边界 7 款 + 复数 "Iphones" 1 款 87b9b584 曾漏检、已补复数回归修正;另含 1 款乱码 "I Phone Beat")。本批文案包已全部移除兼容表述并逐款标记待核。**需甲方提供资料支持的适用机型清单**,再按方案"仅列有资料支持的兼容型号"恢复表述。
 
 ## A-1-4 商品定制能力逐款确认(评审新增)
 
 **背景**:首批曾给 337 款统一新增"印标/包装/颜色材料定制"承诺,PR #95 评审指出缺逐款依据,已全部撤回。重生成后规则:仅当清洗后的**源文自身**提及 logo/品牌/包装/custom/OEM/ODM 时才保留其表述(源文证据),否则不写承诺。
 
-**现状统计**:163 款带复核标记,其中 **117 款清洗后源文无任何定制证据**(已撤回统一承诺、逐款标待核)。清单见文案包 CSV `review_flags` 列含"定制能力缺逐款资料"的行。
+**现状统计**:164 款带复核标记,其中 **117 款清洗后源文无任何定制证据**(已撤回统一承诺、逐款标待核)。清单见文案包 CSV `review_flags` 列含"定制能力缺逐款资料"的行。
 
 **需甲方**:逐款或按产品线提供定制能力依据(哪些支持 logo 印制/定制包装/颜色材料定制),执行方据此恢复相应表述;确认前一律不写定制承诺。
 

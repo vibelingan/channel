@@ -3,7 +3,7 @@
 > 全量 528 款的交付副本在仓库外 `~/v11-audit-archive/a1-copy-pack.csv`(AGENTS.md:批量导出不入仓);
 > 重生成与自检命令见 `00-OVERVIEW.md` §可复现步骤。本页 10 款覆盖全部清洗规则(评审要求样本补至 10)。
 
-> 复核标记共 163 款:A-2 移除 iPhone 表述 7 | 定制能力缺逐款资料 117 | R&D 模板需重写 32 | 原描述为空 4 | 规格块缺失 7。(清洗后为空的 11 款全部带补写标记,含原空 4 + 规格块缺失 7)
+> 复核标记共 164 款:A-2 移除 iPhone 表述 8 | 定制能力缺逐款资料 117 | R&D 模板需重写 32 | 原描述为空 4 | 规格块缺失 7。(清洗后为空的 11 款全部带补写标记,含原空 4 + 规格块缺失 7)
 
 ## 样本 1:Hot-Selling 促销名移除 + 定制块撤回后的标准模板
 
@@ -51,15 +51,19 @@ With packaging, power Cable and Aux cable Lead Time & Ordering
 - MOQ: 2 units
 ```
 
-## 样本 2:Wirelesss 拼写修正
+## 样本 2:A-2:iPhone 复数表述移除(评审复算修正,待核)
+
+> 评审复算发现本款(原误归类为拼写修正):名称含复数 "Iphones",旧规则的
+> 单数词边界 `\bi[\s-]?phone\b` 不命中复数,导致残留且未标待核。已补复数
+> 回归(检测/剥离/自检三处同改,防残留单个 s、防误删 HIFI Phone)。
 
 - URL:`https://supplychainsai.com/products/p-87b9b584-b334-4189-a6fc-9157bf3d32dc/`  | 家族:headphones | MOQ:2
 
-- 复核标记:无(清洗后内容完整,无待核项)
+- 复核标记:A-2:移除 iPhone/Beat 表述(适用机型资料待核,按参数页核对)
 
 **名称(前):**`Business Noise-Canceling Microphone  Headset Long-Lasting Wireless Iphones Headphones`
 
-**名称(后):**`Business Noise-Canceling Microphone Headset Long-Lasting Wireless Iphones Headphones`
+**名称(后):**`Business Noise-Canceling Microphone Headset Long-Lasting Wireless Headphones`
 
 **描述(前,节选):**
 ```

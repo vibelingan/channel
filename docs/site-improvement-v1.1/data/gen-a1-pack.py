@@ -25,9 +25,12 @@ HOT_PAT = re.compile(
     r'|\bhot on sale\b|\bHot for\b|\bNew Product\b',
     re.I,
 )
-# iPhone 家族表述(词边界防 "HIFI Phone" 假阳性)
-IPHONE_PAT = re.compile(r'\bi[\s-]?phone\b', re.I)
-IPHONE_STRIP_PAT = re.compile(r'\s*(with |for )?(Apple\s+)?i[\s-]?phone(?: beat)?', re.I)
+# iPhone 家族表述(词边界防 "HIFI Phone"/"Cell Phone" 假阳性;
+# phones? 覆盖复数 "Iphones" —— 评审复算: 单数词边界曾漏 87b9b584,
+# 剥离后残留单个 s 拼成 "Wirelesss")
+IPHONE_PAT = re.compile(r'\bi[\s_-]?phones?\b', re.I)
+# \b 起界: "HIFI Phones" 词中的 I 不作起点(否则吃掉尾部留 "HIF" 残段)
+IPHONE_STRIP_PAT = re.compile(r'\s*(with |for )?(Apple\s+)?\bi[\s_-]?phones?(?: beat)?', re.I)
 # 定制能力源文证据: 清洗后的源描述自身提及才算有逐款依据
 CUSTOM_EVIDENCE = re.compile(r'\blogo\b|\bbranding\b|\bpackag|\bcustom|OEM|ODM', re.I)
 # 阿里页尾引流块: 以明确的引流锚点判定, 再向左扩展吸收相邻页尾单元格
@@ -183,8 +186,8 @@ def clean_description(p: dict) -> tuple[str, list[str]]:
     desc_a = strip_promo(desc_a)
     # A-2: 描述中 iPhone 兼容表述移除, 资料不足标待核
     if IPHONE_PAT.search(desc_a):
-        desc_a = re.sub(r'\s*\b(?:for|with|to)\s+i[\s-]?phone\b', '', desc_a, flags=re.I)
-        desc_a = re.sub(r'\s*,?\s*\bi[\s-]?phone\b', '', desc_a, flags=re.I)
+        desc_a = re.sub(r'\s*\b(?:for|with|to)\s+i[\s_-]?phones?\b', '', desc_a, flags=re.I)
+        desc_a = re.sub(r'\s*,?\s*\bi[\s_-]?phones?\b', '', desc_a, flags=re.I)
         desc_a = re.sub(r'[ \t]{2,}', ' ', desc_a)
         flags.append('A-2:移除描述中 iPhone 表述,适用机型资料待核')
     # 评审要求: 源文无定制证据的, 不新增定制承诺并逐款标待核
@@ -227,7 +230,7 @@ VERIFY_PATTERNS = [
     (re.compile(r'\bBlue[\s_-]tooth\b', re.I), 'Blue tooth 变体'),
     (re.compile(r'\bWirelesss\b', re.I), 'Wirelesss'),
     (re.compile(r'\bheadphoone\b', re.I), 'headphoone'),
-    (re.compile(r'\bi[\s-]?phone\b', re.I), 'iPhone'),
+    (re.compile(r'\bi[\s_-]?phones?\b', re.I), 'iPhone'),
     (re.compile(r'feel free to contact us|Welcome to (visit|contact)|WHY US', re.I), '阿里引流语'),
     (re.compile(r'Company Introduction'), 'Company Introduction'),
     (re.compile(r'4,000'), '4,000'),
