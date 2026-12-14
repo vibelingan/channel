@@ -291,7 +291,7 @@ def invoke(config, operation, payload, kb=None, execute=run_json):
         if result.get("ok") is False:
             return {**result, **{k: payload[k] for k in ("documentId", "slug") if k in payload}}
         if (not re.fullmatch(r"article-[a-f0-9]{64}", result.get("articleId", "")) or result.get("intent") != payload["intent"]
-                or result.get("outcome") not in ("unchanged", "published", "saved-to-draft")):
+                or result.get("outcome") not in ("unchanged", "published", "saved-to-draft", "release-in-progress")):
             raise ValueError("网站分类回执未确认")
         return {**result, **{k: payload[k] for k in ("documentId", "slug") if k in payload}}
     if config["role"] == "publisher" and operation == "get-import":

@@ -19,7 +19,7 @@ description: 发布助手从 diversity 知识库读取指定成稿，按客户�
 
 网站只有七个分类：OEM／一站式开发（`oem-development`）、贴牌与定制（`private-label`）、成本与报价（`costs-quotes`）、验厂与品质（`quality`）、供应链观点（`supply-chain`）、批发与选品（`wholesale`）、规格与认证（`specs-certifications`）。分类可以改，不能清除，也没有“未分类”这个值。新稿由内容助手在 `article.intent` 里选一个，取稿时原样保留；此前没带分类保存的旧稿原样重试仍可交接，不要补填。没有分类、网址名也没有对应分类的文章不能发布，先设分类。分类不代表客户同意公开。
 
-业主在群里要求给文章归类或改分类时，调用 channel_blog_set_category：documentId 填这篇的知识库文档编号；没有知识库文档的官网文章，articleUrl 填公开网址或网址名。category 按文章主要回答的买家问题自己从七个里选，instruction 传客户原话，已有 requestRef 一并传。只改分类，不改正文；后台有人改过的文章也可以改。按返回的 message 如实回复：outcome=published 表示访客已经看到；saved-to-draft 表示存入草稿，这篇有未发布的修改或尚未公开，下次发布后显示；unchanged 表示已是该分类。工具不会公开私有或已撤回的文章。从未公开的草稿没有网址，请编辑在后台设分类。
+业主在群里要求给文章归类或改分类时，调用 channel_blog_set_category：documentId 填这篇的知识库文档编号；没有知识库文档的官网文章，articleUrl 填公开网址或网址名。category 按文章主要回答的买家问题自己从七个里选，instruction 传客户原话，已有 requestRef 一并传。只改分类，不改正文；后台有人改过的文章也可以改。按返回的 message 如实回复：outcome=published 表示访客已经看到；saved-to-draft 表示存入草稿，这篇有未发布的修改或尚未公开，下次发布后显示；release-in-progress 表示存入草稿，但这篇另有一次发布正在进行或待核查，这次没有重新发布；unchanged 表示已是该分类。工具报错时照 message 原样转告：只有写明“未做改动”的才是什么都没改，写明“存入草稿”的分类已保存但访客还看不到。工具不会公开私有或已撤回的文章。从未公开的草稿没有网址，请编辑在后台设分类。
 
 同一篇文章再次保存时，内容有任何不同都会被拒绝，提示编辑原稿，不另建文；只差分类时改用 channel_blog_set_category。发布时同步修订过的知识库原稿不改分类：文章已有分类就保留，原稿写的分类不会覆盖它；只有文章还没有分类时才采用原稿的分类。要改现有文章的分类，只能用 channel_blog_set_category（或由编辑在后台改）。
 

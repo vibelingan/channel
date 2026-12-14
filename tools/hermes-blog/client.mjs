@@ -20,10 +20,25 @@ const receiptSchema = z
   })
   .strict();
 export class BlogToolError extends Error {
-  constructor(message, status) {
+  constructor(message, status, detail = {}) {
     super(message);
     this.name = 'BlogToolError';
     this.status = status;
+    /** The website's own error code and message, when its reply carried them. */
+    this.code = detail.code;
+    this.serverMessage = detail.serverMessage;
+  }
+}
+/** The `{ ok: false, error: { code, message } }` reply of the website, or nothing if it is not one. */
+function failureDetail(body) {
+  try {
+    const value = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(body));
+    const error = value?.ok === false ? value.error : null;
+    return typeof error?.code === 'string' && typeof error?.message === 'string'
+      ? { code: error.code, serverMessage: error.message }
+      : {};
+  } catch {
+    return {};
   }
 }
 export function readBlogToolConfig(env) {
@@ -106,6 +121,7 @@ export function createBlogToolClient(config, { request = fetchFully, pause = del
       throw new BlogToolError(
         `网站拒绝了草稿请求（HTTP ${response.status}）。请检查凭证、内容或额度，不要换请求号重试。`,
         response.status,
+        failureDetail(response.body),
       );
     try {
       const envelope = z

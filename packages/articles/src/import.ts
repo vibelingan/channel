@@ -13,6 +13,8 @@ export class ArticleImportError extends Error {
       | 'NOT_FOUND'
       | 'CONFLICT'
       | 'RATE_LIMITED'
+      // The category is in the draft, but its publication failed for a reason a retry will not fix.
+      | 'SAVED_NOT_PUBLISHED'
       | 'UNAVAILABLE',
     message: string,
     readonly retryAfterSeconds?: number,

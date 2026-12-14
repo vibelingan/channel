@@ -191,6 +191,7 @@ export async function handleArticleImportEvent(
         NOT_FOUND: 404,
         CONFLICT: 409,
         RATE_LIMITED: 429,
+        SAVED_NOT_PUBLISHED: 409,
         UNAVAILABLE: 503,
       };
       return failure(

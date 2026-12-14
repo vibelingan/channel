@@ -149,10 +149,20 @@ function categoryMessage(receipt) {
     return receipt.state !== 'published' || receipt.visibleNow
       ? `这篇文章已经是${name}，没有改动。`
       : `草稿已经是${name}，没有改动；访客在下次发布后看到。`;
+  if (receipt.outcome === 'release-in-progress')
+    return `已改为${name}并存入草稿。这篇文章另有一次发布正在进行或待核查，这次没有重新发布；那次处理完后再发布，访客才会看到新分类。`;
   if (receipt.state === 'published')
     return `已改为${name}并存入草稿。这篇文章还有未发布的修改，分类在下次发布后显示。`;
   if (receipt.state === 'withdrawn') return `已改为${name}并存入草稿。文章已撤回，没有重新公开。`;
   return `已改为${name}并存入草稿。文章尚未公开，发布后显示。`;
+}
+
+/** The website answered from before the category route existed: its router, not the service. */
+function missingCategoryRoute(error) {
+  return (
+    error.status === 404 &&
+    !(error.code === 'NOT_FOUND' && error.serverMessage !== 'Route not found.')
+  );
 }
 
 /** Changes only the category. The website decides whether visitors see it now. */
@@ -172,15 +182,37 @@ export async function setArticleCategory(client, binding, value) {
     });
     return { ...receipt, message: categoryMessage(receipt) };
   } catch (error) {
-    if (error instanceof BlogToolError && error.status === 404)
+    if (!(error instanceof BlogToolError) || error.status === undefined) throw error;
+    const name = `「${categoryNames[input.intent]}」`;
+    // Mapped by the website's error code: only refusals before any save say "未做改动".
+    if (missingCategoryRoute(error))
+      throw new BlogToolError(
+        '网站还没有更新到支持改分类的版本，未做改动。请等网站更新后再试，或在后台设置分类。',
+        404,
+      );
+    if (error.status === 404)
       throw new BlogToolError(
         input.documentId === undefined
           ? '这个网址没有发布过文章。从未公开的草稿请在后台设置分类，或提供它的知识库文档编号。'
           : '这篇知识库文档还没有存入网站，先保存网站草稿再改分类。',
         404,
       );
-    if (error instanceof BlogToolError && error.status === 400)
+    if (error.code === 'SAVED_NOT_PUBLISHED')
+      throw new BlogToolError(
+        `已改为${name}并存入草稿，但公开文章没有更新，访客暂时看不到新分类。请在后台检查这篇文章后再发布。`,
+        error.status,
+      );
+    if (error.code === 'RATE_LIMITED')
+      throw new BlogToolError('改分类次数已达上限，这次未做改动。请稍后用同一指令重试。', 429);
+    if (error.code === 'INVALID_REQUEST')
       throw new BlogToolError('分类只能是七个分类之一，未做改动。', 400);
+    if (error.code === 'CONFLICT')
+      throw new BlogToolError('这条指令已经用于另一次改分类，未做改动。请核对原指令。', 409);
+    if (error.status >= 500)
+      throw new BlogToolError(
+        `改为${name}的结果尚未确认：分类可能已存入草稿，公开文章是否更新还不确定。请用同一指令重试，不会重复改动。`,
+        error.status,
+      );
     throw error;
   }
 }

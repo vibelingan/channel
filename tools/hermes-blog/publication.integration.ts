@@ -326,3 +326,100 @@ test('the category tool publishes a clean public article at once, retries to the
   assert.equal(byUrl.articleId, first.articleId);
   assert.match(byUrl.message, /草稿已经是「批发与选品」/);
 });
+
+test('a category replay reports what it did; errors say whether the draft holds the category', async (t) => {
+  const f = fixture(t);
+  await publishKbDocument(f.client, binding, selected, approval, { request: f.request });
+  const ask = {
+    documentId: selected.documentId,
+    workspaceId: selected.workspaceId,
+    intent: 'quality',
+    approval: { messageRef: 'wecom:owner:category-replay', instruction: '把这篇归到验厂与品质' },
+  };
+  const first = await setArticleCategory(f.client, binding, ask);
+  assert.equal(first.outcome, 'published');
+  const later = await setArticleCategory(f.client, binding, {
+    ...ask,
+    intent: 'wholesale',
+    approval: { ...ask.approval, messageRef: 'wecom:owner:category-later' },
+  });
+  assert.equal(later.outcome, 'published');
+  // The receipt check accepts the replay: it is what the first request did, not today's state.
+  const replay = await setArticleCategory(f.client, binding, ask);
+  assert.deepEqual({ ...replay, replayed: false }, first);
+  assert.equal(replay.replayed, true);
+
+  const stubbed = (status, data) =>
+    createBlogToolClient(
+      {
+        apiOrigin:
+          'https://diversity-123-d9grnqfux221323bb-1443560658.ap-shanghai.app.tcloudbase.com',
+        siteOrigin: 'https://supplychainsai.com',
+        integrationId: binding.integrationId,
+        credential,
+      },
+      {
+        request: async () => ({ status, headers: new Headers(), body: Buffer.from(data) }),
+        pause: async () => {},
+      },
+    );
+  const failure = (status, code, message) =>
+    setArticleCategory(
+      stubbed(status, JSON.stringify({ ok: false, error: { code, message } })),
+      binding,
+      { slug: 'prepared-article', intent: 'quality', approval: ask.approval },
+    );
+  // A website from before the category route answers from its router.
+  for (const reply of [
+    () => failure(404, 'NOT_FOUND', 'Route not found.'),
+    () =>
+      setArticleCategory(stubbed(404, 'Not Found'), binding, {
+        slug: 'prepared-article',
+        intent: 'quality',
+        approval: ask.approval,
+      }),
+  ])
+    await assert.rejects(reply(), /网站还没有更新到支持改分类的版本，未做改动/);
+  await assert.rejects(
+    failure(404, 'NOT_FOUND', 'No article has been published at this URL.'),
+    /这个网址没有发布过文章/,
+  );
+  // Saved to the draft, not public: never "未做改动".
+  await assert.rejects(
+    failure(409, 'SAVED_NOT_PUBLISHED', 'The category is saved in the draft, but ...'),
+    (error) =>
+      /已改为「验厂与品质」并存入草稿，但公开文章没有更新/.test(error.message) &&
+      !/未做改动/.test(error.message),
+  );
+  await assert.rejects(
+    failure(503, 'UNAVAILABLE', 'The category is saved in the draft; ...'),
+    (error) => /同一指令重试/.test(error.message) && !/未做改动/.test(error.message),
+  );
+  await assert.rejects(
+    failure(429, 'RATE_LIMITED', 'Category change limit reached. Retry later.'),
+    /已达上限，这次未做改动。请稍后/,
+  );
+  await assert.rejects(
+    failure(400, 'INVALID_REQUEST', 'Invalid publication request.'),
+    /七个分类之一，未做改动/,
+  );
+  // Another release was running: the category waits in the draft, and the message says why.
+  const busy = await setArticleCategory(
+    stubbed(
+      200,
+      JSON.stringify({
+        ok: true,
+        data: {
+          ...first,
+          message: undefined,
+          replayed: false,
+          outcome: 'release-in-progress',
+          visibleNow: false,
+        },
+      }),
+    ),
+    binding,
+    ask,
+  );
+  assert.match(busy.message, /另有一次发布正在进行或待核查/);
+});

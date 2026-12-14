@@ -1,13 +1,15 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import test from 'node:test';
+import { ArticleDraftError } from '@vibelingan-channel/articles/draft-repository';
 import { articleContentHash, saveArticleDraft } from '@vibelingan-channel/articles/drafts';
-import { prepareArticleImport } from '@vibelingan-channel/articles/import';
+import { importHash, prepareArticleImport } from '@vibelingan-channel/articles/import';
 import {
   createArticleImportPublicationService,
   publicationAccessId,
 } from '@vibelingan-channel/articles/import-publication';
 import { createArticleImportService } from '@vibelingan-channel/articles/import-store';
+import type { ArticleStoreTransaction } from '@vibelingan-channel/articles/transaction-store';
 import { articleTransaction, createCloudBaseArticleRepository } from './article-repository.ts';
 import { articleSdkFixture } from './article-sdk-fixture.test-helper.ts';
 const secret = 'f'.repeat(64);
@@ -562,4 +564,155 @@ test('a draft-only key cannot change a category', async (t) => {
     { code: 'UNAUTHORIZED' },
   );
   assert.deepEqual(f.rows, before);
+});
+
+const categoryRows = (f: { rows: Map<string, unknown> }, prefix: string) =>
+  [...f.rows.keys()].filter((k) => k.startsWith(`articleImports/${prefix}`)).length;
+
+test('category requests have their own per-key limits: 30 a minute, 300 a day, replays free', async (t) => {
+  const f = await setup(t);
+  let time = now + 1000;
+  const service = createArticleImportPublicationService(articleTransaction(f.db), () => time);
+  const target = { operationId: f.imported.operationId };
+  const intents = ['quality', 'wholesale', 'costs-quotes'];
+  // Re-categorising a dozen articles at once works, and so does the rest of the minute.
+  for (let i = 0; i < 30; i++) {
+    const result = await service.category(
+      credential,
+      categoryRequest(target, intents[i % 3] ?? 'quality', `bulk-${i}`),
+    );
+    assert.equal(result.replayed, false);
+  }
+  const before = structuredClone(f.rows);
+  await assert.rejects(
+    service.category(credential, categoryRequest(target, 'quality', 'bulk-30')),
+    {
+      code: 'RATE_LIMITED',
+      message: /Retry later/,
+      retryAfterSeconds: 59,
+    },
+  );
+  assert.deepEqual(f.rows, before);
+  // A replay is not charged and still answers.
+  assert.equal(
+    (await service.category(credential, categoryRequest(target, 'quality', 'bulk-0'))).replayed,
+    true,
+  );
+  assert.deepEqual(f.rows, before);
+  // Publication counters are separate from category counters.
+  assert.equal(
+    [...f.rows.keys()].filter((k) => k.startsWith('articleImportLimits/publication-limit-')).length,
+    0,
+  );
+  // The day limit: 299 earlier today, one more fits, then nothing until tomorrow.
+  time = now + 3600000;
+  const day = `category-limit-${importHash([f.key.integrationId, 'day'])}`;
+  f.put('articleImportLimits', day, {
+    integrationId: f.key.integrationId,
+    kind: 'day',
+    window: Math.floor(time / 86400000),
+    count: 299,
+  });
+  await service.category(credential, categoryRequest(target, 'wholesale', 'day-300'));
+  time += 60000;
+  const full = structuredClone(f.rows);
+  await assert.rejects(
+    service.category(credential, categoryRequest(target, 'quality', 'day-301')),
+    { code: 'RATE_LIMITED', message: /Retry later/, retryAfterSeconds: 86400 - 3660 },
+  );
+  assert.deepEqual(f.rows, full);
+});
+
+test('a replay reports what that request did, even after a later category was published', async (t) => {
+  const f = await setup(t);
+  await f.publication.change(credential, f.imported.operationId, f.request);
+  const target = { operationId: f.imported.operationId };
+  const first = await f.publication.category(credential, categoryRequest(target, 'quality'));
+  assert.equal(first.outcome, 'published');
+  assert.equal(first.visibleNow, true);
+  const second = await f.publication.category(credential, categoryRequest(target, 'wholesale'));
+  assert.equal(second.outcome, 'published');
+  const tasks = releaseTasks(f);
+  const replay = await f.publication.category(credential, categoryRequest(target, 'quality'));
+  assert.deepEqual(replay, { ...first, replayed: true });
+  assert.equal(releaseTasks(f), tasks);
+  const accepted = f.rows.get(`articleAccepted/${f.imported.articleId}`) as {
+    publication: { content: { intent: string } };
+  };
+  assert.equal(accepted.publication.content.intent, 'wholesale');
+  assert.equal(categoryRows(f, 'category-result-'), 2);
+});
+
+test('a release already running is reported as such; the category waits in the draft', async (t) => {
+  const f = await setup(t);
+  await f.publication.change(credential, f.imported.operationId, f.request);
+  const admin = createCloudBaseArticleRepository(f.db);
+  const queued = await admin.releases.request('admin', {
+    operation: 'withdraw',
+    articleId: f.imported.articleId,
+    expectedRevision: 1,
+    requestId: 'queued-withdrawal',
+  });
+  assert.equal(queued.state, 'QUEUED');
+  const tasks = releaseTasks(f);
+  const live = createArticleImportPublicationService(articleTransaction(f.db));
+  const set = categoryRequest({ operationId: f.imported.operationId }, 'quality');
+  const result = await live.category(credential, set);
+  assert.equal(result.outcome, 'release-in-progress');
+  assert.equal(result.changed, true);
+  assert.equal(result.state, 'published');
+  assert.equal(result.visibleNow, false);
+  assert.equal(releaseTasks(f), tasks);
+  const draft = await f.repo.get({ actorId: 'admin', articleId: f.imported.articleId });
+  assert.equal(draft?.content.intent, 'quality');
+  assert.equal(draft?.published?.revision, 1);
+  assert.deepEqual(await live.category(credential, set), { ...result, replayed: true });
+});
+
+test('a publish step that fails after the draft is saved says so; a transient failure retries', async (t) => {
+  const f = await setup(t);
+  await f.publication.change(credential, f.imported.operationId, f.request);
+  const transaction = articleTransaction(f.db);
+  let failure: Error | null = null;
+  const failing: ArticleStoreTransaction = (work) =>
+    transaction((store) =>
+      work({
+        read: (collection, id) => store.read(collection, id),
+        write: async (collection, id, value) => {
+          if (failure && collection === 'articleReleaseTasks') throw failure;
+          await store.write(collection, id, value);
+        },
+      }),
+    );
+  const service = createArticleImportPublicationService(failing, () => now + 1000);
+  const set = categoryRequest({ operationId: f.imported.operationId }, 'quality');
+  const accepted = () =>
+    (
+      f.rows.get(`articleAccepted/${f.imported.articleId}`) as {
+        publication: { content: { intent: string } };
+      }
+    ).publication.content.intent;
+  failure = new ArticleDraftError(
+    'VALIDATION_ERROR',
+    'Complete every owned article image before publishing.',
+  );
+  await assert.rejects(service.category(credential, set), {
+    code: 'SAVED_NOT_PUBLISHED',
+    message: /saved in the draft.*not updated: Complete every owned article image/,
+  });
+  const draft = await f.repo.get({ actorId: 'admin', articleId: f.imported.articleId });
+  assert.equal(draft?.content.intent, 'quality');
+  assert.equal(accepted(), 'oem-development');
+  assert.equal(categoryRows(f, 'category-result-'), 0);
+  failure = new Error('connection reset');
+  await assert.rejects(service.category(credential, set), {
+    code: 'UNAVAILABLE',
+    message: /saved in the draft.*Keep the same request/,
+  });
+  assert.equal(accepted(), 'oem-development');
+  failure = null;
+  const retried = await service.category(credential, set);
+  assert.equal(retried.outcome, 'published');
+  assert.equal(retried.replayed, true);
+  assert.equal(accepted(), 'quality');
 });

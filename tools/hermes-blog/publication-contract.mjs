@@ -63,7 +63,7 @@ export const categoryReceiptSchema = z
       .string()
       .regex(/^https:\/\/supplychainsai\.com\/blog\/[a-z0-9]+(?:-[a-z0-9]+)*\/$/)
       .nullable(),
-    outcome: z.enum(['unchanged', 'published', 'saved-to-draft']),
+    outcome: z.enum(['unchanged', 'published', 'saved-to-draft', 'release-in-progress']),
     visibleNow: z.boolean(),
     replayed: z.boolean(),
   })

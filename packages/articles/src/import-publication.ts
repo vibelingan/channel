@@ -12,6 +12,7 @@ import { type ArticleIntent, ArticleIntentSchema, effectiveArticleIntent } from 
 import { articleImageIds } from './media.ts';
 import { parsePublishedArticle, publicationModifiedAt } from './publication.ts';
 import { createArticleReleaseStore } from './release-store.ts';
+import { ArticleReleaseStateSchema, articleReleaseActive } from './release.ts';
 import type { ArticleStore, ArticleStoreTransaction } from './transaction-store.ts';
 
 const identity = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9:_-]{0,127}$/);
@@ -83,6 +84,50 @@ function known(error: unknown): ArticleImportError | null {
   }
   return null;
 }
+/**
+ * Per-key request counters in fixed minute and day windows. Nothing is written here: the caller
+ * writes the returned counters in the same transaction as the work they pay for.
+ */
+async function charge(
+  store: ArticleStore,
+  integrationId: string,
+  prefix: 'publication-limit' | 'category-limit',
+  windows: readonly (readonly ['minute' | 'day', number, number])[],
+  time: number,
+  message: string,
+) {
+  const limits: { id: string; body: Record<string, unknown> }[] = [];
+  for (const [kind, milliseconds, maximum] of windows) {
+    const id = `${prefix}-${importHash([integrationId, kind])}`;
+    const current = z
+      .object({
+        _id: z.literal(id),
+        integrationId: z.literal(integrationId),
+        kind: z.literal(kind),
+        window: z.number().int().nonnegative().safe(),
+        count: z.number().int().nonnegative().safe(),
+      })
+      .strict()
+      .nullable()
+      .parse(await store.read('articleImportLimits', id));
+    const window = Math.floor(time / milliseconds);
+    if (current && current.window > window) throw Error('Publication clock moved backwards');
+    const count = current?.window === window ? current.count : 0;
+    if (count >= maximum)
+      throw new ArticleImportError(
+        'RATE_LIMITED',
+        message,
+        Math.ceil(((window + 1) * milliseconds - time) / 1000),
+      );
+    limits.push({ id, body: { integrationId, kind, window, count: count + 1 } });
+  }
+  return limits;
+}
+/** Re-categorising a dozen articles at once fits; a runaway loop stops within a minute. */
+export const CATEGORY_LIMITS = [
+  ['minute', 60000, 30],
+  ['day', 86400000, 300],
+] as const;
 /** The separately granted publication capability; draft-only keys never pass. */
 async function publisher(store: ArticleStore, credential: string, time: number) {
   const auth = parseIntegrationCredential(credential);
@@ -224,6 +269,31 @@ const categoryRecordSchema = z
     messageRefHash: hash,
   })
   .strict();
+/** What one category request did, recorded when it finished; a replay returns this. */
+const categoryReceiptSchema = z
+  .object({
+    articleId: identity,
+    slug: z.string().max(120),
+    intent: ArticleIntentSchema,
+    previousIntent: ArticleIntentSchema.nullable(),
+    changed: z.boolean(),
+    revision: z.number().int().positive().safe(),
+    state: z.enum(['ready', 'published', 'withdrawn']),
+    publicUrl: z.string().nullable(),
+    outcome: z.enum(['unchanged', 'published', 'saved-to-draft', 'release-in-progress']),
+    visibleNow: z.boolean(),
+  })
+  .strict();
+const categoryResultSchema = z
+  .object({
+    _id: z.string().regex(/^category-result-[a-f0-9]{64}$/),
+    kind: z.literal('category-result'),
+    integrationId: z.string(),
+    receipt: categoryReceiptSchema,
+  })
+  .strict();
+const categoryResultId = (recordId: string) =>
+  `category-result-${recordId.slice('category-request-'.length)}`;
 export interface ArticleCategoryReceipt {
   articleId: string;
   slug: string;
@@ -233,10 +303,23 @@ export interface ArticleCategoryReceipt {
   revision: number;
   state: 'ready' | 'published' | 'withdrawn';
   publicUrl: string | null;
-  /** unchanged: it already had this category. published: visitors see it now. saved-to-draft: it shows after the next publish. */
-  outcome: 'unchanged' | 'published' | 'saved-to-draft';
+  /**
+   * unchanged: it already had this category. published: visitors see it now. saved-to-draft: it
+   * shows after the next publish. release-in-progress: saved to the draft while another release
+   * of this article was running or needed a check, so nothing was republished.
+   */
+  outcome: 'unchanged' | 'published' | 'saved-to-draft' | 'release-in-progress';
   visibleNow: boolean;
   replayed: boolean;
+}
+/**
+ * Another release of the article is running or needs a check; the category waits in the draft.
+ * A draft error, so transaction wrappers pass it through unchanged instead of hiding it.
+ */
+class CategoryReleaseBusy extends ArticleDraftError {
+  constructor() {
+    super('CONFLICT', 'An article release is already in progress or requires a check.');
+  }
 }
 async function categoryTarget(
   store: ArticleStore,
@@ -460,8 +543,21 @@ export function createArticleImportPublicationService(
             record.requestHash !== requestHash
           )
             return fail('CONFLICT', 'This category request was already used for another change.');
-          return { record, replayed: true };
+          const result = await store.read('articleImports', categoryResultId(id));
+          const done = result === null ? null : categoryResultSchema.parse(result);
+          if (done && done.integrationId !== key.integrationId)
+            throw Error('Category result identity differs');
+          return { record, replayed: true, done: done?.receipt ?? null };
         }
+        // Counted before anything is written; replays above are free.
+        const limits = await charge(
+          store,
+          key.integrationId,
+          'category-limit',
+          CATEGORY_LIMITS,
+          time,
+          'Category change limit reached. Retry later.',
+        );
         const articleId = await categoryTarget(store, key, input.target);
         const rawDraft = await store.read('articleDrafts', articleId);
         if (!rawDraft || typeof rawDraft !== 'object' || Array.isArray(rawDraft))
@@ -499,11 +595,16 @@ export function createArticleImportPublicationService(
           createdAt: new Date(time).toISOString(),
           messageRefHash: importHash(input.approval.messageRef),
         });
+        for (const counter of limits)
+          await store.write('articleImportLimits', counter.id, counter.body);
         if (changed) await store.write('articleDrafts', articleId, { ...draftBody, draft: next });
         await store.write('articleImports', id, record);
-        return { record: { _id: id, ...record }, replayed: false };
+        return { record: { _id: id, ...record }, replayed: false, done: null };
       });
       const { record } = decided;
+      // A replay reports what the first request did, not what the article looks like now.
+      if (decided.done) return { ...decided.done, replayed: true };
+      let busy = false;
       if (record.publish) {
         const release = createArticleReleaseStore(transaction, clock, {
           mode: 'server',
@@ -532,6 +633,15 @@ export function createArticleImportPublicationService(
                 'CONFLICT',
                 'The article changed after its category was saved; it shows after the next publish.',
               );
+            const head = await store.read('articleReleaseHeads', record.articleId);
+            const taskId = head && typeof head === 'object' ? Reflect.get(head, 'taskId') : null;
+            if (typeof taskId === 'string') {
+              const task = await store.read('articleReleaseTasks', taskId);
+              const state = ArticleReleaseStateSchema.parse(
+                task && typeof task === 'object' ? Reflect.get(task, 'state') : null,
+              );
+              if (articleReleaseActive(state)) throw new CategoryReleaseBusy();
+            }
           },
         });
         try {
@@ -542,28 +652,43 @@ export function createArticleImportPublicationService(
             requestId: `category:${record._id.slice('category-request-'.length)}`,
           });
         } catch (error) {
+          if (error instanceof CategoryReleaseBusy) busy = true;
           // Already published by an earlier attempt, or edited since: the final read reports it.
-          if (!(error instanceof ArticleDraftError && error.code === 'CONFLICT'))
-            throw (
-              known(error) ??
-              new ArticleImportError(
-                'UNAVAILABLE',
-                'The category change could not be confirmed. Keep the same request.',
-              )
-            );
+          else if (!(error instanceof ArticleDraftError && error.code === 'CONFLICT')) {
+            // The draft already holds the category; only the public update did not happen.
+            const reason = known(error);
+            throw reason && reason.code !== 'UNAVAILABLE'
+              ? new ArticleImportError(
+                  'SAVED_NOT_PUBLISHED',
+                  `The category is saved in the draft, but the public article was not updated: ${reason.message}`,
+                )
+              : new ArticleImportError(
+                  'UNAVAILABLE',
+                  'The category is saved in the draft; the public update could not be confirmed. Keep the same request.',
+                );
+          }
         }
       }
       return transact(async (store) => {
-        await publisher(store, credential, clock());
+        const key = await publisher(store, credential, clock());
         const current = categoryRecordSchema.parse(await store.read('articleImports', record._id));
         if (JSON.stringify(current) !== JSON.stringify(record))
           throw Error('Category request record changed');
+        const resultId = categoryResultId(record._id);
+        const earlier = await store.read('articleImports', resultId);
         const rawDraft = await store.read('articleDrafts', record.articleId);
         const draft = parseArticleDraft(
           rawDraft && typeof rawDraft === 'object' ? Reflect.get(rawDraft, 'draft') : null,
         );
         const accepted = await store.read('articleAccepted', record.articleId);
         const head = await store.read('articleReleaseHeads', record.articleId);
+        // A concurrent delivery of the same request finished first: report what it recorded.
+        if (earlier !== null) {
+          const done = categoryResultSchema.parse(earlier);
+          if (done.integrationId !== key.integrationId)
+            throw Error('Category result identity differs');
+          return { ...done.receipt, replayed: true };
+        }
         const published =
           accepted && typeof accepted === 'object' ? Reflect.get(accepted, 'publication') : null;
         const article =
@@ -574,7 +699,7 @@ export function createArticleImportPublicationService(
         )
           throw Error('Current publication reference differs');
         const changed = record.revision !== record.revisionBefore;
-        return {
+        const receipt = categoryReceiptSchema.parse({
           articleId: record.articleId,
           slug: article?.content.slug ?? draft.content.slug,
           intent: record.intent,
@@ -591,10 +716,17 @@ export function createArticleImportPublicationService(
             ? 'unchanged'
             : record.publish && (draft.published?.revision ?? 0) >= record.revision
               ? 'published'
-              : 'saved-to-draft',
+              : busy
+                ? 'release-in-progress'
+                : 'saved-to-draft',
           visibleNow: article ? effectiveArticleIntent(article.content) === record.intent : false,
-          replayed: decided.replayed,
-        } satisfies ArticleCategoryReceipt;
+        });
+        await store.write('articleImports', resultId, {
+          kind: 'category-result',
+          integrationId: key.integrationId,
+          receipt,
+        });
+        return { ...receipt, replayed: decided.replayed } satisfies ArticleCategoryReceipt;
       });
     },
     change: async (
@@ -710,41 +842,19 @@ export function createArticleImportPublicationService(
               'CONFLICT',
               'The prepared article changed. Preserve human edits and confirm the intended version.',
             );
-          const limits: { id: string; body: Record<string, unknown> }[] = [];
-          if (!audit) {
-            const time = clock();
-            for (const [kind, milliseconds, maximum] of [
-              ['minute', 60000, 10],
-              ['day', 86400000, 100],
-            ] as const) {
-              const id = `publication-limit-${importHash([key.integrationId, kind])}`;
-              const current = z
-                .object({
-                  _id: z.literal(id),
-                  integrationId: z.literal(key.integrationId),
-                  kind: z.literal(kind),
-                  window: z.number().int().nonnegative().safe(),
-                  count: z.number().int().nonnegative().safe(),
-                })
-                .strict()
-                .nullable()
-                .parse(await store.read('articleImportLimits', id));
-              const window = Math.floor(time / milliseconds);
-              if (current && current.window > window)
-                throw Error('Publication clock moved backwards');
-              const count = current?.window === window ? current.count : 0;
-              if (count >= maximum)
-                throw new ArticleImportError(
-                  'RATE_LIMITED',
-                  'Publication limit reached.',
-                  Math.ceil(((window + 1) * milliseconds - time) / 1000),
-                );
-              limits.push({
-                id,
-                body: { integrationId: key.integrationId, kind, window, count: count + 1 },
-              });
-            }
-          }
+          const limits = audit
+            ? []
+            : await charge(
+                store,
+                key.integrationId,
+                'publication-limit',
+                [
+                  ['minute', 60000, 10],
+                  ['day', 86400000, 100],
+                ],
+                clock(),
+                'Publication limit reached.',
+              );
           const current = await currentPublication(store, draft);
           state.proof = { key, draft, before, current, audit, limits };
         },
