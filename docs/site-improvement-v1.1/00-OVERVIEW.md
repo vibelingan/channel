@@ -46,6 +46,7 @@
 - 残留清零(Wirelesss / Hot selling 变体 / Hot sale / 阿里引流语(WHY US/FAQ/contact us/官网链接/en.alibaba.com) / iPhone / avaliable / Blue tooth 变体 / 4,000m² / ♥ / Company Introduction / 统一定制块,共 11 类自检全 0);
 - 清洗规则保留:剥供应商简介与营销块、修正拼写与促销名前缀;A-2 移除无依据的 iPhone 兼容表述;标准区块仅保留非承诺口径的"Lead Time & Ordering"(confirm 措辞,不造数字);
 - 抽查样本:`01-A1-SAMPLES.md`(10 款覆盖全部规则);
+- E2E 扩展流程复测:`04-E2E-FLOW-TWO.md`(筛选/翻页/多家族/详情,双端前后对照);
 - 应用路径:**待甲方确认**(见 02 文档"文案包写入路径与阿里同步覆盖风险")。
 
 ### 可复现步骤(AGENTS.md:批量导出留仓库外+交付副本+可复现)
@@ -82,7 +83,11 @@ python3 docs/site-improvement-v1.1/data/test_a1_pack_rules.py
   - 本地环境限制(非本批代码缺陷,2 项): 详情画廊的 sections-media 分页视图无法离线供给
     (线上真响应含本源绝对图径被本地解码器拒绝;原始 detail 视图则画廊为空),
     已用线上详情页 HTML 交叉证明同款相对图径在生产正常加载;
-  - 待扩展(下轮): 筛选(分类勾选)、分页(page 2)、多家族样本。
+  - 双端 e2e 扩展流程(评审项 2 后续,已复测收敛):筛选勾选/全空/清除恢复/翻页/多家族/详情带,
+  **52 项通过、2 项保留失败**(SSG 详情主图,本地 mock 环境限制,原断言保留移交线上补验),
+  结果与断言口径修正记录见 `04-E2E-FLOW-TWO.md`,截图存 `~/v11-audit-archive/shots/flow2-20261214/`;
+  断言修正两处:全选恢复 of 460(全选规范化为无过滤)、分页网址双形态
+  (线上 SSG 路径分页 `/headphones/page/2/` vs 本地 fixture 单页 query 回退,均有效)。
 
 ## 待甲方确认(汇总)
 
