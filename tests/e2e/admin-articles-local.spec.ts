@@ -31,6 +31,12 @@ async function create(page: Page, title: string) {
   await page.getByRole('button', { name: 'Save draft', exact: true }).click();
   await expect(page.getByText('Saved · revision 1', { exact: true })).toBeVisible();
 }
+// A Select mounted by the client shows its native <select> for about one frame before its first
+// effect swaps in the trigger. Playwright keeps the element it resolved, so a lookup in that frame
+// stays on the hidden <select> under the label. Address the trigger a user operates.
+function selectTrigger(page: Page, name: string) {
+  return page.getByRole('combobox', { name, exact: true }).and(page.locator('button'));
+}
 async function open(page: Page, title: string) {
   await page
     .getByRole('row')
@@ -782,7 +788,7 @@ test('buyer intent survives preview, reopen and title filtering, including an ex
   await login(page);
   const title = 'Selecting a supplier for inspection';
   const selected = ownedLabel(title);
-  const filter = page.getByRole('combobox', { name: 'Filter by buyer intent' });
+  const filter = selectTrigger(page, 'Filter by buyer intent');
   const filterBy = async (name: string) => {
     await filter.click();
     await page.getByRole('option', { name, exact: true }).click();
@@ -790,7 +796,7 @@ test('buyer intent survives preview, reopen and title filtering, including an ex
   };
   await filterBy('Supplier Quality & Audits');
   await page.getByRole('button', { name: 'New article', exact: true }).click();
-  const intent = page.getByRole('combobox', { name: 'Buyer intent', exact: true });
+  const intent = selectTrigger(page, 'Buyer intent');
   await expect(intent).toHaveText('Supplier Quality & Audits');
   await intent.click();
   await expect(page.getByRole('option')).toHaveCount(8);
@@ -845,4 +851,63 @@ test('buyer intent survives preview, reopen and title filtering, including an ex
   ).draft;
   expect(stored.content.intent).toBe('unclassified');
   expect(stored.published).toBeNull();
+});
+
+test('choosing the buyer intent already shown for an unclassified article stores nothing', async ({
+  page,
+}) => {
+  await login(page);
+  await create(page, 'Intent left unset');
+  const intent = selectTrigger(page, 'Buyer intent');
+  await expect(intent).toHaveText('Unclassified');
+  await intent.click();
+  await page.getByRole('option', { name: 'Unclassified', exact: true }).click();
+  await expect(intent).toHaveText('Unclassified');
+  await expect(page.getByText('Saved · revision 1', { exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Save draft', exact: true })).toBeDisabled();
+  await intent.click();
+  await page.getByRole('option', { name: 'Wholesale & Product Selection', exact: true }).click();
+  await expect(page.getByText('Unsaved changes', { exact: true })).toBeVisible();
+});
+
+test('moving through a long intent menu with keys scrolls the menu, not the page', async ({
+  page,
+}) => {
+  await login(page);
+  const scrollPositions = () =>
+    page.evaluate(() => [
+      window.scrollY,
+      ...Array.from(document.querySelectorAll('main'), (main) => main.scrollTop),
+    ]);
+  const check = async (trigger: ReturnType<typeof selectTrigger>) => {
+    await expect(trigger).toBeVisible();
+    await trigger.focus();
+    const before = await scrollPositions();
+    await trigger.press('ArrowDown');
+    const menu = page.getByRole('listbox');
+    // The menu must reach past the bottom of the viewport for this check to mean anything.
+    const box = await menu.boundingBox();
+    expect((box?.y ?? 0) + (box?.height ?? 0)).toBeGreaterThan(page.viewportSize()?.height ?? 0);
+    await trigger.press('End');
+    await expect(trigger).toHaveAttribute('aria-activedescendant', /-option-\d+$/);
+    await expect.poll(() => menu.evaluate((element) => element.scrollTop)).toBeGreaterThan(0);
+    const active = await trigger.getAttribute('aria-activedescendant');
+    expect(
+      await menu.evaluate((element, id) => {
+        const option = document.getElementById(id ?? '')?.getBoundingClientRect();
+        const frame = element.getBoundingClientRect();
+        return !!option && option.top >= frame.top && option.bottom <= frame.bottom;
+      }, active),
+    ).toBe(true);
+    await trigger.press('Home');
+    await expect.poll(() => menu.evaluate((element) => element.scrollTop)).toBeLessThan(8);
+    expect(await scrollPositions()).toEqual(before);
+    await trigger.press('Escape');
+  };
+  await page.setViewportSize({ width: 1280, height: 420 });
+  await check(selectTrigger(page, 'Filter by buyer intent'));
+  await page.setViewportSize({ width: 390, height: 500 });
+  await check(selectTrigger(page, 'Filter by buyer intent'));
+  await page.getByRole('button', { name: 'New article', exact: true }).click();
+  await check(selectTrigger(page, 'Buyer intent'));
 });

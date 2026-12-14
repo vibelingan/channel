@@ -316,6 +316,9 @@ export function ArticleForm({
             value={articleClassification(content)}
             onChange={(value) => {
               const intent = ArticleClassificationSchema.parse(value);
+              // With no stored intent the menu shows the derived value (slug default or
+              // Unclassified). Picking that same value changes nothing the reader sees.
+              if (content.intent === undefined && intent === articleClassification(content)) return;
               setContent((current) => ({ ...current, intent }));
               setPreview(null);
             }}
