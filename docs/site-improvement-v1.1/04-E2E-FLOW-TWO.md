@@ -1,18 +1,10 @@
-# 04 — E2E 扩展流程:筛选/清除/翻页/多家族/详情(双端前后对照)
+# 04 商品目录和详情的桌面与手机对照测试
 
-对应评审项 2 首批"待扩展"项:分类筛选勾选、清除筛选、翻第 2 页、多家族、点击详情。
-脚本:`data/verify-flow-two.js`(BEFORE=线上现站 live;AFTER=本地构建同构流程)。
+`data/verify-flow-two.js` 在桌面和手机宽度下分别访问官网（BEFORE）和本地构建（AFTER）。检查范围包括两个品类的列表、耳机筛选与恢复、翻页、打开详情和详情主图。
 
-## 测试环境(必读)
+## 测试数据
 
-- 本地 `astro preview`(无后端),`/api/*` 由 Playwright 路由 mock 供给:
-  - 列表/详情数据 = 线上真实导出 528 款(`~/v11-audit-archive/products-live.json`);
-  - **subcategoryIds 过滤 = 线上逐款分配实测拉取**(2026-12-14 公网 API 分页拉全三类:wired 109 /
-    office 84 / bluetooth 263,并集 456;`/tmp` 工作副本,归档在 `~/v11-audit-archive/`),零发明;
-  - taxonomy/detail 视图 = 线上公网端点捕获;图片 = 线上直链代理。
-- **SSG 家族页首屏 "of 9" 是 build fixture 环境产物**:本地构建用 10 款快照 fixture
-  (生产构建走真实 API,首屏为真实总数);交互后即切到 mock 真值。
-- 线上真值实测(公开端点,2026-12-14):
+本地预览只提供静态文件。Playwright 按请求回放公开接口的数据，图片从官网读取。2026-12-14 的公开列表有 528 款商品，耳机子类中有线 109 款、办公 84 款、蓝牙 263 款。用于生成页面的快照只包含十款，其中九款是耳机。本地原始 HTML 含 9 款，浏览器加载目录组件后会自动刷新为 460 款，无需点击筛选。脚本分别核对原始响应和刷新后的卡片数，避免把两次读取之间发生的刷新误报为失败。
 
 | 查询 | total | 语义 |
 | --- | --- | --- |
@@ -20,7 +12,7 @@
 | subcategoryIds=三 id 全选 | 456 | "属于任一所选子类"(4 款无子类被排除) |
 | subcategoryIds=headphones-bluetooth | 263 | 单子类 |
 
-## 断言口径修正记录(本轮两处,均为测试预期错、非产品缺陷)
+## 修正两项测试预期
 
 1. **全选数量 of 456 → of 460**:勾选全部子类恢复时,前端把"全选"规范化为
    无过滤请求(`requested.categories === null` 时请求不带 subcategoryIds,
@@ -31,11 +23,11 @@
    路径分页页,island 回退 query 形态 `?page=2`。两种形态均验证"翻到第 2 页后
    卡片集合 0 交集 + 页码进 URL"。断言改为双形态兼容。
 
-## 复测结果
+## 小助手的原始复测结果
 
 **52 项通过 / 2 项保留失败**(2026-12-14 复跑,断言口径修正后)。
 
-四个流程(live desktop/mobile、本地 desktop/mobile)关键通过项,前后对照**数值完全一致**:
+以下是当时官网和本地的桌面、手机检查结果。两边首屏数量不同，交互后的筛选结果一致。
 
 - 初始全量 of 460(live)/ SSG of 9(本地,fixture 环境注明);
 - 筛选只留 Bluetooth → **of 263**(线上实测真值,双端一致);
@@ -47,44 +39,39 @@
 - 多家族 ai-gadgets:of 31 + 第 2 页集合全变化;
 - 本地首卡四要素:主图 naturalWidth>0、价格、起订量(moq=10)、**无描述(A-1 生效)**。
 
-2 项保留失败=SSG 详情主图断言(desktop/mobile 各一,同因),见下节,移交用户线上补验。
+## 详情主图复核
 
-## 已知失败样本(保留原失败断言,移交用户线上补验)
+首轮桌面和手机各有一次主图断言失败。HTML 中的图片地址和图片接口的 200 响应都无法证明浏览器显示了主图。早期脚本给 `route.fetch` 传入了字符串，复现实验中请求仍到了本地。后续版本虽然改用 `fetch`，却给所有带媒体的详情请求返回 404。历史失败没有足够的网络记录，无法确认唯一原因。
 
-- **断言原文**(不放宽):SSG 详情页 `img[data-product-media="image"]` 需
-  `complete && naturalWidth > 0`(HTML 里有 src 不算加载)。
-- 样本两款:`p-acc01279-3969-4683-ab68-2f4a13129bdf`、`p-0b06c67c-5a8e-42eb-a028-1e0a0dcfcb20`。
-- 本地表现:断言超时(30s);诊断证实页面主图元素不渲染。回放口径已修正:
-  归档中只有普通详情捕获(`catalog-product-detail-v1`),**没有** sections-media
-  分页视图捕获——旧版脚本把普通详情回放给 `view=sections-media&pagination=byte-budget-v1`
-  的分页请求,被客户端校验拒绝;本版改为对该类分页请求忠实 404(不伪造视图数据,
-  也不再把普通详情用于分页请求)。归档补齐 sections-media 捕获前,本地仍无法
-  验证画廊,属测试环境限制,非本批代码缺陷。
-- 历史失败结果保留:2026-12-14 复测 52 过/2 败(败项即本断言,desktop/mobile 各一,
-  旧回放口径下跑出),不放宽、不重跑,断言原文如上。
-- 交叉证据:两款主图线上直访均 200(249,572 B / 164,817 B,`server: tcbgw`);
-  详情页 HTML 含主图相对径,生产加载正常(首批已交叉证明)。
-- **移交**:由用户在生产环境补验画廊加载;本地脚本保留该失败断言,复现步骤见下。
+本轮按商品 ID、版本、视图和页码核对响应。桌面 Chromium 和手机 WebKit 分别打开当时的官网和本地构建，独立检查两款商品。两端均能解码并显示主图，`acc01279` 的原图宽 800 像素，`0b06c67c` 为 1000 像素。此次补验不代表新版已发布。
+
+扩展脚本在两个 Chromium 视口分别检查这两款商品。每款都必须收到带媒体的详情、显示对应版本并成功解码可见主图。第二页按真实列表顺序打开 `093dd5ef`，核对详情区域的商品 ID 和完整品名，避免把列表中的同名文字当成打开成功。复跑结果见 PR #95。
 
 ## 复现步骤
 
+使用仓库外同一批只读归档。归档中的文件如下。
+
+- `products-live.json` 是按公开列表分页顺序保存的 528 条商品记录。`subcat-map.json` 按三个子类 ID 保存实际查询返回的商品 ID 数组。`taxonomy-headphones.json` 和 `taxonomy-ai-gadgets.json` 保存分类接口的完整响应。
+- `snapshot-samples10.json` 包含 01 文档中十款商品和普通详情。用站点的 `collectProductSnapshot` 从样本取得快照，标为 `fixture`，按预览地址用 `decodeProductSnapshot` 校验。通用的 `seo:fixture` 样例不含这十款商品。
+- 每款另存 `<商品ID>-view.json`，内容为公开接口 `/api/products/<商品ID>/detail?page=1&pageSize=50&view=sections-media&pagination=byte-budget-v1` 的完整 JSON 响应。普通详情与分页详情的版本必须相同。图片通过官网读取，运行时需要联网。
+
+从仓库根目录运行。下面以本次复核快照中的本机地址为例。使用其它归档时，让预览地址和端口与快照的 `siteOrigin` 一致。命令只用于本地预览。
+
 ```bash
-# 依赖(全部读自同一个可配置归档目录,默认 ~/v11-audit-archive/,ARCHIVE_DIR 可覆盖):
-#   products-live.json(528 款线上导出)、snapshot-samples10.json(10 款样本+普通详情捕获)、
-#   subcat-map.json(子类逐款分配)、taxonomy-{headphones,ai-gadgets}.json。
-#   环境变量:ARCHIVE_DIR(归档目录)/ LIVE_URL(线上基线,默认 https://supplychainsai.com)
-#   / LOCAL_URL(本地预览,默认 http://localhost:4399)。
-# 1. 构建(实际传入 10 款快照,与 CI 同配方)与预览:
-corepack pnpm --filter @vibelingan-channel/site seo:fixture /tmp/channel-product-seo-fixture.json
-SEO_CATALOG_SNAPSHOT=/tmp/channel-product-seo-fixture.json corepack pnpm --filter @vibelingan-channel/site build
-corepack pnpm --filter @vibelingan-channel/site exec astro preview --port 4399
-# 2. 跑双端对照(live 4 流 + 本地 4 流,约 10 分钟;ESM 脚本,依赖仓库 @playwright/test):
-node docs/site-improvement-v1.1/data/verify-flow-two.js
-# 3. 结果 JSON 与截图(仓库外):
-#   ~/v11-audit-archive/flow-two-result-20261214.json、shots/flow2-20261214/
+export ARCHIVE_DIR="${ARCHIVE_DIR:-$HOME/v11-audit-archive}"
+export LOCAL_URL=http://127.0.0.1:48738
+(
+  cd apps/site || exit 1
+  PUBLIC_AI_API_BASE_URL=https://ai-bff-298020-11-1443560658.sh.run.tcloudbase.com \
+  SITE_URL="$LOCAL_URL" SEO_CATALOG_SNAPSHOT="$ARCHIVE_DIR/snapshot-samples10.json" \
+    node_modules/.bin/astro build
+) && python3 -m http.server 48738 --bind 127.0.0.1 --directory apps/site/dist
 ```
 
-## 截图存档
+另开终端，在同一仓库根目录设置相同的 `ARCHIVE_DIR` 和 `LOCAL_URL` 后执行以下命令。默认对照站点为 `https://supplychainsai.com`。脚本按 2026-12-14 的目录校验，复用前先检查商品数量及第二页样本是否变化。每次使用单独的归档副本，以免覆盖历史结果。
 
-截图不入仓(AGENTS.md),交付副本在 `~/v11-audit-archive/shots/flow2-20261214/`:
-每端 live/local × desktop/mobile 的 筛选后/全空/第 2 页/详情带/ai-gadgets 截图。
+```bash
+node docs/site-improvement-v1.1/data/verify-flow-two.js
+```
+
+结果保存在归档目录下的 `flow-two-result-20261214.json` 和 `shots/flow2-20261214/`，不提交到仓库。
