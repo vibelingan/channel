@@ -16,7 +16,9 @@ WORKSPACE = 2
 # MCP Python SDK eagerly parses JSON for Optional[str]; keep the text record explicit.
 SOURCE_PREFIX = "channel-blog-source-v1\n"
 MAX_BYTES = 256000
-FIELDS = {"title", "slug", "excerpt", "authorName", "seoTitle", "seoDescription", "format", "body"}
+INTENTS = ("oem-development", "private-label", "costs-quotes", "quality", "supply-chain",
+           "wholesale", "specs-certifications")
+FIELDS = {"title", "intent", "slug", "excerpt", "authorName", "seoTitle", "seoDescription", "format", "body"}
 
 
 def private_json(path):
@@ -96,6 +98,8 @@ class KnowledgeBase:
 def validate_article(value):
     if not isinstance(value, dict) or set(value) - FIELDS or value.get("format") != "markdown":
         raise ValueError("只接收网站 Markdown 草稿")
+    if "intent" in value and value["intent"] not in INTENTS:
+        raise ValueError("文章分类必须是七大买家意图之一")
     limits = {"title": 200, "slug": 120, "excerpt": 500, "authorName": 120,
               "seoTitle": 200, "seoDescription": 320, "body": 131072}
     for name, limit in limits.items():
@@ -130,7 +134,8 @@ def parse_document(document):
         lines = parts[0].splitlines()
         if not lines or lines[0] != "# " + document.get("title", ""):
             raise ValueError("文章标题与知识库记录不一致")
-        labels = {"SEO title": "seoTitle", "Intro": "excerpt", "Author": "authorName", "Slug": "slug"}
+        labels = {"SEO title": "seoTitle", "Intro": "excerpt", "Author": "authorName", "Slug": "slug",
+                  "Intent": "intent"}
         article = {"title": document["title"], "format": "markdown", "body": "## " + parts[1]}
         for line in lines[1:]:
             if not line.strip():
@@ -178,9 +183,14 @@ def save_source(kb, value):
         raise ValueError("知识库存在重复来源，请人工核对，未继续创建")
     if rows:
         document = fetch_document(kb, rows[0]["id"])
-        if json.loads(document["content"].removeprefix(SOURCE_PREFIX)) != expected:
+        stored = json.loads(document["content"].removeprefix(SOURCE_PREFIX))
+        if stored != expected:
+            if {**stored["article"], "intent": None} == {**article, "intent": None}:
+                raise ValueError("同一文章已保存过，只是分类不同；改分类请用 channel_blog_set_category，不另建文")
             raise ValueError("同一文章已有不同内容，请编辑原稿，不另建文")
         return document["id"]
+    if "intent" not in article:
+        raise ValueError("新文章必须在七个分类中选择一个，未入库")
     created = kb.call("add_document", {"title": article["title"], "content": SOURCE_PREFIX + json.dumps(expected, ensure_ascii=False),
                                        "tags": [tag, "channel-blog-private-draft"], "workspace": str(WORKSPACE)})
     if created.get("workspace_id") != WORKSPACE:
@@ -189,6 +199,28 @@ def save_source(kb, value):
     if json.loads(document["content"].removeprefix(SOURCE_PREFIX)) != expected:
         raise ValueError("知识库保存内容未确认，未提交网站")
     return document["id"]
+
+
+def category_payload(payload):
+    """One target (a saved KB document or a published URL), one of seven categories, the customer's words."""
+    targets = {"documentId", "slug"} & set(payload)
+    if len(targets) != 1 or set(payload) != targets | {"intent", "approval"}:
+        raise ValueError("改分类任务字段不正确")
+    if payload["intent"] not in INTENTS:
+        raise ValueError("文章分类必须是七大买家意图之一")
+    approval = payload["approval"]
+    if (not isinstance(approval, dict) or set(approval) != {"messageRef", "instruction"}
+            or any(not isinstance(approval[k], str) or not approval[k].strip() for k in approval)
+            or len(approval["messageRef"]) > 200 or len(approval["instruction"]) > 1000):
+        raise ValueError("改分类需要客户原话和请求引用")
+    result = {"intent": payload["intent"], "approval": dict(approval)}
+    if "documentId" in payload:
+        result["documentId"] = document_id(payload["documentId"])
+    elif isinstance(payload["slug"], str) and len(payload["slug"]) <= 120 and re.fullmatch(r"[a-z0-9]+(?:-[a-z0-9]+)*", payload["slug"]):
+        result["slug"] = payload["slug"]
+    else:
+        raise ValueError("需要官网文章的英文网址名")
+    return result
 
 
 def run_json(command, payload, timeout=120):
@@ -244,6 +276,24 @@ def invoke(config, operation, payload, kb=None, execute=run_json):
         if (not re.fullmatch(r"article-[a-f0-9]{64}", result.get("articleId", "")) or result.get("state") not in ("ready", "published", "withdrawn")):
             raise ValueError("网站发布回执未确认")
         return {**result, "documentId": ident, "workspaceId": WORKSPACE}
+    if operation == "category":
+        payload = category_payload(payload)
+        if config["role"] == "content":
+            result = execute(["/usr/bin/ssh", "-F", config["sshConfig"], "-o", "BatchMode=yes", "-o", "ConnectTimeout=12", config["sshHost"], "channel-blog-category"], payload)
+        else:
+            selected = {"intent": payload["intent"], "approval": payload["approval"]}
+            if "documentId" in payload:
+                ident = fetch_document(kb or connect_kb(config), payload["documentId"])["id"]
+                selected.update({"documentId": ident, "workspaceId": str(WORKSPACE)})
+            else:
+                selected["slug"] = payload["slug"]
+            result = execute([config["python"], config["lockedInvoke"], "--node", config["node"], "--bundle", config["invokeBundle"], "--credential", config["credentialFile"], "--category"], selected)
+        if result.get("ok") is False:
+            return {**result, **{k: payload[k] for k in ("documentId", "slug") if k in payload}}
+        if (not re.fullmatch(r"article-[a-f0-9]{64}", result.get("articleId", "")) or result.get("intent") != payload["intent"]
+                or result.get("outcome") not in ("unchanged", "published", "saved-to-draft", "release-in-progress")):
+            raise ValueError("网站分类回执未确认")
+        return {**result, **{k: payload[k] for k in ("documentId", "slug") if k in payload}}
     if config["role"] == "publisher" and operation == "get-import":
         if set(payload) != {"operationId"} or not re.fullmatch(r"article-import-[a-f0-9]{64}", payload["operationId"]):
             raise ValueError("草稿结果编号不正确")
@@ -279,11 +329,12 @@ def invoke(config, operation, payload, kb=None, execute=run_json):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--config", required=True)
-    parser.add_argument("--operation", choices=("save", "submit", "get-import", "publish", "withdraw", "publication-status"), required=True)
+    parser.add_argument("--operation", choices=("save", "submit", "get-import", "publish", "withdraw", "publication-status", "category"), required=True)
     parser.add_argument("--ssh", action="store_true")
     args = parser.parse_args()
     config = private_json(args.config)
-    expected_ssh = {"submit": "channel-blog-submit", "publish": "channel-blog-publish"}.get(args.operation)
+    expected_ssh = {"submit": "channel-blog-submit", "publish": "channel-blog-publish",
+                    "category": "channel-blog-category"}.get(args.operation)
     if args.ssh and (config.get("role") != "publisher" or expected_ssh is None
                      or os.environ.get("SSH_ORIGINAL_COMMAND") != expected_ssh):
         raise ValueError("只允许专用草稿交接命令")

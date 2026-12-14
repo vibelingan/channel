@@ -6,7 +6,7 @@ import { readPrivateJson } from './credential-file.mjs';
 import { completeImageJob } from './image-client.mjs';
 import { kbDraftRequest } from './kb-draft.mjs';
 import { maintainCredentialFile } from './maintenance.mjs';
-import { publishKbDocument } from './publication.mjs';
+import { publishKbDocument, setArticleCategory } from './publication.mjs';
 
 try {
   const args = process.argv.slice(2);
@@ -15,7 +15,9 @@ try {
     !args[1] ||
     args.length > 4 ||
     (args[2] &&
-      !['--maintain', '--get-import', '--image-job', '--publication'].includes(args[2])) ||
+      !['--maintain', '--get-import', '--image-job', '--publication', '--category'].includes(
+        args[2],
+      )) ||
     (args[2] === '--get-import'
       ? !/^article-import-[a-f0-9]{64}$/.test(args[3] ?? '')
       : args[2] === '--image-job'
@@ -66,7 +68,9 @@ try {
       workspaceId: privateFile.value.CHANNEL_BLOG_KB_WORKSPACE,
     };
     const client = createBlogToolClient(state.config);
-    if (args[2] === '--publication') {
+    if (args[2] === '--category') {
+      console.log(JSON.stringify(await setArticleCategory(client, binding, source)));
+    } else if (args[2] === '--publication') {
       const input = z
         .object({
           documentId: z.number().int().positive().safe(),

@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { expect, test } from '@playwright/test';
 import { parseArticleDraft } from '../../packages/articles/src/draft-repository.ts';
+import { chooseArticleCategory } from './helpers/article-editor-input.ts';
 import { signInAdminThroughUi } from './helpers/ui-admin-login.ts';
 
 test.describe.configure({ mode: 'serial' });
@@ -67,6 +68,7 @@ test('real administrator saves, uploads, previews, reopens and resolves a concur
     await page.getByRole('button', { name: 'Articles', exact: true }).click();
   await expect(page.getByRole('button', { name: 'New article', exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'New article', exact: true }).click();
+  await chooseArticleCategory(page, 'Supplier Quality & Audits');
   await page.getByLabel('Title', { exact: true }).fill(title);
   await page.getByRole('textbox', { name: 'Article body' }).fill(body);
   const response = page.waitForResponse(

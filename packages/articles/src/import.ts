@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { type ArticleContent, parseArticleContent } from './article.ts';
 import type { ArticleNode } from './document.ts';
 import { markdownArticleDocument } from './import-markdown.ts';
+import { ArticleIntentSchema } from './intents.ts';
 
 export class ArticleImportError extends Error {
   constructor(
@@ -12,6 +13,8 @@ export class ArticleImportError extends Error {
       | 'NOT_FOUND'
       | 'CONFLICT'
       | 'RATE_LIMITED'
+      // The category is in the draft, but its publication failed for a reason a retry will not fix.
+      | 'SAVED_NOT_PUBLISHED'
       | 'UNAVAILABLE',
     message: string,
     readonly retryAfterSeconds?: number,
@@ -29,6 +32,7 @@ const metadata = {
   idempotencyKey: z.string().regex(/^[A-Za-z0-9:_-]{1,128}$/),
   externalTaskId: text(200).refine((v) => v.length > 0),
   title: text(200).refine((v) => v.length > 0),
+  intent: ArticleIntentSchema.optional(),
   slug: text(120).default(''),
   excerpt: text(500).default(''),
   authorName: text(120).default(''),

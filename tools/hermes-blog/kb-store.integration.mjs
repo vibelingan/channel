@@ -130,6 +130,7 @@ test('KB identity, actual SDK transactions, human edits and rotated credentials 
     workspaceId: binding.workspaceId,
     article: {
       title: 'A useful article',
+      intent: 'quality',
       format: 'markdown',
       body: '## Before ordering\n\nConfirm your requirements.',
     },

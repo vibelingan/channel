@@ -10,6 +10,7 @@ const start = Date.parse('2026-10-23T01:00:00.000Z');
 const content = {
   title: 'Dummy article A',
   slug: 'dummy-article',
+  intent: 'quality',
   authorName: 'Sean',
   body: {
     schemaVersion: 1,
@@ -19,7 +20,7 @@ const content = {
     },
   },
 };
-function fixture(mode: 'static' | 'server' = 'static') {
+function fixture(mode: 'static' | 'server' = 'static', draftContent: object = content) {
   let now = start;
   let rows = new Map<string, Record<string, unknown>>();
   rows.set('users/admin', { _id: 'admin', role: 'admin', status: 'active' });
@@ -27,7 +28,7 @@ function fixture(mode: 'static' | 'server' = 'static') {
     id: 'article-a',
     editorId: 'admin',
     now: new Date(now).toISOString(),
-    content,
+    content: draftContent,
   });
   rows.set('articleDrafts/article-a', {
     _id: draft.id,
@@ -628,4 +629,103 @@ test('server mode cannot requeue a legacy build retry', async () => {
     (await server.request('admin', { ...f.request, requestId: 'publish-server' })).state,
     'SUCCEEDED',
   );
+});
+
+test('a publish request needs a stored category or a reviewed slug default', async () => {
+  const { intent: _intent, ...uncategorized } = content;
+  for (const mode of ['static', 'server'] as const) {
+    const f = fixture(mode, uncategorized);
+    await assert.rejects(f.service.request('admin', f.request), {
+      code: 'VALIDATION_ERROR',
+      message: 'Choose one of the seven categories before publishing this article.',
+    });
+    assert.equal(f.rows().has('articleReleaseTasks/release-publish-a'), false);
+    assert.equal(
+      [...f.rows().keys()].some((key) => key.startsWith('articleSlugs/')),
+      false,
+    );
+  }
+  // A live article published before categories were required keeps working through its slug.
+  const legacy = fixture('server', {
+    ...uncategorized,
+    slug: 'one-month-from-invisible-to-google-one',
+  });
+  assert.equal((await legacy.service.request('admin', legacy.request)).state, 'SUCCEEDED');
+  const accepted = legacy.rows().get('articleAccepted/article-a') as {
+    publication: { content: Record<string, unknown> };
+  };
+  assert.equal(Object.hasOwn(accepted.publication.content, 'intent'), false);
+});
+
+test('a category-only publish keeps the current modifiedAt; any other change takes the release time', async () => {
+  // Server mode: the publication is committed in the request.
+  const f = fixture('server');
+  await f.service.request('admin', f.request);
+  const first = parsePublishedArticle(f.rows().get('articleAccepted/article-a')?.publication);
+  assert.equal(first.modifiedAt, new Date(start).toISOString());
+  const revise = (revision: number, at: number, next: object) => {
+    const row = f.rows().get('articleDrafts/article-a');
+    assert(row);
+    row.draft = saveArticleDraft(savedDraft(row.draft), {
+      expectedRevision: revision,
+      editorId: 'admin',
+      now: new Date(at).toISOString(),
+      content: next,
+    });
+  };
+  const publish = (revision: number) =>
+    f.service.request('admin', {
+      ...f.request,
+      expectedRevision: revision,
+      requestId: `publish-${revision}`,
+    });
+  f.tick(60_000);
+  revise(1, start + 60_000, { ...content, intent: 'wholesale' });
+  await publish(2);
+  const recategorized = parsePublishedArticle(
+    f.rows().get('articleAccepted/article-a')?.publication,
+  );
+  assert.equal(recategorized.content.intent, 'wholesale');
+  assert.equal(recategorized.revision, 2);
+  assert.equal(recategorized.modifiedAt, first.modifiedAt);
+  assert.equal(
+    savedDraft(f.rows().get('articleDrafts/article-a')?.draft).published?.modifiedAt,
+    first.modifiedAt,
+  );
+  // Category and text together are a content update.
+  f.tick(60_000);
+  revise(2, start + 120_000, { ...content, intent: 'quality', title: 'Retitled' });
+  await publish(3);
+  const updated = parsePublishedArticle(f.rows().get('articleAccepted/article-a')?.publication);
+  assert.equal(updated.modifiedAt, new Date(start + 120_000).toISOString());
+  assert.equal(updated.publishedAt, first.publishedAt);
+
+  // Static mode: the queued task carries the date into the build and the accepted publication.
+  const s = fixture('static');
+  async function deliver(taskId: string) {
+    const claimed = await s.service.claim(taskId, `worker-${taskId}`.slice(0, 128));
+    await s.service.markDeploying(claimed.guard);
+    s.tick();
+    await s.service.complete(claimed.guard, {
+      deliveryId: `delivery-${claimed.task.sequence}`,
+      artifactHash: 'b'.repeat(64),
+      acceptedAt: new Date(start + claimed.task.sequence * 1000).toISOString(),
+    });
+    return claimed;
+  }
+  const a = await deliver((await s.service.request('admin', s.request)).id);
+  const row = s.rows().get('articleDrafts/article-a');
+  assert(row);
+  row.draft = saveArticleDraft(savedDraft(row.draft), {
+    expectedRevision: 1,
+    editorId: 'admin',
+    now: new Date(start + 1000).toISOString(),
+    content: { ...content, intent: 'costs-quotes' },
+  });
+  const b = await s.service.request('admin', { ...s.request, expectedRevision: 2, requestId: 'b' });
+  const bClaim = await deliver(b.id);
+  assert.equal(bClaim.task.modifiedAt, a.task.modifiedAt);
+  const accepted = parsePublishedArticle(s.rows().get('articleAccepted/article-a')?.publication);
+  assert.equal(accepted.content.intent, 'costs-quotes');
+  assert.equal(accepted.modifiedAt, new Date(start).toISOString());
 });

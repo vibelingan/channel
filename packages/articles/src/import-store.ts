@@ -139,6 +139,13 @@ export function createArticleImportService(
               );
             return { value: receipt(row, true) };
           }
+          // Every new article carries one of the seven categories. A retry of a draft stored
+          // before categories were required returned above with its existing receipt.
+          if (prepared.content.intent === undefined)
+            return denied(
+              'INVALID_REQUEST',
+              'Choose one of the seven categories (intent) for a new article; nothing was saved.',
+            );
           if ((await store.read('articleDrafts', articleId)) !== null)
             return denied('CONFLICT', 'The draft identity is already occupied.');
           const counters = [];

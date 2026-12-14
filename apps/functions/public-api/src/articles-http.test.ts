@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { parseArticleContent } from '@vibelingan-channel/articles';
+import { ArticleIntentSchema, parseArticleContent } from '@vibelingan-channel/articles';
 import { articleContentHash } from '@vibelingan-channel/articles/drafts';
 import type { PublicArticles } from '@vibelingan-channel/articles/public-read';
 import { parsePublishedArticle } from '@vibelingan-channel/articles/publication';
@@ -174,6 +174,63 @@ test('health confirms the applied public article flag rather than only the uploa
   assert.equal(JSON.parse(enabled.body).data.articlePublicReadEnabled, true);
   const disabled = await handlePublicApiEvent({ path: '/api/health', httpMethod: 'GET' }, {});
   assert.equal(JSON.parse(disabled.body).data.articlePublicReadEnabled, false);
+});
+
+test('article intent is validated before reading and passed with the cursor', async () => {
+  const calls: unknown[] = [];
+  const reader: PublicArticles = {
+    ...articles,
+    list: async (after, intent) => {
+      calls.push([after, intent]);
+      return { articles: [], next: null };
+    },
+  };
+  for (const query of [
+    'intent=',
+    'intent=unclassified',
+    'intent=bogus',
+    'intent=quality&intent=quality',
+    'intent=none',
+    'intent=No%20category%20yet',
+  ]) {
+    assert.equal((await call(`/api/articles?${query}`, reader)).statusCode, 400);
+  }
+  assert.equal((await call('/api/articles?after=cursor&intent=quality', reader)).statusCode, 200);
+  assert.deepEqual(calls, [['cursor', 'quality']]);
+  for (const intent of ArticleIntentSchema.options)
+    assert.equal((await call(`/api/articles?intent=${intent}`, reader)).statusCode, 200);
+  assert.deepEqual(
+    calls.slice(1).map(([, intent]) => intent),
+    ArticleIntentSchema.options,
+  );
+});
+
+test('article query preserves the gateway cursor and rejects conflicting intent representations', async () => {
+  const calls: unknown[] = [];
+  const reader: PublicArticles = {
+    ...articles,
+    list: async (after, intent) => {
+      calls.push([after, intent]);
+      return { articles: [], next: null };
+    },
+  };
+  const event = {
+    path: '/api/articles',
+    httpMethod: 'GET',
+    headers: {},
+    rawQueryString: 'intent=wholesale&after=p2',
+  };
+  assert.equal((await handlePublicApiEvent(event, { articles: reader })).statusCode, 200);
+  assert.equal(
+    (
+      await handlePublicApiEvent(
+        { ...event, queryStringParameters: { intent: 'quality' } },
+        { articles: reader },
+      )
+    ).statusCode,
+    400,
+  );
+  assert.deepEqual(calls, [['p2', 'wholesale']]);
 });
 
 test('successful image diagnostics expose only fixed finite durations and preserve the binary response', async () => {

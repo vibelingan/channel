@@ -90,6 +90,7 @@ async function mediaSetup(t: import('node:test').TestContext) {
     content: {
       title: 'Media draft',
       slug: '',
+      intent: 'quality',
       excerpt: '',
       authorName: '',
       seoTitle: '',

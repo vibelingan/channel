@@ -1,4 +1,9 @@
-export { ArticleContentSchema, parseArticleContent, type ArticleContent } from './article.ts';
+export {
+  ARTICLE_CONTENT_VERSION,
+  ArticleContentSchema,
+  parseArticleContent,
+  type ArticleContent,
+} from './article.ts';
 export {
   ArticleDocumentSchema,
   ArticleValidationError,
@@ -15,3 +20,11 @@ export {
   renderArticle,
   type RenderOptions,
 } from './render.ts';
+export {
+  ArticleIntentSchema,
+  NO_ARTICLE_INTENT_LABEL,
+  articleIntentLabels,
+  effectiveArticleIntent,
+  legacyArticleIntents,
+  type ArticleIntent,
+} from './intents.ts';

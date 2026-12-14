@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import type { ArticleContent } from './article.ts';
 import { articleContentHash, parsePublicationContent } from './drafts.ts';
 import { articleImageIds } from './media.ts';
 
@@ -52,6 +53,22 @@ export function parsePublishedArticle(input: unknown): PublishedArticle {
   if (value.modifiedAt > value.acceptedAt)
     throw new Error('Article publication dates are out of order');
   return value;
+}
+
+/**
+ * The modifiedAt of a new publication: the release time, except when the content differs from
+ * the current publication only in its category. Then the current date stays, so a category change
+ * shows no new "Updated" date and leaves the sitemap lastmod alone.
+ */
+export function publicationModifiedAt(
+  current: { content: ArticleContent; modifiedAt: string } | null,
+  next: ArticleContent,
+  releasedAt: string,
+): string {
+  if (!current) return releasedAt;
+  const { intent: _before, ...before } = current.content;
+  const { intent: _after, ...after } = next;
+  return articleContentHash(before) === articleContentHash(after) ? current.modifiedAt : releasedAt;
 }
 
 /** Check relationships between fields after the accepted or candidate schema has parsed them. */

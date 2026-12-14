@@ -1,3 +1,4 @@
+import { ArticleIntentSchema } from '@vibelingan-channel/articles';
 import type {
   ArticleMediaTimings,
   ArticleRenderTimings,
@@ -277,7 +278,16 @@ function queryParams(event: Record<string, unknown>, url: URL): URLSearchParams 
   const raw = new URLSearchParams(
     typeof event.rawQueryString === 'string' ? event.rawQueryString : '',
   );
-  for (const key of ['family', 'productFamily', 'subcategoryIds', 'category', 'w', 'media']) {
+  for (const key of [
+    'family',
+    'productFamily',
+    'subcategoryIds',
+    'category',
+    'w',
+    'media',
+    'intent',
+    'after',
+  ]) {
     const sources = [url.searchParams.getAll(key), raw.getAll(key)];
     for (const source of [event.queryStringParameters, event.multiValueQueryStringParameters]) {
       if (!isRecord(source) || !hasKey(source, key)) continue;
@@ -396,7 +406,23 @@ async function routeGet(
             400,
             headers,
           );
-        return jsonResponse(event, config, ok(await config.articles.list(after)), 200, headers);
+        const intents = params.getAll('intent');
+        const intent = ArticleIntentSchema.optional().safeParse(intents[0]);
+        if (intents.length > 1 || !intent.success)
+          return jsonResponse(
+            event,
+            config,
+            err('VALIDATION_ERROR', 'Invalid article intent'),
+            400,
+            headers,
+          );
+        return jsonResponse(
+          event,
+          config,
+          ok(await config.articles.list(after, intent.data)),
+          200,
+          headers,
+        );
       }
       if (segments.length === 3 && segments[1] === 'slug') {
         const views = params.getAll('view');

@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { ArticleContentSchema } from './article.ts';
+import type { ArticleIntent } from './intents.ts';
 import { articlePageDataShape, parsePublishedArticle } from './publication.ts';
 import {
   ArticleMobileWebPresentationSchema,
@@ -19,6 +20,7 @@ export const ArticleSummarySchema = z
     content: ArticleContentSchema.pick({
       title: true,
       slug: true,
+      intent: true,
       authorName: true,
       excerpt: true,
     })
@@ -95,7 +97,7 @@ export interface ArticleRenderTimings {
   totalMs: number;
 }
 export interface PublicArticles {
-  list(after?: string): Promise<ArticleList>;
+  list(after?: string, intent?: ArticleIntent): Promise<ArticleList>;
   get(slug: string): Promise<import('./publication.ts').PublishedArticle | null>;
   getRender(
     slug: string,

@@ -1,3 +1,4 @@
+import { type ArticleIntent, effectiveArticleIntent } from '@vibelingan-channel/articles';
 import {
   ArticleListSchema,
   parseArticleRenderWebV1,
@@ -154,12 +155,15 @@ export async function publicArticleForRender(slug: string) {
   if (article.content.slug !== slug) throw Error('Article API returned a different URL');
   return { article, presentation: { media: {} }, format: 'legacy' as const };
 }
-export async function publicArticleList(after?: string) {
-  const data = await json(
-    `/api/articles${after ? `?after=${encodeURIComponent(after)}` : ''}`,
-    64 * 1024,
-  );
-  return ArticleListSchema.parse(data);
+export async function publicArticleList(after?: string, intent?: ArticleIntent) {
+  const params = new URLSearchParams();
+  if (after) params.set('after', after);
+  if (intent) params.set('intent', intent);
+  const data = await json(`/api/articles${params.size ? `?${params}` : ''}`, 64 * 1024);
+  const list = ArticleListSchema.parse(data);
+  if (intent && list.articles.some(({ content }) => effectiveArticleIntent(content) !== intent))
+    throw Error('Article API returned a different intent');
+  return list;
 }
 export async function publicArticleImage(id: string, file: string) {
   return read(

@@ -1,5 +1,47 @@
 # 08 搜索平台与实际业务效果
 
+## 12 月 11 日，Google 收录与 11 月同期比较
+
+在原 Chrome 已登录的 `https://supplychainsai.com/` 属性逐个检查。以下五页均显示“网址已在 Google 上”，Google 选定的正式网址都是受检网址。抓取日期按检查报告显示。[Google 网址检查说明](https://support.google.com/webmasters/answer/9012289)
+
+| 网页 | 最近抓取 | Google 选定的正式网址 |
+| --- | --- | --- |
+| 首页 | 12 月 3 日 | [`/`](https://supplychainsai.com/) |
+| OEM 服务 | 11 月 7 日 | [`/oem/`](https://supplychainsai.com/oem/) |
+| 耳机目录 | 12 月 8 日 | [`/headphones/`](https://supplychainsai.com/headphones/) |
+| 抽样商品 | 11 月 16 日 | [商品详情](https://supplychainsai.com/products/p-01121e8b-9503-4095-a889-0742a14c7f4c/) |
+| 抽样 Blog 成本文章 | 12 月 1 日 | [成本文章](https://supplychainsai.com/blog/cost-to-prototype-tool-and-land-a-product-from-china/) |
+
+同一站点、网页文本搜索，比较 11 月 1–8 日与 12 月 1–8 日。全站展示从 27 增至 64，点击从 0 增至 3，点击率从 0% 到 4.7%，平均排名从 47.5 到 21.2。AI Gadgets 目录贡献两次点击，首页贡献一次。Search Console 公开的两期搜索词共有八条，每条点击都是零。Google 会在词表中省略部分低频词，网站总点击仍计入，无法按词给这三次点击归因。两个区间显示的八条词均未在两期同时出现，平均排名的整体变化不能用来推断同个采购词上升。[同期对比报表](https://search.google.com/search-console/performance/search-analytics?resource_id=https%3A%2F%2Fsupplychainsai.com%2F&start_date=20261201&end_date=20261208&compare_start_date=20261101&compare_end_date=20261108&metrics=CLICKS%2CIMPRESSIONS%2CPOSITION) · [Google 词表与总数差异](https://support.google.com/webmasters/answer/17010575)
+
+精确筛选 OEM 服务页和抽样商品，两期均是 0 展示、0 点击。12 月这八天内三个有展示的 OEM／ODM 采购词，分别触发 Blog 首页两条、ODM 指南一条。优先完善 OEM 服务页上买家需要的服务范围、交接流程和采购入口，从现有 Blog 首页提供服务入口。耳机目录同期展示由 4 次增至 11 次、平均排名 45.0 到 15.5，仍是 0 点击。它已有 OEM 制造商标题，优先核对实际可承接的品类、定制和询盘信息。Blog 首页 13 次展示、成本文章 5 次展示，样本保留，继续观察数据积累。当前交付为后台核查和调整建议。
+
+## 12 月 10 日，复查旧地图、五类网页与爬虫来访
+
+官网的 `/sitemap.xml` 返回 404。静态托管返回 `NoSuchKey`，表示这个地址没有对应的文件。`robots.txt` 公布的是 `/sitemap-index.xml`，历史 Google 和 Bing 的提交记录也是这个地址。本轮完整读回并解析了总地图和它引用的两份子地图，均返回 200。商品及其他静态页共 580 个网址，Blog 为首页加九篇文章。可查的仓库历史、地图提交记录和公开引用中，暂未发现旧地址被登记。12 月 1 日至 10 日的腾讯网关日志中，旧地址实际收到 15 次请求，均为 404。来源标识为浏览器、命令行或自动化浏览器，未出现 Googlebot 或 Bingbot。保留一跳 301 作为兼容建议。若发现旧提交、可靠外链或搜索爬虫曾使用它，再把该路径转到现有总地图并验收。现有证据无法把旧 404 与收录或曝光联系起来。[历史搜寻平台记录](../04-search-observation.zh-CN.md:39) · [官网与日志证据](evidence/sitemap-and-crawler-acceptance-2026-12-10.json)
+
+首页、OEM 服务、耳机目录、一个商品和一篇 Blog 都在正式地图内。直接读取五页的完整 HTML 都是 200，各有指向自己的 HTTPS 正式网址声明，页面和响应头均未声明禁止索引。用爬虫实际来源地址核对腾讯网关记录，确认这段时间 Googlebot 成功读取了首页一次、耳机目录三次、静态地图一次、Blog 地图三次。Bingbot 成功读取了总地图和两份子地图各八次，也成功读取了样本 Blog 正文。网关记录能证明这些实际抓取。其他样本的最新抓取、五页实际收录和 Google 选定的网址，以 Search Console 的逐页检查为准。[Google 核验爬虫身份](https://developers.google.com/crawling/docs/crawlers-fetchers/verify-google-requests) · [Google 网址检查接口](https://developers.google.com/webmaster-tools/v1/urlInspection.index/inspect)
+
+当前会话尚未取得该 Google 站点属性的可读会话。最近可核实的搜索表现仍是 10 月 14 日至 11 月 27 日共 123 次展示、3 次点击。要更新 12 月结果，需要该站点的一次只读会话，以读取 Sitemap 报表、五个网址的索引记录和当月实际搜索词与网页数据。页面加载正常或确实被爬虫访问，都无法提供搜索词、展示、点击或平均位置。
+
+本轮 IndexNow 线上预览读取了 528 个商品和 9 篇已发布文章，提交 0 条。相关五项测试通过。当前仓库的 CI 工作流无 IndexNow 调度定义，仍缺生产域名验证、实际通知执行记录，以及 Bing 接收回执。静态地图仍无商品修改日期，Blog 有 9 个实质修改日期。下一次实际商品更新与 Blog 发布时，分别核对地图、变更检测和发送回执。[Bing 的 IndexNow 说明](https://www.bing.com/webmasters/help/indexnow-0z209wby)
+
+裸域 `http://supplychainsai.com/headphones/?page=2` 实测仍为 200，带 `www` 的 HTTP 地址为 301，直接转去保留路径与参数的 HTTPS 正式网址。测试子域的 CNAME 和归属验证 TXT 均查询不到。现有云开发身份能读取网关日志，但 DNSPod 明确拒绝它读取这个域名的记录，独立授权仍待完成。先给测试子域验证证书和一跳 301，再安排正式域名。[DNSPod 授权范围](https://cloud.tencent.com/document/product/598/99243)
+
+## 12 月 9 日，官网地图、搜索数据与提速复查
+
+[官网总地图](https://supplychainsai.com/sitemap-index.xml) 和两份子地图均可读取。静态地图列出 580 个地址。Blog 地图列出首页和 9 篇已发布文章，两份地图没有重复网址。9 篇文章均带真实修改日期。静态地图中没有修改日期，验收用的 528 件商品快照也没有公开版本变更时间。商品地图随公开商品网页交付更新。现有代码只在有真实公开版本时间时输出 `lastmod`，即给搜索引擎看的最后修改日期。下一次实际商品变更时应同时验收网页、日期和地图。若日期仍缺失，追查商品发布记录怎样传到地图。[静态地图](https://supplychainsai.com/sitemap-0.xml) · [Blog 地图](https://supplychainsai.com/blog/sitemap.xml)
+
+Google 继续读取 `robots.txt` 公布的总地图。已有 Search Console 提交记录，旧的 Google sitemap 通知接口已退役。Bing 另有 IndexNow，可通知新增、更新或撤下的具体网址。仓库的 `scripts/indexnow.mjs` 已能比较两份地图，通过五项针对性测试。当前尚无官网验证文件、定时运行及 Bing 接收回执的验收记录。启用前应以一篇实际发布的文章和一件实际更新的商品验证，观察同一变更重跑时是否只通知一次。Google 收录以网址检查为准，Bing 通知以接收回执为准。[Google 地图说明](https://developers.google.com/search/docs/crawling-indexing/sitemaps/build-sitemap) · [Google 旧通知接口退役说明](https://developers.google.com/search/blog/2023/06/sitemaps-lastmod-ping) · [Bing 提交通知](https://www.bing.com/webmasters/help/URL-Submission-62f2860b)
+
+本轮没有读到更新的搜索平台报表。最近可核对的 Google 读数截至 11 月 27 日，10 月 14 日起共 123 次展示、3 次点击，点击率约 2.4%。同一份较早的原始导出中，10 月 22 日至 11 月 4 日为 29 次展示、2 次点击，11 月 5 日至 18 日为 63 次展示、1 次点击。早期曝光增加，点击样本仍小。较早导出中的耳机目录和 AI 商品目录各 17 次展示、0 点击，平均位置分别为 19.0 和 55.35。这支持优先复核耳机目录对应的采购词。五条历史 4xx、视频是否被收录、Core Web Vitals 的访客数据，以及 Bing 警告的新进度，均以日后读到的新报表为准。官网独立工厂观看页本轮返回 200，网页可读。
+
+从 Search Console 导出搜索词和网址一起出现的数据，记录日期、展示、点击、平均位置。用 `scripts/seo-opportunities.py` 读取。它也能分别读取关键词和网页的 CSV，但两张表不能推导出哪个词匹配了哪个页。把 GEO 买家问题拿来找候选意图。比如实际耳机采购词若把买家带到泛目录，而目录排名靠后，先核对现有耳机目录和 OEM 服务页入口能否满足需求。排名已靠前且展示足够的词，再逐个核对搜索结果的标题和意图。文章正文和现有网址按本轮要求保留。[买家意图安排](BLOG-BUYER-INTENTS.zh-CN.md) · [Google 搜索数据接口](https://developers.google.com/webmaster-tools/v1/searchanalytics/query)
+
+线上 AI 商品目录仍使用 60,278 字节的目录样式，原公共样式为 102,102 字节。两版对照用的是同一商品数据。浏览器验过 12 个商品入口与询盘入口。本轮另用发布候选包、本机 Chrome、390 像素移动视口对首页和 AI 目录各测五组，交替延后一个 67,227 字节的校验脚本约 300 毫秒。延后组两页都能在脚本读完前显示内容，首批内容显示中位数首页为 52→52 毫秒，AI 目录为 36→24 毫秒。这些是本机诊断值。下一批先验静态压缩和首图请求等待，脚本拆分按筛选与询盘点击的实际响应来决定。核心内容显示时间降低 30% 仍待同条件的整页验收。[已发布的样式和对照过程](LEADS-AND-SPEED-EXECUTION-2026-12-01.zh-CN.md) · [本轮脚本延时原始测量](evidence/checkout-validation-script-timing-2026-12-09.json)
+
+裸域 HTTP 的 `/headphones/?page=2` 实测仍为 200。带 `www` 的 HTTP、HTTPS 均返回 301，转去 HTTPS 裸域并保留目录与参数。测试子域仍未验收。腾讯云 CLI 的单次授权链接到期时未收到回调，未生效独立凭证。下一步先确认 DNSPod 的域名记录权限、测试子域当前归属验证值和证书。确认测试子域 HTTPS 正常且 HTTP 一跳转去同一路径后，才处理裸域。
+
 ## 11 月 30 日，复查 Bing、Google 和官网
 
 在已有的 Chrome 重新登录 Bing，Site Explorer 显示 156 个已收录、0 个错误、10 条警告、191 个排除。展开目录后，读取到下列十个地址，并对每个地址向官网发出 GET。

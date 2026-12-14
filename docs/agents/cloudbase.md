@@ -38,6 +38,19 @@ upload/cleanup timings for making a deploy faster: the project skill
   only writer: on 2026-11-01 the SEO static canary deployed `public-api`
   from `feat/seo-foundation`, which `test` did not contain, so a plain
   `test` deploy would have rolled that work back.
+- The Blog page service (`blog-pages`) is not deployed by `test`. With
+  `BLOG_SERVER_ENABLED=1` the deploy job first reads live `/blog/`'s
+  `X-Channel-Blog-Article-Version` (absent = 1) and stops before any cloud
+  write if it is below `ARTICLE_CONTENT_VERSION`
+  (`packages/articles/src/article.ts`). Redeploy that service first
+  (seo-blog-server-apis / -stage / -switch), then rerun. Live had no header
+  on 2026-12-14, so the first `test` deploy of the article-intent change
+  stops there.
+- Rollback: once any article stores a category, never deploy or switch back
+  to a function, admin or Blog page service build older than
+  `ARTICLE_CONTENT_VERSION` 2. Older builds reject the field: admin open and
+  save, single-article reads and `/blog/` fail. The deploy check above only
+  guards the forward direction.
 - API base: `https://diversity-123-d9grnqfux221323bb.service.tcloudbase.com`.
 
 ## Deploy timing and failure modes

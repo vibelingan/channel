@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import test from 'node:test';
+import { prepareArticleImport } from '@vibelingan-channel/articles/import';
 import { createArticleImportService } from '@vibelingan-channel/articles/import-store';
 import { articleTransaction, createCloudBaseArticleRepository } from './article-repository.ts';
 import { articleSdkFixture } from './article-sdk-fixture.test-helper.ts';
@@ -11,6 +12,7 @@ const input = {
   externalTaskId: 'task-1',
   title: 'Review this draft',
   slug: '',
+  intent: 'quality',
   format: 'markdown',
   body: '## Useful information\n\nCheck the facts before publishing.',
 };
@@ -141,4 +143,41 @@ test('a missing imported draft is not recreated or reported as editable', async 
   await assert.rejects(f.service.get(credential, r.operationId), { code: 'UNAVAILABLE' });
   await assert.rejects(f.service.create(credential, input), { code: 'UNAVAILABLE' });
   assert(!f.rows.has(`articleDrafts/${r.articleId}`));
+});
+test('a new import without a category is refused and nothing is stored', async (t) => {
+  const f = setup(t);
+  const { intent: _intent, ...uncategorized } = input;
+  const before = structuredClone(f.rows);
+  await assert.rejects(f.service.create(credential, uncategorized), {
+    code: 'INVALID_REQUEST',
+    message: /seven categories/,
+  });
+  assert.deepEqual(f.rows, before);
+});
+test('an identical retry of a draft stored before categories were required returns that draft', async (t) => {
+  const f = setup(t);
+  const r = await f.service.create(credential, input);
+  // Rewrite the stored rows to what an import saved before categories were required.
+  const { intent: _intent, ...legacy } = input;
+  const row = structuredClone(f.rows.get(`articleImports/${r.operationId}`)) as Record<
+    string,
+    unknown
+  >;
+  const prepared = prepareArticleImport(legacy);
+  f.put('articleImports', r.operationId, {
+    ...row,
+    source: prepared.source,
+    requestHash: prepared.requestHash,
+  });
+  const stored = structuredClone(f.rows.get(`articleDrafts/${r.articleId}`)) as {
+    draft: { content: Record<string, unknown> };
+  };
+  const { intent: _stored, ...content } = stored.draft.content;
+  f.put('articleDrafts', r.articleId, { ...stored, draft: { ...stored.draft, content } });
+  const before = structuredClone(f.rows);
+  const replay = await f.service.create(credential, legacy);
+  assert.equal(replay.replayed, true);
+  assert.equal(replay.operationId, r.operationId);
+  assert.equal(replay.articleId, r.articleId);
+  assert.deepEqual(f.rows, before);
 });

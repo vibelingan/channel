@@ -31,6 +31,7 @@ test('real SDK transactions create isolated drafts and tasks; business collectio
   const content = {
     title: 'Dummy article',
     slug: 'dummy-article',
+    intent: 'wholesale',
     authorName: 'Editor',
     body: {
       schemaVersion: 1,

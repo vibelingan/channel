@@ -14,7 +14,7 @@ import {
   httpFixture,
   objectResponse,
 } from './release-hosting-fixtures.mjs';
-import { memoryStore } from './release-state-fixtures.mjs';
+import { clock, memoryStore } from './release-state-fixtures.mjs';
 import { sha256 } from './release/input.mjs';
 import { createReleaseCoordinator } from './release/state.mjs';
 
@@ -63,6 +63,7 @@ async function fixture(t) {
   const coordinator = createReleaseCoordinator({
     store: { ...memoryStore(), envId: policy.envId },
     policy,
+    clock: clock().now,
   });
   const sources = new Map();
   let n = 0;

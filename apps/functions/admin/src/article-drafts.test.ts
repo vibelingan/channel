@@ -13,6 +13,7 @@ const secret = 'article-tests-local-secret';
 const content = (title = 'First draft') => ({
   title,
   slug: 'first-draft',
+  intent: 'private-label',
   authorName: 'Local author',
   body: {
     schemaVersion: 1,

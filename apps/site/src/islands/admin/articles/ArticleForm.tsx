@@ -1,4 +1,10 @@
-import { type ArticleContent, parseArticleContent } from '@vibelingan-channel/articles';
+import {
+  type ArticleContent,
+  type ArticleIntent,
+  ArticleIntentSchema,
+  effectiveArticleIntent,
+  parseArticleContent,
+} from '@vibelingan-channel/articles';
 import type { ArticleDraft } from '@vibelingan-channel/articles/drafts';
 import {
   ARTICLE_IMAGE_MAX_BYTES,
@@ -6,11 +12,13 @@ import {
   type ArticleMediaView,
 } from '@vibelingan-channel/articles/media';
 import { useEffect, useRef, useState } from 'react';
+import { Select } from '../../../components/form/Select.tsx';
 import { AdminApiError } from '../api.ts';
 import { ArticleEditor } from './ArticleEditor.tsx';
 import { ArticlePreview } from './ArticlePreview.tsx';
 import { ArticlePublication } from './ArticlePublication.tsx';
 import { type DraftWrite, getArticleDraft } from './article-api.ts';
+import { intentOptions } from './intent-options.ts';
 import { useArticlePreview, useWriteArticle } from './useArticleDrafts.ts';
 import { useUploadArticleImage } from './useArticleMedia.ts';
 
@@ -24,16 +32,24 @@ const fieldClass = 'mt-1 block w-full rounded-lg border border-slate-300 px-3 py
 
 export function ArticleForm({
   initial,
+  initialIntent,
   onBack,
   onGuardChange,
 }: {
   initial: ArticleDraft | null;
+  initialIntent?: ArticleIntent | undefined;
   onBack: () => void;
   onGuardChange: (guard: (() => boolean) | null) => void;
 }) {
   const [saved, setSaved] = useState(initial);
-  const [content, setContent] = useState<ArticleContent>(() => initial?.content ?? emptyArticle());
-  const baseline = useRef(JSON.stringify(initial?.content ?? emptyArticle()));
+  const [content, setContent] = useState<ArticleContent>(
+    () =>
+      initial?.content ?? {
+        ...emptyArticle(),
+        ...(initialIntent ? { intent: initialIntent } : {}),
+      },
+  );
+  const baseline = useRef(JSON.stringify(content));
   const [pending, setPending] = useState<DraftWrite | null>(null);
   const createId = useRef(crypto.randomUUID());
   const write = useWriteArticle();
@@ -60,6 +76,8 @@ export function ArticleForm({
   const previewing = previewRequest.isPending;
   const [valid, setValid] = useState(true);
   const dirty = JSON.stringify(content) !== baseline.current;
+  // The stored category, else the reviewed slug default. Every save writes it into the content.
+  const shownIntent = effectiveArticleIntent(content);
   const locked = write.isPending || previewing || uploading || pending !== null || publicationBusy;
   const dirtyRef = useRef(false);
   dirtyRef.current = dirty || locked;
@@ -91,11 +109,21 @@ export function ArticleForm({
   async function save(): Promise<ArticleDraft | null> {
     if (!valid || write.isPending || conflict) return null;
     if (!dirty && saved && !pending) return saved;
+    if (!pending && !shownIntent) {
+      setError('Choose a category before saving this article.');
+      return null;
+    }
+    const written = { ...content, intent: shownIntent };
     const input: DraftWrite =
       pending ??
       (saved
-        ? { operation: 'save', articleId: saved.id, expectedRevision: saved.revision, content }
-        : { operation: 'create', requestId: createId.current, content });
+        ? {
+            operation: 'save',
+            articleId: saved.id,
+            expectedRevision: saved.revision,
+            content: written,
+          }
+        : { operation: 'create', requestId: createId.current, content: written });
     setPending(input);
     setError('');
     setPreview(null);
@@ -148,7 +176,11 @@ export function ArticleForm({
         articleId: draft.id,
         revision: draft.revision,
       });
-      setPreview({ ...result, title: draft.content.title });
+      setPreview({
+        ...result,
+        title: draft.content.title,
+        intent: effectiveArticleIntent(draft.content),
+      });
     } catch (error) {
       setError(error instanceof Error ? error.message : 'Preview could not be loaded.');
     }
@@ -273,19 +305,38 @@ export function ArticleForm({
         onBusy={setPublicationBusy}
       />
       <fieldset disabled={locked} className="space-y-5 disabled:opacity-70">
-        <label className="block text-sm font-medium text-slate-700">
-          Title
-          <input
-            aria-label="Title"
-            maxLength={200}
-            value={content.title}
-            onChange={(event) => {
-              setContent({ ...content, title: event.target.value });
+        <div className="grid gap-4 md:grid-cols-[minmax(0,1fr)_17rem]">
+          <label className="block text-sm font-medium text-slate-700">
+            Title
+            <input
+              aria-label="Title"
+              maxLength={200}
+              value={content.title}
+              onChange={(event) => {
+                setContent({ ...content, title: event.target.value });
+                setPreview(null);
+              }}
+              className={fieldClass}
+            />
+          </label>
+          <Select
+            label="Category"
+            placeholder="Choose a category"
+            required
+            disabled={locked}
+            scrollActiveOptionIntoView
+            options={intentOptions}
+            value={shownIntent ?? ''}
+            onChange={(value) => {
+              const intent = ArticleIntentSchema.parse(value);
+              // With no stored category the menu shows the slug default. Picking the value
+              // already shown changes nothing by itself; the next save stores it.
+              if (intent === shownIntent) return;
+              setContent((current) => ({ ...current, intent }));
               setPreview(null);
             }}
-            className={fieldClass}
           />
-        </label>
+        </div>
         <ArticleEditor
           articleId={saved?.id ?? null}
           onUploadImage={uploadImage}

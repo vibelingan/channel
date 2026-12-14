@@ -1,4 +1,4 @@
-import { type Locator, expect } from '@playwright/test';
+import { type Locator, type Page, expect } from '@playwright/test';
 
 /** Browser selectionchange is asynchronous; wait for Tiptap to observe the real cursor before typing. */
 export async function appendArticleParagraph(editor: Locator, text: string) {
@@ -23,4 +23,14 @@ export async function appendArticleParagraph(editor: Locator, text: string) {
   await expect(editor.locator('p')).toHaveCount(paragraphs + 1);
   await editor.pressSequentially(text);
   await expect(editor.locator('p').last()).toHaveText(text);
+}
+
+/** Every article is saved with one of the seven categories; the editor refuses a save without one. */
+export async function chooseArticleCategory(page: Page, name: string) {
+  const trigger = page
+    .getByRole('combobox', { name: 'Category', exact: true })
+    .and(page.locator('button'));
+  await trigger.click();
+  await page.getByRole('option', { name, exact: true }).click();
+  await expect(trigger).toHaveText(name);
 }

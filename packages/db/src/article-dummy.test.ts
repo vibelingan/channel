@@ -20,6 +20,7 @@ test('dummy transactions use only the fixed namespace; real users, products and 
     content: parseArticleContent({
       title: 'Dummy',
       slug: 'dummy',
+      intent: 'wholesale',
       authorName: 'Sean',
       body: {
         schemaVersion: 1,

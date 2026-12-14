@@ -10,7 +10,9 @@ relay = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(relay)
 
 ARTICLE = {"title": "A clear enquiry", "slug": "a-clear-enquiry", "authorName": "Diversity Technology Limited",
-           "format": "markdown", "body": "## Prepare\n\nTell the factory what you need."}
+           "intent": "oem-development", "format": "markdown", "body": "## Prepare\n\nTell the factory what you need."}
+# A source saved before categories were required.
+LEGACY = {k: v for k, v in ARTICLE.items() if k != "intent"}
 
 
 class KB:
@@ -41,12 +43,83 @@ class RelayTests(unittest.TestCase):
     def setUp(self):
         self.kb = KB()
 
+    def test_intent_survives_source_read_and_cannot_change_on_retry(self):
+        tagged = {**ARTICLE, "intent": "wholesale"}
+        ident = relay.save_source(self.kb, tagged)
+        self.assertEqual(relay.parse_document(self.kb.documents[ident]), tagged)
+        self.assertEqual(relay.save_source(self.kb, tagged), ident)
+        # Only the category differs: still refused, and the message names the category tool.
+        with self.assertRaisesRegex(ValueError, "channel_blog_set_category"):
+            relay.save_source(self.kb, {**tagged, "intent": "quality"})
+        with self.assertRaisesRegex(ValueError, "channel_blog_set_category"):
+            relay.save_source(self.kb, LEGACY)
+        with self.assertRaisesRegex(ValueError, "请编辑原稿"):
+            relay.save_source(self.kb, {**tagged, "intent": "quality", "body": "## Other\n\ntext"})
+        for invalid in ["", "promote", None, ["quality"], "unclassified"]:
+            with self.assertRaises(ValueError):
+                relay.validate_article({**ARTICLE, "intent": invalid})
+        self.assertEqual(self.kb.adds, 1)
+
+    def test_a_new_article_needs_a_category_but_an_old_source_retries_unchanged(self):
+        with self.assertRaisesRegex(ValueError, "七个分类"):
+            relay.save_source(self.kb, LEGACY)
+        self.assertEqual(self.kb.adds, 0)
+        # A document saved before categories were required, retried exactly as it was.
+        tag = "channel-blog-source:" + relay.hashlib.sha256(json.dumps(
+            [relay.SITE, relay.WORKSPACE, LEGACY["slug"]], separators=(",", ":")).encode()).hexdigest()
+        self.kb.documents[7] = {"id": 7, "title": LEGACY["title"], "workspace_id": 2, "tags": [tag],
+                                "content": relay.SOURCE_PREFIX + json.dumps(
+                                    {"channelBlogSource": 1, "siteId": relay.SITE, "article": LEGACY})}
+        self.assertEqual(relay.save_source(self.kb, LEGACY), 7)
+        self.assertEqual(self.kb.adds, 0)
+
+    def test_category_handoff_has_one_target_one_of_seven_and_the_fixed_command(self):
+        ident = relay.save_source(self.kb, ARTICLE)
+        approval = {"messageRef": "wecom:owner:5", "instruction": "把这篇归到验厂与品质"}
+        content = {"siteId": relay.SITE, "workspaceId": 2, "role": "content", "sshConfig": "/private/ssh", "sshHost": "publisher"}
+        publisher = {"siteId": relay.SITE, "workspaceId": 2, "role": "publisher", "python": "/usr/bin/python3",
+                     "lockedInvoke": "/opt/locked-invoke.py", "node": "/opt/node", "invokeBundle": "/opt/bundle.mjs",
+                     "credentialFile": "/private/credential.json"}
+        calls = []
+        def execute(command, payload):
+            calls.append((command, payload))
+            return {"articleId": "article-" + "b" * 64, "intent": payload["intent"], "outcome": "published"}
+        by_doc = {"documentId": ident, "intent": "quality", "approval": approval}
+        self.assertEqual(relay.invoke(content, "category", by_doc, kb=self.kb, execute=execute)["documentId"], ident)
+        self.assertEqual(calls[-1], (["/usr/bin/ssh", "-F", "/private/ssh", "-o", "BatchMode=yes", "-o",
+                                      "ConnectTimeout=12", "publisher", "channel-blog-category"], by_doc))
+        relay.invoke(publisher, "category", by_doc, kb=self.kb, execute=execute)
+        self.assertEqual(calls[-1][0][-1], "--category")
+        self.assertEqual(calls[-1][1], {"intent": "quality", "approval": approval, "documentId": ident, "workspaceId": "2"})
+        by_url = {"slug": "one-month-from-invisible-to-google-one", "intent": "supply-chain", "approval": approval}
+        self.assertEqual(relay.invoke(publisher, "category", by_url, kb=object(), execute=execute)["slug"], by_url["slug"])
+        self.assertEqual(calls[-1][1], by_url)
+        # Another release was running: the category waits in the draft and the receipt says so.
+        busy = lambda command, payload: {**execute(command, payload), "outcome": "release-in-progress"}
+        self.assertEqual(relay.invoke(publisher, "category", by_url, kb=object(), execute=busy)["outcome"], "release-in-progress")
+        with self.assertRaises(ValueError):
+            relay.invoke(publisher, "category", by_url, kb=object(),
+                         execute=lambda command, payload: {**execute(command, payload), "outcome": "invented"})
+        before = len(calls)
+        for bad in ({**by_doc, "slug": "a"}, {**by_doc, "intent": "unclassified"}, {**by_url, "slug": "Bad Slug"},
+                    {**by_doc, "approval": {"messageRef": "x"}}, {"documentId": ident, "intent": "quality"},
+                    {**by_doc, "documentId": "1"}):
+            with self.assertRaises(ValueError):
+                relay.invoke(content, "category", bad, kb=self.kb, execute=execute)
+        self.assertEqual(len(calls), before)
+        with self.assertRaises(ValueError):
+            relay.invoke(publisher, "category", by_doc, kb=self.kb,
+                         execute=lambda *args: {"articleId": "article-" + "b" * 64, "intent": "wholesale", "outcome": "published"})
+        refused = relay.invoke(content, "category", by_url, kb=self.kb,
+                               execute=lambda *args: {"ok": False, "message": "这个网址没有发布过文章。"})
+        self.assertEqual(refused, {"ok": False, "message": "这个网址没有发布过文章。", "slug": by_url["slug"]})
+
     def test_workspace_two_and_replays_reuse_one_document(self):
         first = relay.save_source(self.kb, ARTICLE)
         self.assertEqual(relay.save_source(self.kb, ARTICLE), first)
         self.assertEqual(self.kb.adds, 1)
         self.assertEqual(self.kb.documents[first]["workspace_id"], 2)
-        changed = {**ARTICLE, "body": "different text"}
+        changed = {**ARTICLE, "body": "## Different\n\ntext"}
         with self.assertRaises(ValueError):
             relay.save_source(self.kb, changed)
         self.assertEqual(self.kb.adds, 1)

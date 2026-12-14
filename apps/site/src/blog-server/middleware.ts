@@ -1,4 +1,5 @@
 import { defineMiddleware } from 'astro:middleware';
+import { ARTICLE_CONTENT_VERSION } from '@vibelingan-channel/articles';
 import { releaseInfo } from '@vibelingan-channel/shared/release';
 import { blogRequestIndexing } from '../lib/blog/indexing-policy.ts';
 /** Preview service addresses must not be indexed before the reviewed domain cutover. */
@@ -19,6 +20,8 @@ export const onRequest = defineMiddleware(async (context, next) => {
   );
   response.headers.set('Cache-Control', 'no-store');
   response.headers.set('X-Channel-Blog-Version', releaseInfo('blog-pages').releaseId);
+  // The test deploy refuses to ship content this service cannot read (scripts/blog/article-version.mjs).
+  response.headers.set('X-Channel-Blog-Article-Version', String(ARTICLE_CONTENT_VERSION));
   const indexing = blogRequestIndexing({
     siteOrigin: context.site?.origin,
     requestHost: context.request.headers.get('host'),

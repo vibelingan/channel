@@ -153,7 +153,6 @@ test('actual createSalesRuntime reads an unregistered private product inquiry th
   } finally {
     Request.prototype.send = original;
     for (const [key, value] of previous) {
-      // biome-ignore lint/performance/noDelete: an unset variable must be absent, not "undefined"
       if (value === undefined) delete process.env[key];
       else process.env[key] = value;
     }

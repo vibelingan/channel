@@ -12,6 +12,11 @@ test('page saves, queues, reloads and cancels real persistent backend work witho
   await page.waitForURL('**/admin');
   await page.getByRole('button', { name: 'Articles', exact: true }).click();
   await page.getByRole('button', { name: 'New article', exact: true }).click();
+  await page
+    .getByRole('combobox', { name: 'Category', exact: true })
+    .and(page.locator('button'))
+    .click();
+  await page.getByRole('option', { name: 'Supplier Quality & Audits', exact: true }).click();
   await page.getByLabel('Title', { exact: true }).fill('Publishing from the existing editor');
   await page
     .getByRole('textbox', { name: 'Article body' })

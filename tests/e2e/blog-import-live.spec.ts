@@ -1,6 +1,6 @@
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { expect, test } from '@playwright/test';
-import { appendArticleParagraph } from './helpers/article-editor-input.ts';
+import { appendArticleParagraph, chooseArticleCategory } from './helpers/article-editor-input.ts';
 import { signInAdminThroughUi } from './helpers/ui-admin-login.ts';
 const operation = process.env.E2E_IMPORT_OPERATION;
 test.skip(!operation, 'Explicit owned Hermes draft acceptance only.');
@@ -54,6 +54,8 @@ test('the exact imported draft supports human editing, preview and manual public
       }, fixture.resetHtml);
     }
     await expect(editor.locator('h2').first()).toHaveText(fixture.originalHeading);
+    // Imported before categories were required: the save needs one of the seven.
+    await chooseArticleCategory(page, 'OEM Development');
     await appendArticleParagraph(editor, fixture.marker);
     await expect(editor.locator('h2').first()).toHaveText(fixture.originalHeading);
     const saved = page.waitForResponse(

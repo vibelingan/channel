@@ -183,3 +183,35 @@ test('client publication fields, invalid clocks and exhausted revisions fail clo
     ),
   );
 });
+
+test('a writer omitting the category keeps the stored one; a category can change but not clear', () => {
+  const initial = createArticleDraft({
+    id: 'a',
+    editorId: 'editor',
+    now: t1,
+    content: { ...content(), intent: 'quality' },
+  });
+  const saved = saveArticleDraft(initial, {
+    editorId: 'editor',
+    now: t2,
+    expectedRevision: 1,
+    content: { ...content(), title: 'Updated' },
+  });
+  assert.equal(saved.content.intent, 'quality');
+  assert.equal(saved.revision, 2);
+  const changed = saveArticleDraft(saved, {
+    editorId: 'editor',
+    now: t2,
+    expectedRevision: 2,
+    content: { ...content(), title: 'Updated', intent: 'wholesale' },
+  });
+  assert.equal(changed.content.intent, 'wholesale');
+  assert.throws(() =>
+    saveArticleDraft(changed, {
+      editorId: 'editor',
+      now: t2,
+      expectedRevision: 3,
+      content: { ...content(), intent: 'unclassified' },
+    }),
+  );
+});
