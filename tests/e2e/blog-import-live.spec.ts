@@ -25,24 +25,34 @@ test('the exact imported draft supports human editing, preview and manual public
       process.env.E2E_ADMIN_PASSWORD ?? '',
     );
     const open = async () => {
-      const response = page.waitForResponse((r) => {
-        if (!r.url().endsWith('/api/admin') || r.request().method() !== 'POST') return false;
-        const body = r.request().postDataJSON();
-        return (
-          body.action === 'articleDrafts' &&
-          body.data?.operation === 'get' &&
-          body.data?.articleId === articleId
-        );
-      });
+      // The editor refetches after save. A response from that document can disappear
+      // during navigation. Check the reopened editor and read its persisted draft separately.
       await page.goto(`/admin/?section=articles&article=${articleId}`);
-      const draft = parseArticleDraft((await (await response).json()).data.draft);
+      await expect(page.getByLabel('Title', { exact: true })).toHaveValue(
+        'How to prepare a clear OEM headphone enquiry',
+      );
+      const draft = parseArticleDraft(
+        await page.evaluate(async (id) => {
+          const token = localStorage.getItem('channel.token');
+          if (!token) throw Error('Authenticated administrator required');
+          const response = await fetch('/api/admin', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({
+              action: 'articleDrafts',
+              token,
+              data: { operation: 'get', articleId: id },
+            }),
+          });
+          if (!response.ok) throw Error(`Draft read returned HTTP ${response.status}`);
+          return (await response.json()).data.draft;
+        }, articleId),
+      );
       expect(draft.id).toBe(articleId);
       expect(draft.createdBy).toBe('integration:hermes-local-20261026');
       expect(draft.content.slug).toBe('oem-brief-hermes-acceptance-20261026');
       expect(draft.published).toBeNull();
-      await expect(page.getByLabel('Title', { exact: true })).toHaveValue(
-        'How to prepare a clear OEM headphone enquiry',
-      );
+
       await expect(page.getByRole('textbox', { name: 'Article body' })).toContainText(
         'Human review: confirm the approved requirements before requesting a quotation.',
       );

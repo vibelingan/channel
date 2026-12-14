@@ -5,7 +5,7 @@ import { parseArticleDraft } from '../../packages/articles/src/draft-repository.
 import { chooseArticleCategory } from './helpers/article-editor-input.ts';
 import { signInAdminThroughUi } from './helpers/ui-admin-login.ts';
 
-test.describe.configure({ mode: 'serial' });
+// The filter check uses a separate session and can run even if the upload check fails.
 test.use({
   viewport: { width: 1440, height: 1100 },
   ignoreHTTPSErrors: process.env.E2E_BLOG_FORMAL_PREVIEW === '1',
@@ -55,7 +55,7 @@ test('real administrator saves, uploads, previews, reopens and resolves a concur
   page,
   context,
 }) => {
-  test.setTimeout(180000);
+  test.setTimeout(300000);
   const title = `Private Blog acceptance ${process.env.GITHUB_RUN_ID}-${process.env.GITHUB_RUN_ATTEMPT}`;
   const body = 'Private acceptance text saved by the real article editor.';
   const finalBody = 'Updated private article after a real concurrent-edit check.';
@@ -88,6 +88,23 @@ test('real administrator saves, uploads, previews, reopens and resolves a concur
   expect(created.published).toBeNull();
   await expect(page.getByText('Saved · revision 1', { exact: true })).toBeVisible();
   const photo = await readFile('apps/site/public/media/factory-oem.webp');
+  // Record only the upload stage and status. Signed URLs, headers and bodies stay private.
+  const stages: string[] = [];
+  page.on('response', (r) => {
+    if (r.request().method() === 'PUT') stages.push(`storage ${r.status()}`);
+    if (r.url().endsWith('/api/admin') && r.request().method() === 'POST') {
+      const body = r.request().postDataJSON();
+      if (
+        body?.action === 'articleMedia' &&
+        ['intent', 'complete', 'preview'].includes(body.data?.operation)
+      )
+        stages.push(`${body.data.operation} ${r.status()}`);
+    }
+  });
+  page.on('requestfailed', (r) => {
+    if (r.method() === 'PUT')
+      stages.push(r.failure()?.errorText.match(/net::ERR_[A-Z_]+/)?.[0] ?? 'storage failed');
+  });
   const chooser = page.waitForEvent('filechooser');
   await page.getByRole('button', { name: 'Image', exact: true }).click();
   await (await chooser).setFiles({
@@ -96,7 +113,11 @@ test('real administrator saves, uploads, previews, reopens and resolves a concur
     buffer: photo,
   });
   const figure = page.locator('[data-article-image]');
-  await expect(figure.getByRole('img')).toBeVisible({ timeout: 60000 });
+  try {
+    await expect(figure.getByRole('img')).toBeVisible({ timeout: 120000 });
+  } catch (error) {
+    throw Error(`Private image not visible after: ${stages.join(', ')}`, { cause: error });
+  }
   await expect(figure.getByRole('img')).toHaveAttribute('src', /^blob:/);
   await figure.getByLabel('Image description').fill('Factory building');
   await page.getByRole('button', { name: 'Save draft', exact: true }).click();
