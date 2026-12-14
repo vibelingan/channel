@@ -12,3 +12,12 @@ interface ImportMetaEnv {
 interface ImportMeta {
   readonly env: ImportMetaEnv;
 }
+
+interface Window {
+  /**
+   * GA4 (gtag.js) dataLayer, initialized by the head snippet in
+   * BaseLayout.astro; user actions push events onto it (for example
+   * the OEM inquiry form's generate_lead conversion).
+   */
+  dataLayer?: unknown[];
+}

@@ -3,7 +3,7 @@ locale: en-US
 
 # Written from what the site and the assistant actually do (2026-11-03).
 # Legal entity and contact as confirmed by the owner: docs/ai-platform/assistant-ui/ROADMAP.md §6.4.
-updated: 3 November 2026
+updated: 14 December 2026
 heading: Privacy notice
 intro: >-
   Diversity Technology Limited is the brand of Diversity Innovations Limited
@@ -87,8 +87,13 @@ sections:
         body: >-
           If you sign in, or add products to an inquiry list, the browser keeps
           them until you sign out or clear the list.
-      - title: No tracking
-        body: We do not use advertising or analytics cookies.
+      - title: Analytics
+        body: >-
+          We do not use advertising cookies. We use Google Analytics to
+          understand which pages visitors read and when the inquiry form is
+          completed. It sets cookies (for example _ga) and shares page-visit
+          details with Google. You can block or delete them in your browser
+          settings; the site keeps working without them.
 
   - heading: Your choices and contact
     items:

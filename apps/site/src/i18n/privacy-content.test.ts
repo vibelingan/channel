@@ -74,10 +74,14 @@ test('each statement in the notice is still true of the code', () => {
   assert.match(persistence, /globalThis\.sessionStorage/);
   assert.doesNotMatch(persistence, /localStorage/);
 
-  // "We do not use advertising or analytics cookies."
-  assert.match(statement('No tracking'), /do not use advertising or analytics cookies/);
+  // "We do not use advertising cookies. We use Google Analytics …" — the
+  // notice must disclose the one analytics tag the site actually installs.
+  assert.match(statement('Analytics'), /do not use advertising cookies/);
+  assert.match(statement('Analytics'), /Google Analytics/);
   const layout = read('../layouts/BaseLayout.astro');
-  for (const tracker of ['googletagmanager', 'gtag(', 'hm.baidu.com', 'clarity.ms', 'umami']) {
+  assert.match(layout, /googletagmanager\.com\/gtag\/js\?id=G-T3Y008EQV6/);
+  assert.match(read('../components/ProjectForm.astro'), /generate_lead/);
+  for (const tracker of ['hm.baidu.com', 'clarity.ms', 'umami']) {
     assert.ok(!layout.includes(tracker), tracker);
   }
 

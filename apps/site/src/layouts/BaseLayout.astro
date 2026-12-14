@@ -178,6 +178,14 @@ const serializedSchemaGraph = JSON.stringify(schemaGraph).replaceAll('<', '\\u00
     <meta name="theme-color" content="#153687" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <!-- Google tag (gtag.js) - GA4 -->
+    <script is:inline async src="https://www.googletagmanager.com/gtag/js?id=G-T3Y008EQV6"></script>
+    <script is:inline>
+      window.dataLayer = window.dataLayer || [];
+      function gtag() { dataLayer.push(arguments); }
+      gtag('js', new Date());
+      gtag('config', 'G-T3Y008EQV6');
+    </script>
     <title>{title}</title>
   </head>
   <body class="h-full antialiased">
