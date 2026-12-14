@@ -76,3 +76,6 @@ scripts/pipeline-e2e.sh
 
 # Independent Blog SSR output; never uploaded as static hosting files.
 apps/site/dist-blog/
+# Site build of the local catalog/articles browser run (scripts/run-catalog-admin-local-e2e.mjs);
+# it lives under apps/site because Astro moves output with rename() and is removed afterwards.
+apps/site/.catalog-e2e-build-*/
