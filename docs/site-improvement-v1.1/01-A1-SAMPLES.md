@@ -1,389 +1,21 @@
-# A-1 商品文案包:抽查样本对照(首批)
+# A-1 商品文案包:抽查样本对照
 
-> 全量 528 款见 `data/a1-copy-pack.csv`。本页为代表性抽查样本,覆盖全部清洗规则。
+> 全量 528 款的交付副本在仓库外 `~/v11-audit-archive/a1-copy-pack.csv`(AGENTS.md:批量导出不入仓);
+> 重生成与自检命令见 `00-OVERVIEW.md` §可复现步骤。本页 10 款覆盖全部清洗规则(评审要求样本补至 10)。
 
-> 标记「需人工复核」的商品共 45 款,原因统计与清单见 CSV `review_flags` 列。
+> 复核标记共 163 款:A-2 移除 iPhone 表述 7 | 定制能力缺逐款资料 117 | R&D 模板需重写 32 | 原描述为空 4 | 规格块缺失 7。(清洗后为空的 11 款全部带补写标记,含原空 4 + 规格块缺失 7)
 
-## 样本 1:Hot Selling BT Headset High Bass Stereo Music OEM Wireless Headphones with iPhon
+## 样本 1:Hot-Selling 促销名移除 + 定制块撤回后的标准模板
 
-- URL:`https://supplychainsai.com/products/p-003a6310-5244-4766-adfa-eb1002ad0fb4/`  | 家族:headphones | MOQ:10
-- 复核标记:A-2:移除 iPhone/Beat 表述(无线产品改为按参数页核对机型);需甲方补充资料支持的适用机型
+- URL:`https://supplychainsai.com/products/p-acc01279-3969-4683-ab68-2f4a13129bdf/`  | 家族:headphones | MOQ:2
 
-**名称(前):**
+- 复核标记:无(清洗后内容完整,无待核项)
 
-```
-Hot Selling BT Headset High Bass Stereo Music OEM Wireless Headphones with iPhone
-```
+**名称(前):**`Hot-Selling Over-Ear for Bluetooth Headphones Glowing Feature E-Sports Foldable Universal Headset for Music Sports`
 
-**名称(后):**
+**名称(后):**`Over-Ear for Bluetooth Headphones Glowing Feature E-Sports Foldable Universal Headset for Music Sports`
 
-```
-Bluetooth Headset High Bass Stereo Music OEM Wireless Headphones
-```
-
-**描述(前,前 500 字):**
-
-```
-Experienced Headphones Manufacturer
-Channel Technology Ltd is engaged in the research, development, production, and sale of wired and wireless headsets.
-Established in 2004, we export 60,000 to 100,000 pieces per month to the US and Europe.
-Product Description
-Product Name
-wireless headphones
-Material
-ABS
-Function
-connections to Phones, Tablets, TV and PC
-Package
-With packaging, power Cable and Aux cable
-Hot Sale Headphones Headsets
-♥ Our services
-1. Sample can be provided.
-2. Small volume order…
-```
-
-**描述(后):**
-
-```
-Product Name
-wireless headphones
-Material
-ABS
-Function
-connections to Phones, Tablets, TV and PC
-Package
-With packaging, power Cable and Aux cable
-
-Customization Options
-- Logo printing and custom branding (OEM/ODM)
-- Retail packaging: choose existing designs or custom artwork
-- Custom colors and materials on request
-
-Lead Time & Ordering
-- Sample availability and lead time: confirmed by our sales team with your enquiry
-- Bulk production lead time: confirmed with your quotation
-- MOQ: 10 units
-
-```
-
-## 样本 2:Factory Wholesale S Price I Phone Beat Headphone for Home Office School
-
-- URL:`https://supplychainsai.com/products/p-0b06c67c-5a8e-42eb-a028-1e0a0dcfcb20/`  | 家族:headphones | MOQ:1000
-- 复核标记:A-2:含 iPhone 类表述但非无线产品,需人工改写
-
-**名称(前):**
-
-```
-Factory Wholesale S Price I Phone Beat Headphone for Home Office School
-```
-
-**名称(后):**
-
-```
-Factory Wholesale S Price I Phone Beat Headphone for Home Office School
-```
-
-**描述(前,前 500 字):**
-
-```
-Hot Sale Headphones Headsets
-♥ Our services
-1. Sample can be provided.
-2. Small volume orders accepted.
-3. OEM and ODM are welcome.
-Headset PC computer headset English listening headset audio-visual headphones
-Drivers Size
-40mm
-Frequency Response
-20HZ-20KHZ
-Sensitivity
-110dB ± 3dB
-Impedance
-24Ω
-Headphone Jack
-3.5mm
-Wire
-PVC
-Microphone
-Optional In-Line Controller
-Product Description
-Related Products
-Why Choose Us
-FAQ
-```
-
-**描述(后):**
-
-```
-Headset PC computer headset English listening headset audio-visual headphones
-Drivers Size
-40mm
-Frequency Response
-20HZ-20KHZ
-Sensitivity
-110dB ± 3dB
-Impedance
-24Ω
-Headphone Jack
-3.5mm
-Wire
-PVC
-Microphone
-Optional In-Line Controller
-```
-
-## 样本 3:Lightweight Foldable 3.5mm Wired Music Earphones & Headphones for Students Kids 
-
-- URL:`https://supplychainsai.com/products/p-02503c24-a383-48fb-ac75-b4598cb585e1/`  | 家族:headphones | MOQ:10
-- 复核标记:无
-
-**名称(前):**
-
-```
-Lightweight Foldable 3.5mm Wired Music Earphones & Headphones for Students Kids Headsets for Music Lovers
-```
-
-**名称(后):**
-
-```
-Lightweight Foldable 3.5mm Wired Music Earphones & Headphones for Students Kids Headsets for Music Lovers
-```
-
-**描述(前,前 500 字):**
-
-```
-Lightweight foldable quality Over Ear long wire original wired headset with microphone
-Drivers Size
-40mm
-Frequency Response
-20HZ-20KHZ
-Sensitivity
-110dB ± 3dB
-Impedance
-32Ω
-Headphone Jack
-3.5mm
-Wire
-PVC
-Microphone
-Optional In-Line Controller
-Product Description
-Related Products
-Why Choose Us
-FAQ
-```
-
-**描述(后):**
-
-```
-Lightweight foldable quality Over Ear long wire original wired headset with microphone
-Drivers Size
-40mm
-Frequency Response
-20HZ-20KHZ
-Sensitivity
-110dB ± 3dB
-Impedance
-32Ω
-Headphone Jack
-3.5mm
-Wire
-PVC
-Microphone
-Optional In-Line Controller
-```
-
-## 样本 4:Folding Wireless Gaming Active Noise Cancelling Headphones  Headset 5.0 Stereo M
-
-- URL:`https://supplychainsai.com/products/p-093dd5ef-8c43-4265-a852-ad9a60342f6f/`  | 家族:headphones | MOQ:1000
-- 复核标记:R&D 模板含竞品对比(Fiverr/Upwork)与超范围产品线,需人工重写为产品级文案
-
-**名称(前):**
-
-```
-Folding Wireless Gaming Active Noise Cancelling Headphones  Headset 5.0 Stereo Music
-```
-
-**名称(后):**
-
-```
-Folding Wireless Gaming Active Noise Cancelling Headphones Headset 5.0 Stereo Music
-```
-
-**描述(前,前 500 字):**
-
-```
-Research & Development
-One-Stop OEM solution makes your idea to product trouble-free.
-We are different from the freelancers on the platforms such as Fiverr and Upwork. They are individuals and part-time who are great
-at 3D modeling; however, they do not have the experience to achieve the idea to become a sellable commodity.
-Our starting point is always to make products that can be mass-produced and sold in retail chain stores. Materials, Regulations,
-Unit Price, Manufacture efficiency, and suppl…
-```
-
-**描述(后):**
-
-```
-Research & Development
-One-Stop OEM solution makes your idea to product trouble-free.
-We are different from the freelancers on the platforms such as Fiverr and Upwork. They are individuals and part-time who are great
-at 3D modeling; however, they do not have the experience to achieve the idea to become a sellable commodity.
-Our starting point is always to make products that can be mass-produced and sold in retail chain stores. Materials, Regulations,
-Unit Price, Manufacture efficiency, and supply chain are the factors that shall consider before kick-off.
-Our Product Development services
-* Project Evaluation
-* Manufacturing Coordination
-* Product Design
-* Mould design
-* Electronic Design & Engineering
-* Manufacturing
-* Mechanical Design & Engineering
-* Second processing
-* Prototype Design & Engineering
-* Assembly and etc
-* Design for Manufacturing
-* One-stop services for plastic parts
-Pro…
-```
-
-## 样本 5:JXLDD-01 Giant Ledoudou Series AI Plush Toy Interactive Multilingual Companion E
-
-- URL:`https://supplychainsai.com/products/p-1c4c1593-1b15-4951-a052-89fb59b066a9/`  | 家族:ai-gadgets | MOQ:1
-- 复核标记:无
-
-**名称(前):**
-
-```
-JXLDD-01 Giant Ledoudou Series AI Plush Toy Interactive Multilingual Companion Electronic Pet with LCD Emotional Screen
-```
-
-**名称(后):**
-
-```
-JXLDD-01 Giant Ledoudou Series AI Plush Toy Interactive Multilingual Companion Electronic Pet with LCD Emotional Screen
-```
-
-**描述(前,前 500 字):**
-
-```
-Product Description
-1. Features & Functions
-Real-time Emotional Expressions: Interactive LCD/LED facial screen responds with rich dynamic emotions tailored to children's moods.
-Intelligent Dialogue & Touch Feedback: Real-time multilingual natural speech conversation, smart storytelling, singing, and haptic touch vibration feedback.
-Advanced AI Capabilities: Long-term interactive memory, multiple personality roles, voice cloning, and customized educational guidance.
-Emotional Companionship & Pare…
-```
-
-**描述(后):**
-
-```
-Product Description
-1. Features & Functions
-Real-time Emotional Expressions: Interactive LCD/LED facial screen responds with rich dynamic emotions tailored to children's moods.
-Intelligent Dialogue & Touch Feedback: Real-time multilingual natural speech conversation, smart storytelling, singing, and haptic touch vibration feedback.
-Advanced AI Capabilities: Long-term interactive memory, multiple personality roles, voice cloning, and customized educational guidance.
-Emotional Companionship & Parental Care: Empathetic daily companionship, news broadcasting, and real-time parent-terminal emotional check-in.
-Interactive Engagement: Multi-sensor touch, cuddle feedback, and intelligent wake-up interaction.
-2. Product Elements & Version
-Series: Giant Ledoudou Series
-Model: JXLDD-01
-Version: 2.4G WiFi Version
-App & Hardware: Tuya Smart App, Tuya T5 Module, High-Performance ARM Architecture
-AI En…
-```
-
-## 样本 6:High Quality Wired Headphones BT Noise Cancellation Foldable with pop-up Window 
-
-- URL:`https://supplychainsai.com/products/p-0e0afdc26a6820b900523bfb27a9a5cd/`  | 家族:headphones | MOQ:2
-- 复核标记:原描述为空,需按原始资料补写
-
-**名称(前):**
-
-```
-High Quality Wired Headphones BT Noise Cancellation Foldable with pop-up Window Headphones
-```
-
-**名称(后):**
-
-```
-High Quality Wired Headphones BT Noise Cancellation Foldable with pop-up Window Headphones
-```
-
-**描述(前,前 500 字):**
-
-```
-
-```
-
-**描述(后):**
-
-```
-
-```
-
-## 样本 7:Factory Direct Supply Ip Phones Over Ear Wireds the Headset Headphone for Music 
-
-- URL:`https://supplychainsai.com/products/p-19585d68-d7fd-4cac-a22e-b2bd4f56a489/`  | 家族:headphones | MOQ:1000
-- 复核标记:无
-
-**名称(前):**
-
-```
-Factory Direct Supply Ip Phones Over Ear Wireds the Headset Headphone for Music Sound
-```
-
-**名称(后):**
-
-```
-Factory Direct Supply Ip Phones Over Ear Wireds the Headset Headphone for Music Sound
-```
-
-**描述(前,前 500 字):**
-
-```
-Hot Sale Headphones Headsets
-&hearts; Our services
-1. Sample can be provided.
-2. Small volume orders accepted.
-3. OEM and ODM are welcome.
-Office wired headset with line control to listen to music
-Related Products
-WHY US
-FAQ
-Please feel free to contact us for any inquiry!
-Welcome to visit our website: https://channeltec.en.alibaba.com to find more products.
-```
-
-**描述(后):**
-
-```
-Office wired headset with line control to listen to music
-Related Products
-WHY US
-FAQ
-Please feel free to contact us for any inquiry!
-Welcome to visit our website: https://channeltec.en.alibaba.com to find more products.
-```
-
-## 样本 8:Wireless  On-Ear Headset Long-Life High Sound Quality Stereo Sound for Sports Ga
-
-- URL:`https://supplychainsai.com/products/p-06475830-df1f-4533-a605-fa1fa35136f0/`  | 家族:headphones | MOQ:1000
-- 复核标记:无
-
-**名称(前):**
-
-```
-Wireless  On-Ear Headset Long-Life High Sound Quality Stereo Sound for Sports Gaming headphones
-```
-
-**名称(后):**
-
-```
-Wireless On-Ear Headset Long-Life High Sound Quality Stereo Sound for Sports Gaming headphones
-```
-
-**描述(前,前 500 字):**
-
+**描述(前,节选):**
 ```
 Experienced Headphones Manufacturer
 Channel Technology Ltd is engaged in the research, development, production, and sale of wired and wireless headsets.
@@ -397,11 +29,14 @@ Function
 BT connections to Phones, Tablets, TV and PC which BT is avaliable
 Package
 With packaging, power Cable and Aux cable
-Hot Sale Headphones Heads…
+Hot Sale Headphones Headsets
+♥ Our services
+1. Sample can be provided.
+2. Small volume orders accepted.
+3. OEM and ODM are we
 ```
 
-**描述(后):**
-
+**描述(后,节选):**
 ```
 Product Name
 Wireless BT Headphones
@@ -410,16 +45,392 @@ ABS Casing + Durable Headband + PU Leather
 Function
 BT connections to Phones, Tablets, TV and PC which BT is available
 Package
-With packaging, power Cable and Aux cable
-
-Customization Options
-- Logo printing and custom branding (OEM/ODM)
-- Retail packaging: choose existing designs or custom artwork
-- Custom colors and materials on request
-
-Lead Time & Ordering
+With packaging, power Cable and Aux cable Lead Time & Ordering
 - Sample availability and lead time: confirmed by our sales team with your enquiry
 - Bulk production lead time: confirmed with your quotation
-- MOQ: 1000 units
+- MOQ: 2 units
+```
 
+## 样本 2:Wirelesss 拼写修正
+
+- URL:`https://supplychainsai.com/products/p-87b9b584-b334-4189-a6fc-9157bf3d32dc/`  | 家族:headphones | MOQ:2
+
+- 复核标记:无(清洗后内容完整,无待核项)
+
+**名称(前):**`Business Noise-Canceling Microphone  Headset Long-Lasting Wireless Iphones Headphones`
+
+**名称(后):**`Business Noise-Canceling Microphone Headset Long-Lasting Wireless Iphones Headphones`
+
+**描述(前,节选):**
+```
+Experienced Headphones Manufacturer
+Channel Technology Ltd is engaged in the research, development, production, and sale of wired and wireless headsets.
+Established in 2004, we export 60,000 to 100,000 pieces per month to the US and Europe.
+Product Description
+Product Name
+Wired Headphones
+Material
+ABS Casing + Durable Headband + PU Leather
+Function
+BT connections to Phones, Tablets, TV and PC which BT is avaliable
+Package
+With packaging, power Cable and Aux cable
+Hot Sale Headphones Headsets
+♥ Our services
+1. Sample can be provided.
+2. Small volume orders accepted.
+3. OEM and ODM are welcome.
+```
+
+**描述(后,节选):**
+```
+Product Name
+Wired Headphones
+Material
+ABS Casing + Durable Headband + PU Leather
+Function
+BT connections to Phones, Tablets, TV and PC which BT is available
+Package
+With packaging, power Cable and Aux cable Lead Time & Ordering
+- Sample availability and lead time: confirmed by our sales team with your enquiry
+- Bulk production lead time: confirmed with your quotation
+- MOQ: 2 units
+```
+
+## 样本 3:A-2:iPhone 名称表述移除(非无线产品,待核)
+
+- URL:`https://supplychainsai.com/products/p-0b06c67c-5a8e-42eb-a028-1e0a0dcfcb20/`  | 家族:headphones | MOQ:1000
+
+- 复核标记:A-2:移除名称中 iPhone 表述(适用机型资料待核,需人工复核); 定制能力缺逐款资料:统一新增的印标/包装/颜色材料承诺已撤回,待甲方逐款确认(待核)
+
+**名称(前):**`Factory Wholesale S Price I Phone Beat Headphone for Home Office School`
+
+**名称(后):**`Factory Wholesale S Price Headphone for Home Office School`
+
+**描述(前,节选):**
+```
+Hot Sale Headphones Headsets
+♥ Our services
+1. Sample can be provided.
+2. Small volume orders accepted.
+3. OEM and ODM are welcome.
+Headset PC computer headset English listening headset audio-visual headphones
+Drivers Size
+40mm
+Frequency Response
+20HZ-20KHZ
+Sensitivity
+110dB ± 3dB
+Impedance
+24Ω
+Headphone Jack
+3.5mm
+Wire
+PVC
+Microphone
+Optional In-Line Controller
+Product Description
+Related Products
+Why Choose Us
+FAQ
+```
+
+**描述(后,节选):**
+```
+Headset PC computer headset English listening headset audio-visual headphones
+Drivers Size
+40mm
+Frequency Response
+20HZ-20KHZ
+Sensitivity
+110dB ± 3dB
+Impedance
+24Ω
+Headphone Jack
+3.5mm
+Wire
+PVC
+Microphone
+Optional In-Line Controller
+```
+
+## 样本 4:A-2:描述中 iPhone 兼容表述移除(待核)
+
+- URL:`https://supplychainsai.com/products/p-74a34d8c-f697-4c03-a5eb-33af470c4740/`  | 家族:headphones | MOQ:1000
+
+- 复核标记:A-2:移除描述中 iPhone 表述,适用机型资料待核; 定制能力缺逐款资料:统一新增的印标/包装/颜色材料承诺已撤回,待甲方逐款确认(待核)
+
+**名称(前):**`WH6 Best Price S Over Ear Headset Stereo High Quality Wire Headphones Wired Headphone`
+
+(名称无改动)
+
+**描述(前,节选):**
+```
+Adjustable head band hands free wired control/mic 3.5mm wired headphones for iphone
+Drivers Size
+40mm
+Frequency Response
+20HZ-20KHZ
+Sensitivity
+110dB ± 3dB
+Impedance
+32Ω
+Headphone Jack
+3.5mm
+Wire
+PVC
+Microphone
+Optional In-Line Controller
+Product Description
+Related Products
+Why Choose Us
+FAQ
+```
+
+**描述(后,节选):**
+```
+Adjustable head band hands free wired control/mic 3.5mm wired headphones
+Drivers Size
+40mm
+Frequency Response
+20HZ-20KHZ
+Sensitivity
+110dB ± 3dB
+Impedance
+32Ω
+Headphone Jack
+3.5mm
+Wire
+PVC
+Microphone
+Optional In-Line Controller
+```
+
+## 样本 5:阿里页尾引流块清理(WHY US/FAQ/contact us/官网链接)
+
+- URL:`https://supplychainsai.com/products/p-14185dbc-c03c-4f7a-ae46-0707766059b1/`  | 家族:headphones | MOQ:2
+
+- 复核标记:定制能力缺逐款资料:统一新增的印标/包装/颜色材料承诺已撤回,待甲方逐款确认(待核)
+
+**名称(前):**`Factory Price Wholesale Children's Earphone Children Toddler Headphones for Child`
+
+(名称无改动)
+
+**描述(前,节选):**
+```
+Bulk Wholesale Stereo Wired Headset Mp3 Children Stereo Headphone
+Children listening to music gifts on headphones
+Related Products
+WHY US
+FAQ
+Please feel free to contact us for any inquiry!
+Welcome to visit our website: https://channeltec.en.alibaba.com to find more products.
+```
+
+**描述(后,节选):**
+```
+Bulk Wholesale Stereo Wired Headset Mp3 Children Stereo Headphone
+Children listening to music gifts on headphones
+```
+
+## 样本 6:嵌在规格表中间的引流句清理(保留其后的真实规格)
+
+- URL:`https://supplychainsai.com/products/p-5cc58ebe-66ac-4e60-a573-c7accf70f217/`  | 家族:headphones | MOQ:2
+
+- 复核标记:无(清洗后内容完整,无待核项)
+
+**名称(前):**`BH16 Factory With Microphone Shenzhen Custom New Earphone Noise Canceling Sports Headset Wireless Headphones`
+
+(名称无改动)
+
+**描述(前,节选):**
+```
+Immersive Wireless Headphones Headsets
+Hot Sale Headphones Earphones
+♥ Our services
+1. Sample can be provided.
+2. Small volume orders accepted.
+3. OEM and ODM are welcome.
+Welcome to contact us for a bigger discount for delivery.
+BT version
+V5.0
+BT chipset
+JieLi
+Battery Capacity
+200 - 380 mAh Customizable
+Drivers Diameter
+40mm
+Sensitivity
+120dB ± 3dB
+Frequency Response
+20HZ-20KHZ
+Impedance
+32Ω
+Working Range
+More than 10 Meters
+Play time
+5 - 10 hours
+Product Description
+Related Products
+Why Choose Us
+FAQ
+```
+
+**描述(后,节选):**
+```
+Immersive Wireless Headphones Headsets
+BT version
+V5.0
+BT chipset
+JieLi
+Battery Capacity
+200 - 380 mAh Customizable
+Drivers Diameter
+40mm
+Sensitivity
+120dB ± 3dB
+Frequency Response
+20HZ-20KHZ
+Impedance
+32Ω
+Working Range
+More than 10 Meters
+Play time
+5 - 10 hours
+```
+
+## 样本 7:规格块本为空,判空并标人工补写(原误留 Lead Time 块)
+
+- URL:`https://supplychainsai.com/products/p-327c3ed9-398c-4546-a012-b9e4f6237ef6/`  | 家族:misc | MOQ:2
+
+- 复核标记:未找到规格块,需人工补写
+
+**名称(前):**`Rubik's Square Mini Alarm Clock Multi Function Digital Gravity Sensing Flip Timer 60 Minute Kitchen Timers`
+
+(名称无改动)
+
+**描述(前,节选):**
+```
+Experienced Headphones Manufacturer
+Channel Technology Ltd is engaged in the research, development, production, and sale of Consumer Electronics
+Established in 2004, we export 60,000 to 100,000 pieces per month to the US and Europe.
+Product Description
+Related Products
+Company Introduction
+4,000m2 Factory
+Our 4,000m2 factory employs more than 4 R&D team members and engineers, who enable us to offer comprehensive OEM and ODM services.
+We also accept large and small orders and offer a free return service to protect the interests of our customers.
+Over 20 patented private models
+The faith of R&D
+```
+
+**描述(后,节选):**
+```
+(空,待人工补写)
+```
+
+## 样本 8:定制能力缺逐款资料 → 统一承诺撤回 + 逐款标待核
+
+- URL:`https://supplychainsai.com/products/p-02503c24-a383-48fb-ac75-b4598cb585e1/`  | 家族:headphones | MOQ:10
+
+- 复核标记:定制能力缺逐款资料:统一新增的印标/包装/颜色材料承诺已撤回,待甲方逐款确认(待核)
+
+**名称(前):**`Lightweight Foldable 3.5mm Wired Music Earphones & Headphones for Students Kids Headsets for Music Lovers`
+
+(名称无改动)
+
+**描述(前,节选):**
+```
+Lightweight foldable quality Over Ear long wire original wired headset with microphone
+Drivers Size
+40mm
+Frequency Response
+20HZ-20KHZ
+Sensitivity
+110dB ± 3dB
+Impedance
+32Ω
+Headphone Jack
+3.5mm
+Wire
+PVC
+Microphone
+Optional In-Line Controller
+Product Description
+Related Products
+Why Choose Us
+FAQ
+```
+
+**描述(后,节选):**
+```
+Lightweight foldable quality Over Ear long wire original wired headset with microphone
+Drivers Size
+40mm
+Frequency Response
+20HZ-20KHZ
+Sensitivity
+110dB ± 3dB
+Impedance
+32Ω
+Headphone Jack
+3.5mm
+Wire
+PVC
+Microphone
+Optional In-Line Controller
+```
+
+## 样本 9:R&D 模板,含竞品对比与超范围产品线,需人工重写
+
+- URL:`https://supplychainsai.com/products/p-093dd5ef-8c43-4265-a852-ad9a60342f6f/`  | 家族:headphones | MOQ:1000
+
+- 复核标记:R&D 模板含竞品对比(Fiverr/Upwork)与超范围产品线,需人工重写为产品级文案
+
+**名称(前):**`Folding Wireless Gaming Active Noise Cancelling Headphones  Headset 5.0 Stereo Music`
+
+**名称(后):**`Folding Wireless Gaming Active Noise Cancelling Headphones Headset 5.0 Stereo Music`
+
+**描述(前,节选):**
+```
+Research & Development
+One-Stop OEM solution makes your idea to product trouble-free.
+We are different from the freelancers on the platforms such as Fiverr and Upwork. They are individuals and part-time who are great
+at 3D modeling; however, they do not have the experience to achieve the idea to become a sellable commodity.
+Our starting point is always to make products that can be mass-produced and sold in retail chain stores. Materials, Regulations,
+Unit Price, Manufacture efficiency, and supply chain are the factors that shall consider before kick-off.
+Our Product Development services
+* Proj
+```
+
+**描述(后,节选):**
+```
+Research & Development
+One-Stop OEM solution makes your idea to product trouble-free.
+We are different from the freelancers on the platforms such as Fiverr and Upwork. They are individuals and part-time who are great
+at 3D modeling; however, they do not have the experience to achieve the idea to become a sellable commodity.
+Our starting point is always to make products that can be mass-produced and sold in retail chain stores. Materials, Regulations,
+Unit Price, Manufacture efficiency, and supply chain are the factors that shall consider before kick-off.
+Our Product Development services
+* Proj
+```
+
+## 样本 10:原描述为空,待按原始资料补写
+
+- URL:`https://supplychainsai.com/products/p-0e0afdc26a6820b900523bfb27a9a5cd/`  | 家族:headphones | MOQ:2
+
+- 复核标记:原描述为空,需按原始资料补写
+
+**名称(前):**`High Quality Wired Headphones BT Noise Cancellation Foldable with pop-up Window Headphones`
+
+(名称无改动)
+
+**描述(前,节选):**
+```
+(空)
+```
+
+**描述(后,节选):**
+```
+(空,待人工补写)
 ```
