@@ -186,6 +186,29 @@ class DescriptionTests(unittest.TestCase):
         _, flags2 = gen.clean_description(p_ev)
         self.assertFalse(any('定制能力缺逐款资料' in f for f in flags2))
 
+    def test_included_packaging_and_keywords_are_not_customization(self):
+        for text in (
+            'Package / With packaging, power Cable and Aux cable',
+            'Package contents: cable, customer manual and logo sticker',
+            'Branding / Logo / OEM / ODM', 'Custom Wireless Headset',
+            'Custom packaging is not available', 'No custom logo printing available',
+            'We do not support custom packaging', 'Battery: 380 mAh customizable',
+        ):
+            with self.subTest(text=text):
+                cleaned, flags = gen.clean_description({'description': text})
+                self.assertEqual(cleaned, text)
+                self.assertTrue(any('定制能力缺逐款资料' in f for f in flags))
+
+    def test_explicit_source_claims_can_be_identified(self):
+        for text in (
+            'Custom Logo Supported', 'Custom logo printing available',
+            'We support custom packaging', 'Custom colours are available',
+            'Full OEM & ODM support including branded packaging',
+        ):
+            with self.subTest(text=text):
+                _, flags = gen.clean_description({'description': text})
+                self.assertFalse(any('定制能力缺逐款资料' in f for f in flags))
+
     def test_hot_sell_in_description_removed(self):
         p = {'name': 'H Headset', 'moq': 10,
              'description': 'Hot sell adjustable head band BT5.0 wireless headphoones with mic'}

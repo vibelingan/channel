@@ -1,15 +1,17 @@
 # A-1 商品文案包:抽查样本对照
 
-> 全量 528 款的交付副本在仓库外 `~/v11-audit-archive/a1-copy-pack.csv`(AGENTS.md:批量导出不入仓);
+> 528 款的建议文案请按总览中的命令重新生成。旧版复核标记已失效，导出文件保存在仓库外。
 > 重生成与自检命令见 `00-OVERVIEW.md` §可复现步骤。本页 10 款覆盖全部清洗规则(评审要求样本补至 10)。
 
-> 复核标记共 164 款:A-2 移除 iPhone 表述 8 | 定制能力缺逐款资料 117 | R&D 模板需重写 32 | 原描述为空 4 | 规格块缺失 7。(清洗后为空的 11 款全部带补写标记,含原空 4 + 规格块缺失 7)
+> 528 款中有 508 款标记待核，原因有重叠。497 款未识别到明确的定制服务说明，8 款移除了 iPhone 表述，32 款需要重写研发模板。另有 11 款需补写描述，其中 4 款原描述为空，7 款缺少规格。
 
 ## 样本 1:Hot-Selling 促销名移除 + 定制块撤回后的标准模板
 
 - URL:`https://supplychainsai.com/products/p-acc01279-3969-4683-ab68-2f4a13129bdf/`  | 家族:headphones | MOQ:2
 
-- 复核标记:无(清洗后内容完整,无待核项)
+- 复核标记:定制能力缺逐款资料:统一新增的印标/包装/颜色材料承诺已撤回,待甲方逐款确认(待核)
+
+包装清单只说明随附电源线和音频线，不能据此承诺定制包装。
 
 **名称(前):**`Hot-Selling Over-Ear for Bluetooth Headphones Glowing Feature E-Sports Foldable Universal Headset for Music Sports`
 
@@ -59,7 +61,7 @@ With packaging, power Cable and Aux cable Lead Time & Ordering
 
 - URL:`https://supplychainsai.com/products/p-87b9b584-b334-4189-a6fc-9157bf3d32dc/`  | 家族:headphones | MOQ:2
 
-- 复核标记:A-2:移除 iPhone/Beat 表述(适用机型资料待核,按参数页核对)
+- 复核标记:A-2:移除 iPhone/Beat 表述(适用机型资料待核,按参数页核对); 定制能力缺逐款资料:统一新增的印标/包装/颜色材料承诺已撤回,待甲方逐款确认(待核)
 
 **名称(前):**`Business Noise-Canceling Microphone  Headset Long-Lasting Wireless Iphones Headphones`
 
@@ -241,7 +243,7 @@ Children listening to music gifts on headphones
 
 - URL:`https://supplychainsai.com/products/p-5cc58ebe-66ac-4e60-a573-c7accf70f217/`  | 家族:headphones | MOQ:2
 
-- 复核标记:无(清洗后内容完整,无待核项)
+- 复核标记:定制能力缺逐款资料:统一新增的印标/包装/颜色材料承诺已撤回,待甲方逐款确认(待核)
 
 **名称(前):**`BH16 Factory With Microphone Shenzhen Custom New Earphone Noise Canceling Sports Headset Wireless Headphones`
 
@@ -389,7 +391,7 @@ Optional In-Line Controller
 
 - URL:`https://supplychainsai.com/products/p-093dd5ef-8c43-4265-a852-ad9a60342f6f/`  | 家族:headphones | MOQ:1000
 
-- 复核标记:R&D 模板含竞品对比(Fiverr/Upwork)与超范围产品线,需人工重写为产品级文案
+- 复核标记:R&D 模板含竞品对比(Fiverr/Upwork)与超范围产品线,需人工重写为产品级文案; 定制能力缺逐款资料:统一新增的印标/包装/颜色材料承诺已撤回,待甲方逐款确认(待核)
 
 **名称(前):**`Folding Wireless Gaming Active Noise Cancelling Headphones  Headset 5.0 Stereo Music`
 

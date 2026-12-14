@@ -31,8 +31,29 @@ HOT_PAT = re.compile(
 IPHONE_PAT = re.compile(r'\bi[\s_-]?phones?\b', re.I)
 # \b 起界: "HIFI Phones" 词中的 I 不作起点(否则吃掉尾部留 "HIF" 残段)
 IPHONE_STRIP_PAT = re.compile(r'\s*(with |for )?(Apple\s+)?\bi[\s_-]?phones?(?: beat)?', re.I)
-# 定制能力源文证据: 清洗后的源描述自身提及才算有逐款依据
-CUSTOM_EVIDENCE = re.compile(r'\blogo\b|\bbranding\b|\bpackag|\bcustom|OEM|ODM', re.I)
+# 只识别原文明确说明支持的项目。包装清单、品牌名或单独的 OEM 标签不足以免审。
+_CUSTOM_SERVICE = (
+    r'(?:custom(?:i[sz]ed)?\s+(?:logo(?:\s+printing)?|packaging|colou?rs?|materials?)'
+    r'|(?:OEM|ODM)(?:\s*(?:&|and|/)\s*(?:OEM|ODM))?(?:\s+(?:orders?|services?))?)'
+)
+CUSTOM_EVIDENCE = re.compile(
+    rf'\b{_CUSTOM_SERVICE}\s*:?\s+(?:(?:is|are)\s+)?(?:supported|available|accepted|acceptable)\b'
+    rf'|\b(?:we\s+(?:offer|support|accept)|supports?)\s+{_CUSTOM_SERVICE}\b'
+    r'|\bfull OEM\s*(?:and|&)\s*ODM support including\b',
+    re.I,
+)
+
+
+def has_customization_evidence(text: str) -> bool:
+    # 模糊、否定或询问语句保留人工复核。命中只说明有原文，不能据此新增承诺。
+    for clause in re.split(r'[.;!|]', text):
+        if re.search(r"\?|\b(?:not|no|never|without|cannot|unsupported|unavailable)\b|n['’]t\b", clause, re.I):
+            continue
+        if CUSTOM_EVIDENCE.search(clause):
+            return True
+    return False
+
+
 # 阿里页尾引流块: 以明确的引流锚点判定, 再向左扩展吸收相邻页尾单元格
 FOOTER_ANCHORS = (
     'Please feel free to contact us',
@@ -191,7 +212,7 @@ def clean_description(p: dict) -> tuple[str, list[str]]:
         desc_a = re.sub(r'[ \t]{2,}', ' ', desc_a)
         flags.append('A-2:移除描述中 iPhone 表述,适用机型资料待核')
     # 评审要求: 源文无定制证据的, 不新增定制承诺并逐款标待核
-    if desc_a.strip() and not CUSTOM_EVIDENCE.search(desc_a):
+    if desc_a.strip() and not has_customization_evidence(desc_a):
         flags.append('定制能力缺逐款资料:统一新增的印标/包装/颜色材料承诺已撤回,待甲方逐款确认(待核)')
     # 清洗后为空的(原描述非空)统一补人工标记
     if not desc_a.strip() and d.strip() and not any('补写' in f for f in flags):

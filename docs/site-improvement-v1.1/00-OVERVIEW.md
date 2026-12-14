@@ -8,8 +8,8 @@
 | 项 | 状态 |
 |---|---|
 | A-1 列表卡片只留名称/主图/价格/起订量 | ✅ 代码已改(见下) |
-| A-1 商品文案逐款核对+清洗包 | ✅ 528 款全量重生成,164 款标记复核/待核 |
-| A-2 品牌与兼容性全站核对 | ✅ 站内源码零兼容声明;数据侧 8 款已处理并标记(af1b6ac4 评审复算后补复数变体 87b9b584) |
+| A-1 商品文案逐款核对+清洗包 | 528 款已生成建议稿，508 款有复核标记。未写入商品库 |
+| A-2 品牌与兼容性全站核对 | ✅ 站内源码零兼容声明;建议稿中 8 款已处理并标记(af1b6ac4 评审复算后补复数变体 87b9b584) |
 | A-3 询盘全流程实测 | ⛔ 原负责人处理,本批不重复 |
 | B-1 AI 说明核实 | ✅ 现状已核实(免责声明在位),15/60 天**待甲方**见 02 文档 |
 | B-2 网站地图入口 | ⛔ SEO 团队处理,本批不重复 |
@@ -38,18 +38,14 @@
 
 ## A-1 数据侧文案包(交付物,待应用)
 
-**PR #95 评审后修订重生成**(撤统一承诺+残留清零+缺据逐款标待核);af1b6ac4 评审复算后二轮修正:87b9b584 复数 "Iphones" 漏检(单数词边界不命中复数、剥离曾残留单个 s),检测/剥离/自检三处补 `phones?` 复数形态,回归测试 16→20 用例;复算口径 8 款 iPhone 变体全标待核,全量重生成 diff 仅此 1 款 2 字段变化:
+本次只调整商品目录里的卡片。文案包供甲方审核，尚未修改线上商品资料。请用本分支生成器重新生成，旧版的复核标记已失效。
 
-- 全量 528 款交付副本(仓库外):`~/v11-audit-archive/a1-copy-pack.csv`(id/url/名称前后/描述前后/复核标记);
-- 统计:名称修正 161 / 描述清洗 453 / 复核标记 164(A-2 iPhone 移除 8、定制能力缺逐款资料 117、R&D 模板需重写 32、原描述为空 4、规格块缺失 7)/ 清洗后空描述 11(全部带补写标记);
-- **撤回统一新增的"印标/包装/颜色材料定制"承诺**(原 337 款缺逐款依据):定制表述仅按清洗后源文自身证据保留,无证据的 117 款逐款标待核(02 文档 A-1-4);
-- 残留清零(Wirelesss / Hot selling 变体 / Hot sale / 阿里引流语(WHY US/FAQ/contact us/官网链接/en.alibaba.com) / iPhone / avaliable / Blue tooth 变体 / 4,000m² / ♥ / Company Introduction / 统一定制块,共 11 类自检全 0);
-- 清洗规则保留:剥供应商简介与营销块、修正拼写与促销名前缀;A-2 移除无依据的 iPhone 兼容表述;标准区块仅保留非承诺口径的"Lead Time & Ordering"(confirm 措辞,不造数字);
-- 抽查样本:`01-A1-SAMPLES.md`(10 款覆盖全部规则);
-- E2E 扩展流程复测:`04-E2E-FLOW-TWO.md`(筛选/翻页/多家族/详情,双端前后对照);
-- 应用路径:**待甲方确认**(见 02 文档"文案包写入路径与阿里同步覆盖风险")。
+- 528 款中建议调整名称的有 161 款，调整描述的有 453 款。508 款带复核标记，原因可能重叠。
+- 497 款非空描述未识别到明确的定制服务说明。包装清单、客户评价和单独的 OEM 字样都不算承诺。另有 11 款缺描述或规格，须补写。余下 20 款虽有明确原文，也需核实可提供哪些服务。
+- 删除建议稿中的统一定制承诺。8 款涉及 iPhone 兼容性，已移除相关说法并标记待核，包含复数变体。32 款研发模板需重写。
+- [十款样本](01-A1-SAMPLES.md)和[待甲方确认的问题](02-PENDING-CONFIRMATION.md)列出具体依据。应用前还需确认数据写入路径及同步覆盖规则。
 
-### 可复现步骤(AGENTS.md:批量导出留仓库外+交付副本+可复现)
+## 可复现步骤(AGENTS.md:批量导出留仓库外+交付副本+可复现)
 
 ```bash
 # 数据源: 现站全量商品导出(2026-12-14, 528 款)
@@ -57,27 +53,50 @@
 # 1. 重生成 + 11 类残留自检(退出码非 0 即有残留)
 python3 docs/site-improvement-v1.1/data/gen-a1-pack.py \
   ~/v11-audit-archive/products-live.json ~/v11-audit-archive --verify
-# 2. 规则回归测试(20 用例,含 iPhone 复数回归:防残留单个 s、防误删 HIFI Phone)
+# 2. 规则回归测试(22 用例,含 iPhone 复数回归:防残留单个 s、防误删 HIFI Phone)
 python3 docs/site-improvement-v1.1/data/test_a1_pack_rules.py
 ```
 
-产物与数据源均在 `~/v11-audit-archive/`,不入仓(首批曾入仓的 CSV/URL 清单/截图本批已按 AGENTS.md 移出,git 历史保留)。
+输出目录中有 `a1-copy-pack.csv` 和 `a1-copy-pack.json`，均不入仓。生成器有 22 项回归测试，涵盖拼写、兼容性及包装清单与定制承诺的区分。
 
-## 测试状态(本批评审修订复测)
+## 目录和详情的桌面与手机复测
 
-- 受影响单元测试(6 文件):69/69 通过;
-- 小助手本机缺少 WebKit，最初有 9 项未通过。独立安装环境和远端检查均跑通这 9 项。全站套件共 1598 项通过、1 项跳过。
-- 根级脚本套件(deploy-smoke,1942 项):**1942/1942 全绿**——含 cc048378 同步的
-  release-drill-journal 时钟修正(原 CI 报 ARTIFACT_EXPIRED 的两项)复测通过;
-  本机另查出 cloudbase-function-code-upload 32 项因缺 `zip` 二进制失败,装 zip 后全绿(纯环境项);
-- 生成器回归测试:20/20 通过(含 4 项 af1b6ac4 复算回归:iPhone 复数移除无残留 s、
-  HIFI Phones 防误删、描述复数兼容移除、自检逮住复数残留);文案包 11 类残留自检全 0;
-- 首轮桌面和手机对照中，23 项通过，2 项未能确认详情主图。后续扩展流程中，52 项通过，2 项主图检查仍失败。历史失败原因未完全查清。
-- 独立补验已在本地构建和当时的官网分别确认两款主图可见且能解码。筛选、清空、恢复、翻页、进入详情及主图检查的环境差异和复现步骤见 [04 测试记录](04-E2E-FLOW-TWO.md)。最新复测结果见 PR #95。上线后仍需核对正式页面。
+原测试有两项详情主图失败，历史原因未完全查明。后续在官网和本地分别验证了两款商品，浏览器能显示并解码主图。最新复测和运行证据见 [PR #95](https://github.com/vibelingan/channel/pull/95)。正式发布后仍需独立验收。
+
+使用 `data/verify-flow-two.js` 对比官网与本地预览。先检查静态 HTML，再等页面刷新，分别核对目录总数。耳机筛选只留蓝牙后有 263 款，取消全部时应为 0 款。全部选中时不带筛选条件，应恢复 460 款，含 4 款没有子类的商品。直接向接口传三个子类 ID 则只返回 456 款。
+
+耳机和 AI 商品分别翻到第二页，核对 12 张卡片都已出现且与第一页没有重复。官网可使用路径分页，本地十款样本构建使用查询参数。打开第二页的 `093dd5ef`，核对详情区域的商品 ID 和完整标题。对 `acc01279` 和 `0b06c67c` 分别核对带媒体的响应、商品版本、主图可见性及实际解码结果。
+
+使用仓库外同一批只读归档。归档中的文件如下。
+
+- `products-live.json` 是按公开列表分页顺序保存的 528 条商品记录。`subcat-map.json` 按三个子类 ID 保存实际查询返回的商品 ID 数组。`taxonomy-headphones.json` 和 `taxonomy-ai-gadgets.json` 保存分类接口的完整响应。
+- `snapshot-samples10.json` 包含 01 文档中十款商品和普通详情。用站点的 `collectProductSnapshot` 从样本取得快照，标为 `fixture`，按预览地址用 `decodeProductSnapshot` 校验。通用的 `seo:fixture` 样例不含这十款商品。
+- 每款另存 `<商品ID>-view.json`，内容为公开接口 `/api/products/<商品ID>/detail?page=1&pageSize=50&view=sections-media&pagination=byte-budget-v1` 的完整 JSON 响应。普通详情与分页详情的版本必须相同。图片通过官网读取，运行时需要联网。
+
+从仓库根目录运行。下面以本次复核快照中的本机地址为例。使用其它归档时，让预览地址和端口与快照的 `siteOrigin` 一致。命令只用于本地预览。
+
+```bash
+export ARCHIVE_DIR="${ARCHIVE_DIR:-$HOME/v11-audit-archive}"
+export LOCAL_URL=http://127.0.0.1:48738
+(
+  cd apps/site || exit 1
+  PUBLIC_AI_API_BASE_URL=https://ai-bff-298020-11-1443560658.sh.run.tcloudbase.com \
+  SITE_URL="$LOCAL_URL" SEO_CATALOG_SNAPSHOT="$ARCHIVE_DIR/snapshot-samples10.json" \
+    node_modules/.bin/astro build
+) && python3 -m http.server 48738 --bind 127.0.0.1 --directory apps/site/dist
+```
+
+另开终端，在同一仓库根目录设置相同的 `ARCHIVE_DIR` 和 `LOCAL_URL` 后执行以下命令。默认对照站点为 `https://supplychainsai.com`。脚本按 2026-12-14 的目录校验，复用前先检查商品数量及第二页样本是否变化。每次使用单独的归档副本，以免覆盖历史结果。
+
+```bash
+node docs/site-improvement-v1.1/data/verify-flow-two.js
+```
+
+结果保存在归档目录下的 `flow-two-result-20261214.json` 和 `shots/flow2-20261214/`，不提交到仓库。
 
 ## 待甲方确认(汇总)
 
-见 `02-PENDING-CONFIRMATION.md`,共 13 项(新增 A-1-4 定制能力逐款确认 117 款、
+见 `02-PENDING-CONFIRMATION.md`,共 13 项(新增 A-1-4 定制能力逐款确认 497 款、
 A-1-5 空描述补写 11 款);其余:B-3 厂房两主体数字、15/60 天依据、AI 能力声明、
 证言/logo 授权、24 小时口径、MOQ 适用条件、iPhone 机型资料(8 款)、交期数据、
 文案包写入路径、GA/GSC 账号、D 类交接安排。
