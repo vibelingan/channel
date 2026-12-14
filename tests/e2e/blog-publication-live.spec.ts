@@ -3,6 +3,7 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { expect, test } from '@playwright/test';
 import { parseArticleDraft } from '../../packages/articles/src/draft-repository.ts';
 import { ArticleReleaseViewSchema } from '../../packages/articles/src/release.ts';
+import { chooseArticleCategory } from './helpers/article-editor-input.ts';
 import { signInAdminThroughUi } from './helpers/ui-admin-login.ts';
 
 const operation = process.env.E2E_BLOG_PUBLICATION_OPERATION;
@@ -38,6 +39,7 @@ test('the real public admin requests publication only for its owned acceptance a
   if (operation === 'create') {
     expect(articleId).toBe('');
     await page.getByRole('button', { name: 'New article', exact: true }).click();
+    await chooseArticleCategory(page, 'OEM Development');
     await page.getByLabel('Title', { exact: true }).fill(title);
     await page.getByRole('textbox', { name: 'Article body' }).fill(body);
     await page.getByText('Article details and search settings', { exact: true }).click();

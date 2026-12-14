@@ -45,6 +45,7 @@ Save it using channel_blog_create_draft with these exact fields:
 idempotencyKey: hermes-local-20261026-v1
 externalTaskId: channel-blog-acceptance-20261026
 format: markdown
+intent: oem-development
 title: How to prepare a clear OEM headphone enquiry
 slug: oem-brief-hermes-acceptance-20261026
 authorName: Diversity Technology Limited
@@ -66,6 +67,7 @@ After saving, query its receipt once using channel_blog_get_import. Return the c
         source = sources[0]
         assert source["externalTaskId"] == "channel-blog-acceptance-20261026"
         assert source["idempotencyKey"] == "hermes-local-20261026-v1"
+        assert source.get("intent") == "oem-development", "A new draft needs one of the seven categories"
         with (output / "source.json").open("x", encoding="utf8") as handle:
             os.chmod(handle.name, 0o600)
             json.dump(source, handle, ensure_ascii=False)
