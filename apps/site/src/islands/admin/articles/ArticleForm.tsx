@@ -1,4 +1,10 @@
-import { type ArticleContent, parseArticleContent } from '@vibelingan-channel/articles';
+import {
+  type ArticleClassification,
+  ArticleClassificationSchema,
+  type ArticleContent,
+  articleClassification,
+  parseArticleContent,
+} from '@vibelingan-channel/articles';
 import type { ArticleDraft } from '@vibelingan-channel/articles/drafts';
 import {
   ARTICLE_IMAGE_MAX_BYTES,
@@ -6,11 +12,13 @@ import {
   type ArticleMediaView,
 } from '@vibelingan-channel/articles/media';
 import { useEffect, useRef, useState } from 'react';
+import { Select } from '../../../components/form/Select.tsx';
 import { AdminApiError } from '../api.ts';
 import { ArticleEditor } from './ArticleEditor.tsx';
 import { ArticlePreview } from './ArticlePreview.tsx';
 import { ArticlePublication } from './ArticlePublication.tsx';
 import { type DraftWrite, getArticleDraft } from './article-api.ts';
+import { intentOptions } from './intent-options.ts';
 import { useArticlePreview, useWriteArticle } from './useArticleDrafts.ts';
 import { useUploadArticleImage } from './useArticleMedia.ts';
 
@@ -24,16 +32,24 @@ const fieldClass = 'mt-1 block w-full rounded-lg border border-slate-300 px-3 py
 
 export function ArticleForm({
   initial,
+  initialIntent,
   onBack,
   onGuardChange,
 }: {
   initial: ArticleDraft | null;
+  initialIntent?: ArticleClassification | undefined;
   onBack: () => void;
   onGuardChange: (guard: (() => boolean) | null) => void;
 }) {
   const [saved, setSaved] = useState(initial);
-  const [content, setContent] = useState<ArticleContent>(() => initial?.content ?? emptyArticle());
-  const baseline = useRef(JSON.stringify(initial?.content ?? emptyArticle()));
+  const [content, setContent] = useState<ArticleContent>(
+    () =>
+      initial?.content ?? {
+        ...emptyArticle(),
+        ...(initialIntent && initialIntent !== 'unclassified' ? { intent: initialIntent } : {}),
+      },
+  );
+  const baseline = useRef(JSON.stringify(content));
   const [pending, setPending] = useState<DraftWrite | null>(null);
   const createId = useRef(crypto.randomUUID());
   const write = useWriteArticle();
@@ -148,7 +164,11 @@ export function ArticleForm({
         articleId: draft.id,
         revision: draft.revision,
       });
-      setPreview({ ...result, title: draft.content.title });
+      setPreview({
+        ...result,
+        title: draft.content.title,
+        intent: articleClassification(draft.content),
+      });
     } catch (error) {
       setError(error instanceof Error ? error.message : 'Preview could not be loaded.');
     }
@@ -273,19 +293,34 @@ export function ArticleForm({
         onBusy={setPublicationBusy}
       />
       <fieldset disabled={locked} className="space-y-5 disabled:opacity-70">
-        <label className="block text-sm font-medium text-slate-700">
-          Title
-          <input
-            aria-label="Title"
-            maxLength={200}
-            value={content.title}
-            onChange={(event) => {
-              setContent({ ...content, title: event.target.value });
+        <div className="grid gap-4 md:grid-cols-[minmax(0,1fr)_17rem]">
+          <label className="block text-sm font-medium text-slate-700">
+            Title
+            <input
+              aria-label="Title"
+              maxLength={200}
+              value={content.title}
+              onChange={(event) => {
+                setContent({ ...content, title: event.target.value });
+                setPreview(null);
+              }}
+              className={fieldClass}
+            />
+          </label>
+          <Select
+            label="Buyer intent"
+            placeholder=""
+            disabled={locked}
+            scrollActiveOptionIntoView
+            options={intentOptions}
+            value={articleClassification(content)}
+            onChange={(value) => {
+              const intent = ArticleClassificationSchema.parse(value);
+              setContent((current) => ({ ...current, intent }));
               setPreview(null);
             }}
-            className={fieldClass}
           />
-        </label>
+        </div>
         <ArticleEditor
           articleId={saved?.id ?? null}
           onUploadImage={uploadImage}

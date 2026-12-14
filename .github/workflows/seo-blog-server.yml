@@ -43,7 +43,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: hermes-blog-content-kit-${{ github.sha }}
-          path: output/channel-blog-content-kit-2026-10-27.zip
+          path: output/channel-blog-content-kit-2026-12-14.zip
           if-no-files-found: error
       - name: Check KB replay and key rotation through the actual SDK offline transport
         run: pnpm --filter @vibelingan-channel/db exec tsx --test ../../tools/hermes-blog/kb-store.integration.mjs ../../tools/hermes-blog/image-store.integration.ts ../../tools/hermes-blog/publication.integration.ts

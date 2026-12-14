@@ -2,10 +2,12 @@
 import type { ArticleSummary } from '@vibelingan-channel/articles/public-read';
 import type { ArticleWebPresentation } from '@vibelingan-channel/articles/web-media';
 import BlogView from '../../components/BlogView.astro';
+import { readBlogTopic } from '../../lib/blog/page.ts';
 import { publicArticleForRender, publicArticleList } from '../../lib/blog/server-client.ts';
 import NotFound from '../../pages/404.astro';
 const slug = Astro.params.slug;
 let article = null;
+const topic = slug ? undefined : readBlogTopic(Astro.url.searchParams);
 let presentation: ArticleWebPresentation | undefined;
 let articles: ArticleSummary[] = [];
 let next = null;
@@ -18,7 +20,7 @@ try {
     presentation = rendered?.presentation;
     if (rendered) Astro.response.headers.set('X-Article-Presentation', rendered.format);
   } else if (slug) article = null;
-  else ({ articles, next } = await publicArticleList());
+  else ({ articles, next } = await publicArticleList(undefined, topic));
 } catch {
   unavailable = true;
 }
@@ -28,4 +30,4 @@ if (unavailable) {
   Astro.response.headers.set('X-Robots-Tag', 'noindex');
 } else if (slug && !article) Astro.response.status = 404;
 ---
-{unavailable ? <html lang="en"><head><title>Insights temporarily unavailable</title><meta name="robots" content="noindex" /></head><body><h1>Insights temporarily unavailable</h1><p>Please try again shortly.</p></body></html> : slug && !article ? <NotFound /> : <BlogView articles={articles} article={article} presentation={presentation} next={next} server />}
+{unavailable ? <html lang="en"><head><title>Insights temporarily unavailable</title><meta name="robots" content="noindex" /></head><body><h1>Insights temporarily unavailable</h1><p>Please try again shortly.</p></body></html> : slug && !article ? <NotFound /> : <BlogView topic={topic} articles={articles} article={article} presentation={presentation} next={next} server />}

@@ -27,6 +27,7 @@ import { prepareArticleWebMedia } from '../images/article-web-media.ts';
 const content = parseArticleContent({
   title: 'Manufacturing guide',
   slug: 'manufacturing-guide',
+  intent: 'oem-development',
   authorName: 'Sean',
   excerpt: 'Practical manufacturing guidance.',
   body: {
@@ -229,6 +230,11 @@ test('built SSR server publishes, updates and withdraws without a rebuild; real 
     expectedRevision: 1,
     requestId: 'publish',
   });
+  const filtered = await (await get('/blog/?topic=oem-development')).text();
+  assert.match(filtered, /href="\/blog\/manufacturing-guide\/"/);
+  assert.match(filtered, /noindex,follow/);
+  assert.doesNotMatch(await (await get('/blog/?topic=wholesale')).text(), /Manufacturing guide/);
+  assert.match(await (await get('/blog/?topic=unexpected')).text(), /Manufacturing guide/);
   const response = await get('/blog/manufacturing-guide/');
   const formalRedirect = await fetch(`${origin}/blog/manufacturing-guide?utm_source=review`, {
     redirect: 'manual',
@@ -338,6 +344,11 @@ test('built SSR server publishes, updates and withdraws without a rebuild; real 
       const errors: string[] = [];
       page.on('pageerror', (error) => errors.push(error.message));
       await page.goto(`${origin}/blog/`);
+      const topics = page.getByRole('navigation', { name: 'Browse by topic' });
+      await topics.getByRole('link', { name: 'Wholesale & Product Selection' }).click();
+      await page.getByText('No articles in this topic yet.').waitFor({ timeout: 4000 });
+      await topics.getByRole('link', { name: 'OEM Development', exact: true }).click();
+      assert.equal(await topics.getByRole('link', { name: 'Read Manufacturing guide' }).count(), 1);
       await page.getByRole('link', { name: 'Manufacturing guide', exact: true }).click();
       await page.getByRole('heading', { name: 'Manufacturing guide', exact: true }).waitFor();
       assert.match(
@@ -372,6 +383,11 @@ test('built SSR server publishes, updates and withdraws without a rebuild; real 
           return view !== null && html.scrollWidth <= view.innerWidth;
         }),
       );
+      await topics.locator('summary').click();
+      await topics.getByRole('link', { name: 'OEM Development', exact: true }).click();
+      assert.equal(await page.locator('main article').count(), 1);
+      assert.equal(new URL(page.url()).search, '?topic=oem-development');
+      await page.goBack();
       // Update through the actual repository while the reader is on the list,
       // then use browser history. HTTP cache headers alone do not govern BFCache.
       const revised = await repo.save({
@@ -453,9 +469,10 @@ test('built SSR server publishes, updates and withdraws without a rebuild; real 
     actorId: 'admin',
     articleId: draft.id,
     expectedRevision: currentRevision,
-    content: { ...content, title: 'Updated guidance' },
+    content: { ...content, intent: 'wholesale', title: 'Updated guidance' },
   });
   assert(updated);
+  assert.doesNotMatch(await (await get('/blog/?topic=wholesale')).text(), /Updated guidance/);
   assert(!(await (await get('/blog/manufacturing-guide/')).text()).includes('Updated guidance'));
   await repo.releases.request('admin', {
     operation: 'publish',
@@ -464,6 +481,8 @@ test('built SSR server publishes, updates and withdraws without a rebuild; real 
     requestId: 'update',
   });
   assert.match(await (await get('/blog/manufacturing-guide/')).text(), /Updated guidance/);
+  assert.match(await (await get('/blog/?topic=wholesale')).text(), /Updated guidance/);
+  assert.doesNotMatch(await (await get('/blog/?topic=oem-development')).text(), /Updated guidance/);
   assert.equal(
     (await get(webPath)).status,
     404,
@@ -477,8 +496,34 @@ test('built SSR server publishes, updates and withdraws without a rebuild; real 
   });
   const missing = await get('/blog/manufacturing-guide/');
   assert.equal(missing.status, 404);
+  assert.doesNotMatch(await (await get('/blog/?topic=wholesale')).text(), /Updated guidance/);
   assert.match(await missing.text(), /data-not-found-page/);
   assert(!(await (await get('/blog/sitemap.xml')).text()).includes('manufacturing-guide'));
+  // A full public page must not hide older matches or mix topics on the next page.
+  for (let i = 0; i < 14; i++) {
+    const slug = `buyer-guide-${i}`;
+    const entry = await repo.create({
+      actorId: 'admin',
+      requestId: slug,
+      content: { ...content, slug, title: slug, intent: i === 0 ? 'wholesale' : 'quality' },
+    });
+    await repo.releases.request('admin', {
+      operation: 'publish',
+      articleId: entry.id,
+      expectedRevision: entry.revision,
+      requestId: `publish-${slug}`,
+    });
+  }
+  const first = await (await get('/blog/?topic=quality')).text();
+  const next = /href="(\/blog\/page\/[^/]+\/\?topic=quality)#insights"/.exec(first)?.[1];
+  assert(next);
+  const second = await (await get(next)).text();
+  assert.equal(first.match(/<article /g)?.length, 12);
+  assert.equal(second.match(/<article /g)?.length, 1);
+  assert.doesNotMatch(second, /More insights/);
+  const paths = new Set((first + second).match(/\/blog\/buyer-guide-\d+\//g));
+  assert.equal(paths.size, 13);
+  assert(!paths.has('/blog/buyer-guide-0/'));
   offline = true;
   const failed = await get('/blog/manufacturing-guide/');
   assert.equal(failed.status, 503);

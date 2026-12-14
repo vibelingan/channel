@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { type ArticleContent, parseArticleContent } from './article.ts';
 import type { ArticleNode } from './document.ts';
 import { markdownArticleDocument } from './import-markdown.ts';
+import { ArticleIntentSchema } from './intents.ts';
 
 export class ArticleImportError extends Error {
   constructor(
@@ -29,6 +30,7 @@ const metadata = {
   idempotencyKey: z.string().regex(/^[A-Za-z0-9:_-]{1,128}$/),
   externalTaskId: text(200).refine((v) => v.length > 0),
   title: text(200).refine((v) => v.length > 0),
+  intent: ArticleIntentSchema.optional(),
   slug: text(120).default(''),
   excerpt: text(500).default(''),
   authorName: text(120).default(''),

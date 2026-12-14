@@ -183,3 +183,20 @@ test('client publication fields, invalid clocks and exhausted revisions fail clo
     ),
   );
 });
+
+test('a client omitting intent cannot erase an existing classification', () => {
+  const initial = createArticleDraft({
+    id: 'a',
+    editorId: 'editor',
+    now: t1,
+    content: { ...content(), intent: 'quality' },
+  });
+  const saved = saveArticleDraft(initial, {
+    editorId: 'editor',
+    now: t2,
+    expectedRevision: 1,
+    content: { ...content(), title: 'Updated' },
+  });
+  assert.equal(saved.content.intent, 'quality');
+  assert.equal(saved.revision, 2);
+});

@@ -25,6 +25,8 @@ interface SelectProps {
   describedBy?: string;
   className?: string;
   triggerClassName?: string;
+  /** Keep the keyboard target visible when the options exceed the menu height. */
+  scrollActiveOptionIntoView?: boolean;
   onChange?: (value: string) => void;
 }
 
@@ -76,6 +78,7 @@ export function Select({
   describedBy,
   className = '',
   triggerClassName = '',
+  scrollActiveOptionIntoView = false,
   onChange,
 }: SelectProps) {
   const generatedId = useId();
@@ -100,6 +103,13 @@ export function Select({
   const nativeRef = useRef<HTMLSelectElement>(null);
 
   useEffect(() => setHydrated(true), []);
+
+  useEffect(() => {
+    if (!scrollActiveOptionIntoView || !open || activeIndex < 0) return;
+    document
+      .getElementById(`${selectId}-option-${activeIndex}`)
+      ?.scrollIntoView({ block: 'nearest' });
+  }, [activeIndex, open, scrollActiveOptionIntoView, selectId]);
 
   useEffect(() => {
     if (!open) return;
@@ -295,10 +305,20 @@ export function Select({
                   role="option"
                   aria-selected={option.value === selectedValue}
                   disabled={option.disabled}
-                  onMouseEnter={() => !option.disabled && setActiveIndex(index)}
+                  // Scrolling can put a different item under a stationary pointer.
+                  // In that mode, use CSS for hover and reserve the active index for keys.
+                  onMouseEnter={
+                    scrollActiveOptionIntoView
+                      ? undefined
+                      : () => !option.disabled && setActiveIndex(index)
+                  }
                   onClick={() => choose(option.value)}
                   className={`flex min-h-11 w-full items-center justify-between gap-4 rounded-md px-3 py-2 text-left text-sm disabled:cursor-not-allowed disabled:text-slate-300 ${
-                    index === activeIndex ? 'bg-brand-50 text-brand-900' : 'text-slate-700'
+                    index === activeIndex
+                      ? 'bg-brand-50 text-brand-900'
+                      : scrollActiveOptionIntoView
+                        ? 'text-slate-700 hover:bg-slate-50'
+                        : 'text-slate-700'
                   }`}
                 >
                   <span>{option.label}</span>

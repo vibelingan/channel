@@ -5,6 +5,7 @@ import { join, resolve } from 'node:path';
 import test from 'node:test';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
+import { draftInput } from './input.mjs';
 for (const role of ['content', 'publisher']) {
   test(`standalone ${role} MCP bundle runs without source dependencies or website credentials`, async (t) => {
     const root = await mkdtemp(join(tmpdir(), 'relay-standalone-'));
@@ -30,7 +31,15 @@ for (const role of ['content', 'publisher']) {
       await rm(root, { recursive: true });
     });
     await client.connect(transport, { timeout: 10000 });
-    const names = (await client.listTools()).tools.map((x) => x.name).sort();
+    const { tools } = await client.listTools();
+    if (role === 'content') {
+      const save = tools.find((tool) => tool.name === 'channel_blog_save_draft');
+      const article = save.inputSchema.properties.article;
+      assert.deepEqual(article.properties.intent.enum, draftInput.shape.intent.unwrap().options);
+      assert.match(article.properties.intent.description, /验厂与品质/);
+      assert(!article.required.includes('intent'));
+    }
+    const names = tools.map((x) => x.name).sort();
     assert.deepEqual(
       names,
       role === 'content'

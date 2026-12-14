@@ -140,3 +140,52 @@ test('health confirms the applied public article flag rather than only the uploa
   const disabled = await handlePublicApiEvent({ path: '/api/health', httpMethod: 'GET' }, {});
   assert.equal(JSON.parse(disabled.body).data.articlePublicReadEnabled, false);
 });
+
+test('article intent is validated before reading and passed with the cursor', async () => {
+  const calls: unknown[] = [];
+  const reader: PublicArticles = {
+    ...articles,
+    list: async (after, intent) => {
+      calls.push([after, intent]);
+      return { articles: [], next: null };
+    },
+  };
+  for (const query of [
+    'intent=',
+    'intent=unclassified',
+    'intent=bogus',
+    'intent=quality&intent=quality',
+  ]) {
+    assert.equal((await call(`/api/articles?${query}`, reader)).statusCode, 400);
+  }
+  assert.equal((await call('/api/articles?after=cursor&intent=quality', reader)).statusCode, 200);
+  assert.deepEqual(calls, [['cursor', 'quality']]);
+});
+
+test('article query preserves the gateway cursor and rejects conflicting intent representations', async () => {
+  const calls: unknown[] = [];
+  const reader: PublicArticles = {
+    ...articles,
+    list: async (after, intent) => {
+      calls.push([after, intent]);
+      return { articles: [], next: null };
+    },
+  };
+  const event = {
+    path: '/api/articles',
+    httpMethod: 'GET',
+    headers: {},
+    rawQueryString: 'intent=wholesale&after=p2',
+  };
+  assert.equal((await handlePublicApiEvent(event, { articles: reader })).statusCode, 200);
+  assert.equal(
+    (
+      await handlePublicApiEvent(
+        { ...event, queryStringParameters: { intent: 'quality' } },
+        { articles: reader },
+      )
+    ).statusCode,
+    400,
+  );
+  assert.deepEqual(calls, [['p2', 'wholesale']]);
+});

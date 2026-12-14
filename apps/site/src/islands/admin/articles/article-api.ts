@@ -1,4 +1,9 @@
-import { type ArticleContent, ArticleContentSchema } from '@vibelingan-channel/articles';
+import {
+  type ArticleClassification,
+  ArticleClassificationSchema,
+  type ArticleContent,
+  ArticleContentSchema,
+} from '@vibelingan-channel/articles';
 import type { ArticleDraft, PublishedArticleReference } from '@vibelingan-channel/articles/drafts';
 import { z } from 'zod';
 import { AdminApiError, call } from '../api.ts';
@@ -19,6 +24,7 @@ const summary = z
   .object({
     id,
     revision,
+    intent: ArticleClassificationSchema.optional(),
     title: z.string(),
     excerpt: z.string(),
     authorName: z.string(),
@@ -28,7 +34,7 @@ const summary = z
   })
   .strict();
 const draft: z.ZodType<ArticleDraft, z.ZodTypeDef, unknown> = summary
-  .omit({ title: true, excerpt: true, authorName: true })
+  .omit({ intent: true, title: true, excerpt: true, authorName: true })
   .extend({
     content: ArticleContentSchema,
     createdBy: id,
@@ -50,15 +56,27 @@ export function readDraftResponse(value: unknown, articleId?: string): ArticleDr
     );
   return result.data;
 }
-export async function listArticleDrafts(query: string, cursor: string | null, signal: AbortSignal) {
+export async function listArticleDrafts(
+  query: string,
+  cursor: string | null,
+  signal: AbortSignal,
+  intent?: ArticleClassification,
+) {
   const response = ArticleListSchema.safeParse(
     await call(
       'articleDrafts',
-      { operation: 'list', query, limit: 20, ...(cursor ? { cursor } : {}) },
+      {
+        operation: 'list',
+        includeIntent: true,
+        query,
+        limit: 20,
+        ...(intent ? { intent } : {}),
+        ...(cursor ? { cursor } : {}),
+      },
       signal,
     ),
   );
-  if (!response.success)
+  if (!response.success || (intent && response.data.items.some((item) => item.intent !== intent)))
     throw new AdminApiError('INVALID_RESPONSE', 'The article list could not be read.');
   return response.data;
 }

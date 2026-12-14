@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import type { ArticleIntent } from './intents.ts';
 import { articlePageDataShape, parsePublishedArticle } from './publication.ts';
 import { ArticleWebPresentationSchema, parseArticleWebPresentation } from './web-media.ts';
 
@@ -14,6 +15,7 @@ export const ArticleSummarySchema = z
       .pick({
         title: true,
         slug: true,
+        intent: true,
         authorName: true,
         excerpt: true,
       })
@@ -54,7 +56,7 @@ export function parseArticleRenderWebV1(input: unknown): ArticleRenderWebV1 {
   return ArticleRenderWebV1Schema.parse(input);
 }
 export interface PublicArticles {
-  list(after?: string): Promise<ArticleList>;
+  list(after?: string, intent?: ArticleIntent): Promise<ArticleList>;
   get(slug: string): Promise<import('./publication.ts').PublishedArticle | null>;
   getRender(slug: string): Promise<ArticleRenderWebV1 | null>;
   media(

@@ -1,5 +1,10 @@
 import { createHash } from 'node:crypto';
-import { articleText, renderArticle } from '@vibelingan-channel/articles';
+import {
+  type ArticleIntent,
+  ArticleIntentSchema,
+  articleText,
+  renderArticle,
+} from '@vibelingan-channel/articles';
 import type { ArticlePageData } from '@vibelingan-channel/articles/build';
 import type { ArticleSummary } from '@vibelingan-channel/articles/public-read';
 import { articleMediaPath } from '@vibelingan-channel/articles/publication';
@@ -8,6 +13,17 @@ import {
   parseArticleWebPresentation,
 } from '@vibelingan-channel/articles/web-media';
 import { canonicalUrl, createPageDescriptor } from '../seo/page.ts';
+
+export function readBlogTopic(params: URLSearchParams) {
+  const topics = params.getAll('topic');
+  if (topics.length !== 1) return undefined;
+  return ArticleIntentSchema.safeParse(topics[0]).data;
+}
+
+export function topicPath(topic?: ArticleIntent, cursor?: string) {
+  const page = cursor ? `page/${encodeURIComponent(cursor)}/` : '';
+  return `/blog/${page}${topic ? `?topic=${topic}#insights` : ''}`;
+}
 
 export const blogCopy = {
   title: 'Insights',

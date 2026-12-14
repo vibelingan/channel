@@ -16,7 +16,9 @@ WORKSPACE = 2
 # MCP Python SDK eagerly parses JSON for Optional[str]; keep the text record explicit.
 SOURCE_PREFIX = "channel-blog-source-v1\n"
 MAX_BYTES = 256000
-FIELDS = {"title", "slug", "excerpt", "authorName", "seoTitle", "seoDescription", "format", "body"}
+INTENTS = ("oem-development", "private-label", "costs-quotes", "quality", "supply-chain",
+           "wholesale", "specs-certifications")
+FIELDS = {"title", "intent", "slug", "excerpt", "authorName", "seoTitle", "seoDescription", "format", "body"}
 
 
 def private_json(path):
@@ -96,6 +98,8 @@ class KnowledgeBase:
 def validate_article(value):
     if not isinstance(value, dict) or set(value) - FIELDS or value.get("format") != "markdown":
         raise ValueError("只接收网站 Markdown 草稿")
+    if "intent" in value and value["intent"] not in INTENTS:
+        raise ValueError("文章分类必须是七大买家意图之一")
     limits = {"title": 200, "slug": 120, "excerpt": 500, "authorName": 120,
               "seoTitle": 200, "seoDescription": 320, "body": 131072}
     for name, limit in limits.items():
@@ -130,7 +134,8 @@ def parse_document(document):
         lines = parts[0].splitlines()
         if not lines or lines[0] != "# " + document.get("title", ""):
             raise ValueError("文章标题与知识库记录不一致")
-        labels = {"SEO title": "seoTitle", "Intro": "excerpt", "Author": "authorName", "Slug": "slug"}
+        labels = {"SEO title": "seoTitle", "Intro": "excerpt", "Author": "authorName", "Slug": "slug",
+                  "Intent": "intent"}
         article = {"title": document["title"], "format": "markdown", "body": "## " + parts[1]}
         for line in lines[1:]:
             if not line.strip():

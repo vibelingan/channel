@@ -1,6 +1,12 @@
 /** Server-only CloudBase persistence; no resource creation or publication side effects. */
 import { createHash } from 'node:crypto';
-import { parseArticleContent } from '@vibelingan-channel/articles';
+import {
+  type ArticleClassification,
+  ArticleClassificationSchema,
+  articleClassification,
+  legacyArticleIntents,
+  parseArticleContent,
+} from '@vibelingan-channel/articles';
 import {
   ArticleDraftError,
   type ArticleRepository,
@@ -26,7 +32,7 @@ interface ArticleDocumentReference {
   set(data: Record<string, unknown>): Promise<unknown>;
 }
 interface ArticleQuery {
-  where(condition: Record<string, unknown>): ArticleQuery;
+  where(condition: object): ArticleQuery;
   orderBy(field: string, direction: 'asc'): ArticleQuery;
   limit(count: number): ArticleQuery;
   field(projection: Record<string, boolean>): ArticleQuery;
@@ -34,7 +40,13 @@ interface ArticleQuery {
 }
 export interface ArticleDatabase {
   collection(name: string): ArticleQuery;
-  command: { gt(value: string): unknown };
+  command: {
+    gt(value: string): unknown;
+    or(...conditions: Record<string, unknown>[]): object;
+    in(values: string[]): unknown;
+    nin(values: string[]): unknown;
+    exists(value: boolean): unknown;
+  };
   RegExp: new (options: { regexp: string }) => unknown;
   runTransaction<T>(
     operation: (transaction: {
@@ -42,6 +54,27 @@ export interface ArticleDatabase {
     }) => Promise<T>,
   ): Promise<T>;
 }
+// Apply visibility, title search and cursor to BOTH branches before the query limit.
+export function articleListFilter(
+  db: ArticleDatabase,
+  base: Record<string, unknown>,
+  path: 'draft.content' | 'publication.content',
+  intent?: ArticleClassification,
+) {
+  if (!intent) return base;
+  const legacy = [...legacyArticleIntents]
+    .filter(([, value]) => intent === 'unclassified' || value === intent)
+    .map(([slug]) => slug);
+  return db.command.or(
+    { ...base, [`${path}.intent`]: intent },
+    {
+      ...base,
+      [`${path}.intent`]: db.command.exists(false),
+      [`${path}.slug`]: intent === 'unclassified' ? db.command.nin(legacy) : db.command.in(legacy),
+    },
+  );
+}
+
 type Transaction = Parameters<Parameters<ArticleDatabase['runTransaction']>[0]>[0];
 const MAX_RECORD_BYTES = 384 * 1024;
 const identity = z
@@ -70,6 +103,8 @@ const listProjection = {
   'draft.id': true,
   'draft.revision': true,
   'draft.content.title': true,
+  'draft.content.slug': true,
+  'draft.content.intent': true,
   'draft.content.excerpt': true,
   'draft.content.authorName': true,
   'draft.createdAt': true,
@@ -85,7 +120,13 @@ const listRowSchema = z
         id: identity,
         revision: z.number(),
         content: z
-          .object({ title: z.string(), excerpt: z.string(), authorName: z.string() })
+          .object({
+            title: z.string(),
+            slug: z.string(),
+            intent: ArticleClassificationSchema.optional(),
+            excerpt: z.string(),
+            authorName: z.string(),
+          })
           .strict(),
         createdAt: z.string(),
         updatedAt: z.string(),
@@ -95,16 +136,24 @@ const listRowSchema = z
   })
   .strict();
 
-function decodeCursor(cursor: string | undefined, query: string): string {
+function decodeCursor(
+  cursor: string | undefined,
+  query: string,
+  intent?: ArticleClassification,
+): string {
   if (cursor === undefined) return '';
   try {
     if (cursor.length > 1024 || Buffer.from(cursor, 'base64url').toString('base64url') !== cursor)
       throw internal();
     const decoded = z
-      .object({ afterId: identity, query: z.string().max(200) })
+      .object({
+        afterId: identity,
+        query: z.string().max(200),
+        intent: ArticleClassificationSchema.optional(),
+      })
       .strict()
       .parse(JSON.parse(Buffer.from(cursor, 'base64url').toString('utf8')));
-    if (decoded.query !== query) throw internal();
+    if (decoded.query !== query || decoded.intent !== intent) throw internal();
     return decoded.afterId;
   } catch {
     throw new ArticleDraftError('VALIDATION_ERROR', 'Invalid article list cursor.');
@@ -321,7 +370,7 @@ export function createCloudBaseArticleRepository(
         const actorId = identity.parse(input.actorId);
         const query = z.string().trim().max(100).parse(input.query).toLowerCase();
         const limit = z.number().int().min(1).max(50).parse(input.limit);
-        const afterId = decodeCursor(input.cursor, query);
+        const afterId = decodeCursor(input.cursor, query, input.intent);
         await db.runTransaction((transaction) => requireAdmin(transaction, actorId));
         const filter: Record<string, unknown> = {};
         if (afterId) filter._id = db.command.gt(afterId);
@@ -331,7 +380,7 @@ export function createCloudBaseArticleRepository(
           });
         const result = await db
           .collection('articleDrafts')
-          .where(filter)
+          .where(articleListFilter(db, filter, 'draft.content', input.intent))
           .orderBy('_id', 'asc')
           .limit(limit + 1)
           .field(listProjection)
@@ -347,7 +396,10 @@ export function createCloudBaseArticleRepository(
           return parseArticleDraftSummary({
             id: row.draft.id,
             revision: row.draft.revision,
-            ...row.draft.content,
+            title: row.draft.content.title,
+            authorName: row.draft.content.authorName,
+            excerpt: row.draft.content.excerpt,
+            intent: articleClassification(row.draft.content),
             createdAt: row.draft.createdAt,
             updatedAt: row.draft.updatedAt,
             published: row.draft.published,
@@ -361,7 +413,9 @@ export function createCloudBaseArticleRepository(
           items,
           nextCursor:
             summaries.length > limit && last
-              ? Buffer.from(JSON.stringify({ afterId: last.id, query })).toString('base64url')
+              ? Buffer.from(
+                  JSON.stringify({ afterId: last.id, query, intent: input.intent }),
+                ).toString('base64url')
               : null,
         };
       }),

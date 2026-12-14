@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { ArticleDocumentSchema, readArticleInput } from './document.ts';
+import { ArticleClassificationSchema } from './intents.ts';
 
 export const ArticleContentSchema = z
   .object({
@@ -9,6 +10,7 @@ export const ArticleContentSchema = z
     authorName: z.string().trim().max(120).default(''),
     seoTitle: z.string().trim().max(200).default(''),
     seoDescription: z.string().trim().max(320).default(''),
+    intent: ArticleClassificationSchema.optional(),
     body: ArticleDocumentSchema,
   })
   .strict();

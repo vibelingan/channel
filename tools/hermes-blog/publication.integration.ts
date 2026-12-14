@@ -8,12 +8,14 @@ import {
 } from '../../packages/articles/src/import-publication.ts';
 import { createArticleImportService } from '../../packages/articles/src/import-store.ts';
 import { prepareArticleImport } from '../../packages/articles/src/import.ts';
+import { ArticleIntentSchema } from '../../packages/articles/src/intents.ts';
 import {
   articleTransaction,
   createCloudBaseArticleRepository,
 } from '../../packages/db/src/article-repository.ts';
 import { articleSdkFixture } from '../../packages/db/src/article-sdk-fixture.test-helper.ts';
 import { BlogToolError, createBlogToolClient } from './client.mjs';
+import { draftInput } from './input.mjs';
 import { kbDraftRequest, kbSourceHash } from './kb-draft.mjs';
 import { publishKbDocument } from './publication.mjs';
 const binding = {
@@ -30,6 +32,7 @@ const selected = {
   article: {
     title: 'Prepared article',
     slug: 'prepared-article',
+    intent: 'oem-development',
     authorName: 'SupplyChainsAI',
     format: 'markdown',
     body: '## Introduction\n\nKeep the [business link](https://supplychainsai.com/oem/).\n\n| Topic | Value |\n| --- | --- |\n| Tooling | Existing facts |',
@@ -115,8 +118,9 @@ function fixture(t) {
   };
 }
 test('source hash matches the actual server converter for Unicode, metadata defaults and newlines', () => {
+  assert.deepEqual(draftInput.shape.intent.unwrap().options, ArticleIntentSchema.options);
   for (const article of [
-    selected.article,
+    ...ArticleIntentSchema.options.map((intent) => ({ ...selected.article, intent })),
     {
       ...selected.article,
       title: '  Café\r\nTitle ',
@@ -138,6 +142,7 @@ test('publisher creates one missing draft then publishes exact tables/links/auth
   assert.equal(f.calls.length, 5); // state 404, create, state, publish, public HTML
   const draft = await f.repo.get({ actorId: 'admin', articleId: first.articleId });
   assert.equal(draft.content.authorName, 'SupplyChainsAI');
+  assert.equal(draft.content.intent, 'oem-development');
   assert(JSON.stringify(draft.content.body).includes('table'));
   assert(JSON.stringify(draft.content.body).includes('https://supplychainsai.com/oem/'));
   const again = await run();

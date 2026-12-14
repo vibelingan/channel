@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import test from 'node:test';
 import { parseArticleContent } from '@vibelingan-channel/articles';
+import { executeArticleDraftRequest } from '@vibelingan-channel/articles/draft-service';
 import {
   articleWebMediaObjectInput,
   articleWebMediaSource,
@@ -465,4 +466,94 @@ test('an own constructor media entry serves its ready image but an empty ready m
   x.f.put('articleWebMedia', x.draft.id, { schemaVersion: 1, articleId: x.draft.id, media: {} });
   assert.equal(await x.reader.media(x.image.id, x.file), null);
   assert.equal(x.reads.length, 1);
+});
+
+test('intent filtering precedes pagination, respects overrides and never reads unpublished edits', async (t) => {
+  const f = articleSdkFixture(t);
+  const repo = createCloudBaseArticleRepository(f.db, { mode: 'server' });
+  const reader = createCloudBasePublicArticles(f.db, storage);
+  const legacy = await repo.create({
+    actorId: 'admin',
+    requestId: 'old',
+    content: { ...content, slug: 'verify-hk-supplier-before-deposit' },
+  });
+  const current = await repo.create({
+    actorId: 'admin',
+    requestId: 'new',
+    content: { ...content, intent: 'quality' },
+  });
+  const other = await repo.create({
+    actorId: 'admin',
+    requestId: 'other',
+    content: { ...content, slug: 'other-guide', title: 'Other' },
+  });
+  const list = (params: Record<string, unknown>) =>
+    executeArticleDraftRequest(repo, 'admin', { operation: 'list', ...params });
+  const all = await repo.list({ actorId: 'admin', query: '', limit: 20 });
+  assert.deepEqual(await list({ includeIntent: true }), all);
+  assert.deepEqual(await list({}), {
+    items: all.items.map(({ intent: _intent, ...row }) => row),
+    nextCursor: null,
+  });
+  await assert.rejects(list({ intent: 'anything-else' }), { code: 'VALIDATION_ERROR' });
+  const q = { actorId: 'admin', query: 'PUBLIC', limit: 1, intent: 'quality' as const };
+  const first = await repo.list(q);
+  assert.ok(first.nextCursor);
+  const last = await repo.list({ ...q, cursor: first.nextCursor });
+  assert.equal(last.nextCursor, null);
+  assert.deepEqual(
+    new Set([...first.items, ...last.items].map((r) => r.id)),
+    new Set([legacy.id, current.id]),
+  );
+  assert.equal(first.items[0]?.intent, 'quality');
+  await assert.rejects(repo.list({ ...q, cursor: first.nextCursor, intent: 'wholesale' }), {
+    code: 'VALIDATION_ERROR',
+  });
+  assert.deepEqual(
+    (await repo.list({ ...q, query: '', intent: 'unclassified' })).items.map((x) => x.id),
+    [other.id],
+  );
+  assert.equal((await repo.list({ ...q, query: 'Other' })).items.length, 0);
+  const publish = (articleId: string, expectedRevision: number) =>
+    repo.releases.request('admin', {
+      operation: 'publish',
+      articleId,
+      expectedRevision,
+      requestId: `${articleId}-${expectedRevision}`,
+    });
+  await publish(legacy.id, 1);
+  await publish(current.id, 1);
+  const oldHash = (await reader.get(legacy.content.slug))?.contentHash;
+  await repo.save({
+    actorId: 'admin',
+    articleId: legacy.id,
+    expectedRevision: 1,
+    content: { ...legacy.content, intent: 'unclassified' },
+  });
+  await repo.save({
+    actorId: 'admin',
+    articleId: current.id,
+    expectedRevision: 1,
+    content: { ...current.content, intent: 'wholesale' },
+  });
+  assert.equal((await repo.list(q)).items.length, 0);
+  assert.equal((await reader.list(undefined, 'wholesale')).articles.length, 0);
+  const before = f.calls.length;
+  const published = (await reader.list(undefined, 'quality')).articles;
+  assert.equal(f.calls.length - before, 1);
+  assert.equal(published.length, 2);
+  assert.equal(published.find((x) => x.articleId === current.id)?.content.intent, 'quality');
+  assert.equal((await reader.get(legacy.content.slug))?.contentHash, oldHash);
+  await publish(legacy.id, 2);
+  await publish(current.id, 2);
+  assert.equal((await reader.list(undefined, 'quality')).articles.length, 0);
+  assert.equal((await reader.list(undefined, 'wholesale')).articles[0]?.articleId, current.id);
+  assert.equal((await reader.list()).articles.length, 2);
+  await repo.releases.request('admin', {
+    operation: 'withdraw',
+    articleId: current.id,
+    expectedRevision: 2,
+    requestId: 'withdraw-new',
+  });
+  assert.equal((await reader.list(undefined, 'wholesale')).articles.length, 0);
 });

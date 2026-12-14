@@ -14,7 +14,11 @@ import {
   buildArticleWebPresentation,
 } from '@vibelingan-channel/articles/web-media';
 import { z } from 'zod';
-import { type ArticleDatabase, articleTransaction } from './article-repository.ts';
+import {
+  type ArticleDatabase,
+  articleListFilter,
+  articleTransaction,
+} from './article-repository.ts';
 import { readArticleWebMedia } from './article-web-media.ts';
 
 async function row(store: ArticleStore, collection: string, id: string) {
@@ -129,14 +133,21 @@ export function createCloudBasePublicArticles(
         };
       });
     },
-    list: async (after) => {
+    list: async (after, intent) => {
       if (after !== undefined) articleIdentity.parse(after);
       const query = db
         .collection('articleAccepted')
-        .where({
-          'publication.status': 'accepted',
-          ...(after ? { _id: db.command.gt(after) } : {}),
-        })
+        .where(
+          articleListFilter(
+            db,
+            {
+              'publication.status': 'accepted',
+              ...(after ? { _id: db.command.gt(after) } : {}),
+            },
+            'publication.content',
+            intent,
+          ),
+        )
         .orderBy('_id', 'asc')
         .limit(13)
         .field({
@@ -147,6 +158,7 @@ export function createCloudBasePublicArticles(
           'publication.publishedAt': true,
           'publication.modifiedAt': true,
           'publication.content.title': true,
+          'publication.content.intent': true,
           'publication.content.slug': true,
           'publication.content.authorName': true,
           'publication.content.excerpt': true,

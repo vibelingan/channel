@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { parseArticleContent } from './article.ts';
 import { type ArticleNode, ArticleValidationError } from './document.ts';
 import { ArticleDraftError, type ArticleRepository } from './draft-repository.ts';
+import { ArticleClassificationSchema } from './intents.ts';
 import { ARTICLE_IMAGE_MAX_COUNT, articleImageIds } from './media.ts';
 
 export const MAX_ARTICLE_REQUEST_BYTES = 256 * 1024;
@@ -31,6 +32,8 @@ const requestSchema = z.discriminatedUnion('operation', [
     .object({
       operation: z.literal('list'),
       limit: z.number().int().min(1).max(50).default(20),
+      intent: ArticleClassificationSchema.optional(),
+      includeIntent: z.literal(true).optional(),
       query: z.string().trim().max(100).default(''),
       cursor: z.string().min(1).max(1024).optional(),
     })
@@ -97,13 +100,18 @@ export async function executeArticleDraftRequest(
         content: parseArticleContent(request.content),
       });
     }
-    if (request.operation === 'list')
-      return await repository.list({
+    if (request.operation === 'list') {
+      const page = await repository.list({
         actorId,
         limit: request.limit,
         query: request.query,
+        ...(request.intent ? { intent: request.intent } : {}),
         ...(request.cursor ? { cursor: request.cursor } : {}),
       });
+      // Older admin bundles validate the exact keys of every summary.
+      if (request.includeIntent || request.intent) return page;
+      return { ...page, items: page.items.map(({ intent: _intent, ...item }) => item) };
+    }
     const draft =
       request.operation === 'save'
         ? await repository.save({

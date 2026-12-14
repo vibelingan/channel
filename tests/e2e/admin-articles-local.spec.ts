@@ -775,3 +775,74 @@ for (const viewport of [
     ).toBe(2);
   });
 }
+
+test('buyer intent survives preview, reopen and title filtering, including an explicit clear', async ({
+  page,
+}) => {
+  await login(page);
+  const title = 'Selecting a supplier for inspection';
+  const selected = ownedLabel(title);
+  const filter = page.getByRole('combobox', { name: 'Filter by buyer intent' });
+  const filterBy = async (name: string) => {
+    await filter.click();
+    await page.getByRole('option', { name, exact: true }).click();
+    await expect(filter).toHaveText(name);
+  };
+  await filterBy('Supplier Quality & Audits');
+  await page.getByRole('button', { name: 'New article', exact: true }).click();
+  const intent = page.getByRole('combobox', { name: 'Buyer intent', exact: true });
+  await expect(intent).toHaveText('Supplier Quality & Audits');
+  await intent.click();
+  await expect(page.getByRole('option')).toHaveCount(8);
+  await intent.press('Escape');
+  await expect(intent).toHaveAttribute('aria-expanded', 'false');
+  await page.getByLabel('Title', { exact: true }).fill(selected);
+  await page.getByRole('textbox', { name: 'Article body' }).fill('Check a sample before ordering.');
+  await page.getByRole('button', { name: 'Preview', exact: true }).click();
+  await expect(page.getByRole('region', { name: 'Draft preview' })).toContainText(
+    'Supplier Quality & Audits',
+  );
+  await page.getByRole('button', { name: 'Close preview' }).click();
+  const back = page.getByRole('button', { name: '← Articles', exact: true });
+  await back.click();
+  await page.getByLabel('Search titles').fill(selected);
+  await expect(filter).toHaveText('Supplier Quality & Audits');
+  const row = page.getByRole('row').filter({ hasText: selected });
+  await expect(row).toContainText('Supplier Quality & Audits');
+  await filterBy('Wholesale & Product Selection');
+  await expect(page.getByText('No matching articles.')).toBeVisible();
+  await expect(row).toHaveCount(0);
+  await filterBy('Supplier Quality & Audits');
+  await expect(row).toBeVisible();
+  if (process.env.E2E_BLOG_SCREENSHOTS === '1')
+    await page.screenshot({ path: 'output/blog-intents/admin.png', fullPage: true });
+  await page.setViewportSize({ width: 390, height: 844 });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  if (process.env.E2E_BLOG_SCREENSHOTS === '1')
+    await page.screenshot({ path: 'output/blog-intents/admin-mobile.png', fullPage: true });
+  await open(page, title);
+  await expect(intent).toHaveText('Supplier Quality & Audits');
+  if (process.env.E2E_BLOG_SCREENSHOTS === '1')
+    await page.screenshot({ path: 'output/blog-intents/editor-mobile.png', fullPage: true });
+  // Keep the pointer over the opening menu. Hover must not undo keyboard selection.
+  const trigger = await intent.boundingBox();
+  if (!trigger) throw Error('Buyer intent must be visible');
+  await page.mouse.move(trigger.x + 24, trigger.y + trigger.height + 32);
+  await intent.press('End');
+  await expect(page.getByRole('option', { name: 'Unclassified' })).toBeInViewport();
+  await expect(intent).toHaveAttribute('aria-activedescendant', /-option-7$/);
+  await intent.press('Enter');
+  await expect(intent).toHaveText('Unclassified');
+  await page.getByRole('button', { name: 'Save draft', exact: true }).click();
+  await expect(page.getByText('Saved · revision 2', { exact: true })).toBeVisible();
+  await back.click();
+  await expect(page.getByText('No matching articles.')).toBeVisible();
+  await filterBy('Unclassified');
+  await expect(row).toBeVisible();
+  const data = JSON.parse(await readFile(database ?? '', 'utf8'));
+  const stored = data.articleDrafts.find(
+    (x: { draft: { content: { title: string } } }) => x.draft.content.title === selected,
+  ).draft;
+  expect(stored.content.intent).toBe('unclassified');
+  expect(stored.published).toBeNull();
+});

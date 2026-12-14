@@ -1,0 +1,54 @@
+---
+import {
+  type ArticleIntent,
+  ArticleIntentSchema,
+  articleClassification,
+  articleIntentLabels,
+} from '@vibelingan-channel/articles';
+import type { ArticleSummary } from '@vibelingan-channel/articles/public-read';
+import { articlePath, topicPath } from '../lib/blog/page.ts';
+
+interface Props {
+  articles: ArticleSummary[];
+  active: ArticleIntent | undefined;
+}
+
+const { articles, active } = Astro.props;
+const topics = ArticleIntentSchema.options.map((id) => ({
+  id,
+  name: articleIntentLabels[id],
+  href: topicPath(id),
+  entries: articles.filter((article) => articleClassification(article.content) === id),
+}));
+const link =
+  'flex min-h-11 items-center rounded-lg px-3 py-2 text-sm font-semibold text-ink hover:bg-slate-50 hover:text-brand-700 focus-visible:outline-2 focus-visible:outline-brand-700 aria-[current=page]:bg-brand-50 aria-[current=page]:text-brand-800';
+---
+<nav aria-label="Browse by topic" class="min-w-0">
+  <details class="rounded-xl border border-slate-200 bg-surface p-2 lg:hidden">
+    <summary class="cursor-pointer px-3 py-3 text-sm font-semibold text-brand-800">
+      {active ? articleIntentLabels[active] : 'Browse by topic'}
+    </summary>
+    <a href="/blog/#insights" class={link} aria-current={!active ? 'page' : undefined}>All insights</a>
+    {topics.map(({ id, name, href }) => (
+      <a href={href} class={link} aria-current={active === id ? 'page' : undefined}>{name}</a>
+    ))}
+  </details>
+  <div class="hidden lg:block">
+    <h2 class="mb-3 px-3 font-display text-xl font-semibold text-ink">Browse by topic</h2>
+    <a href="/blog/#insights" class={link} aria-current={!active ? 'page' : undefined}>All insights</a>
+    <ul class="divide-y divide-slate-200">
+      {topics.map(({ id, name, href, entries }) => (
+        <li class="py-1">
+          <a href={href} class={link} aria-current={active === id ? 'page' : undefined}>{name}</a>
+          {!!entries.length && <ul class="mb-2 ml-4 border-l border-brand-100 pl-3">
+            {entries.map((item) => (
+              <li>
+                <a href={articlePath(item)} aria-label={`Read ${item.content.title}`} class="block break-words py-1.5 text-sm leading-snug text-ink-soft hover:text-brand-700 hover:underline focus-visible:outline-2 focus-visible:outline-brand-700">{item.content.title}</a>
+              </li>
+            ))}
+          </ul>}
+        </li>
+      ))}
+    </ul>
+  </div>
+</nav>

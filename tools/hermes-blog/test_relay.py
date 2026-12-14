@@ -41,6 +41,18 @@ class RelayTests(unittest.TestCase):
     def setUp(self):
         self.kb = KB()
 
+    def test_intent_survives_source_read_and_cannot_change_on_retry(self):
+        tagged = {**ARTICLE, "intent": "wholesale"}
+        ident = relay.save_source(self.kb, tagged)
+        self.assertEqual(relay.parse_document(self.kb.documents[ident]), tagged)
+        self.assertEqual(relay.save_source(self.kb, tagged), ident)
+        with self.assertRaises(ValueError):
+            relay.save_source(self.kb, {**tagged, "intent": "quality"})
+        for invalid in ["", "promote", None, ["quality"]]:
+            with self.assertRaises(ValueError):
+                relay.validate_article({**ARTICLE, "intent": invalid})
+        self.assertEqual(self.kb.adds, 1)
+
     def test_workspace_two_and_replays_reuse_one_document(self):
         first = relay.save_source(self.kb, ARTICLE)
         self.assertEqual(relay.save_source(self.kb, ARTICLE), first)

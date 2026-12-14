@@ -49,12 +49,16 @@ function project(row: Row, fields?: Record<string, number>): Row {
 
 function matches(row: Row, query: Record<string, unknown>): boolean {
   return Object.entries(query).every(([path, expected]) => {
+    if (path === '$or' && Array.isArray(expected))
+      return expected.some((condition) => matches(row, condition));
     const value = nested(row, path);
     if (typeof expected !== 'object' || expected === null) return value === expected;
     if ('$in' in expected) {
       if (!Array.isArray(expected.$in)) throw Error('Invalid offline in query');
       return expected.$in.includes(value);
     }
+    if ('$exists' in expected) return (value !== undefined) === expected.$exists;
+    if ('$nin' in expected && Array.isArray(expected.$nin)) return !expected.$nin.includes(value);
     if ('$gt' in expected) return typeof value === 'string' && value > String(expected.$gt);
     if ('$regex' in expected)
       return typeof value === 'string' && new RegExp(String(expected.$regex)).test(value);

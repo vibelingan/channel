@@ -96,3 +96,32 @@ test('an invalid deployment flag fails before making requests', async (t) => {
   await assert.rejects(publicArticleForRender('manufacturing-guide'), /BLOG_WEB_IMAGES_ENABLED/);
   assert.equal(calls.length, 0);
 });
+
+test('topic pagination keeps the cursor and refuses an unfiltered response from an older API', async (t) => {
+  const { publicArticleList } = await import('./server-client.ts');
+  const {
+    articleId,
+    revision,
+    publishedAt,
+    modifiedAt,
+    contentHash,
+    content: { title, slug, authorName, excerpt },
+  } = publishedArticleFixture('verify-hk-supplier-before-deposit');
+  const data = {
+    articles: [
+      {
+        articleId,
+        revision,
+        publishedAt,
+        modifiedAt,
+        contentHash,
+        content: { title, slug, authorName, excerpt },
+      },
+    ],
+    next: null,
+  };
+  const calls = setup(t, undefined, data);
+  assert.deepEqual(await publicArticleList('after:1', 'quality'), data);
+  assert.deepEqual(calls, ['https://articles.example/api/articles?after=after%3A1&intent=quality']);
+  await assert.rejects(publicArticleList(undefined, 'wholesale'), /intent/);
+});

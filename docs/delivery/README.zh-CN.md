@@ -1,5 +1,14 @@
 # SEO / Blog：当前进度与执行入口
 
+## 2026-12-14 Blog 按七大买家意图归类
+
+从 `main` 的 `7085db46` 切出 `feat/blog-intents`，已在分支实现[分类规则和更新顺序](../blog/README.zh-CN.md#按买家意图管理文章)。本地用官网 12 篇公开标题和摘要逐类核对，11 篇归入七类，一封致谢信保留在全部列表。未改云端记录、权限、线上程序或群助手配置。
+
+- 核对了 `intents.ts`、`article-repository.ts`、`BlogTopics.astro`、`ArticlesPage.tsx`、`ArticleForm.tsx` 和 `tools/hermes-blog` 的写作与交稿说明。原来的 “Published version exists” 容易让人以为改类已经公开。现在只有修订号一致才显示 “Published”，改类后只存草稿显示 “Unpublished changes”。
+- 后台 13 项本地浏览器测试通过并读回保存结果。Blog 服务在本地验证了改类发布前后、撤回、13 篇同类分两页、其他分类不混入、预览保护和旧静态页面。共用控件、文章和商品编辑器相关 58 项复测通过。助手交稿程序的工具清单、七类参数、私稿保存和重试已离线验证，内容包为 `2026-12-14-content-5-intents`。
+- 当时没有可用的 Context7。查阅[数据库指令](https://docs.cloudbase.net/api-reference/webv3/database/command)、CloudBase 文档工具和已安装的 `@cloudbase/node-sdk` 3.17.2、`@cloudbase/database` 1.4.3 的 `command.ts` 与 `query.ts`。用真实 SDK 替换网络传输做本地查询验证。把旧文条件反转后，分页测试能检出漏稿。没有连接真实云库或实际群助手验收。
+- 类型检查、构建、SDK 校验和 Linux x64 函数包检查通过。全仓 `pnpm test` 中两项发布演练使用 12 月 1 日过期的测试数据，原版 `main` 也失败。分包测试里曾失败的后台控件检查、商品编辑器和模型服务用例已分别复测通过，未重新跑完整套件。工程扫描与同一版 `main` 的 14 个未登记问题相同，未修改基线。合并前仍需复核远端检查。
+
 2026-11-17联系方式更新：diversity-public公开库6中4篇文档已补电话 +852 9545 3560、邮箱 sales@supplychainsai.com，真实公开只读入口读回5篇通过。官网在新分支 feat/update-public-contact-20261117 修改页脚文字、拨号链接及结构化电话，本地测试/类型检查/构建和手机电脑预览通过；官网PR #92尚未合并发布；远端检查发现并修复既有CI机器/浏览器缓存兼容问题，等待新提交复查。详见[本轮记录](public-contact-20261117/WORKLOG.zh-CN.md)。
 
 > 2026-11-16：客户要求的受限直接发布接口已部署，内容/发布两机新工具已加载；真实图文保存、公开、重试、撤回通过，测试文档301已撤回，客户现有公开文章未变。[发布实测](../blog/agent-design/formal-use/PUBLICATION-EXECUTION.zh-CN.md)区分原私有稿297和已公开修正版300，以及尚待核对的反向改稿协作。Google列出的5个图片400已修复：最终运行 `43752358379` 使用包含现站Sales接线的 `ec0c3adf`，18张公开图真实200、1张无公开引用保持404；首次候选遗漏Sales后已精确恢复并重新整合发布，过程和改进见[修复记录](../seo/continuation/next-phase-design-2026-11-05/FIX-4XX-20261116.zh-CN.md)。Google截至11月9日的报告记录已收录527个地址，完整导出与美国线路Before见[11月16日实测](../seo/continuation/next-phase-design-2026-11-05/BEFORE-20261116.zh-CN.md)；这些数字不代表全站SEO已验收完成。
