@@ -25,6 +25,27 @@ test('public article routes are read-only, bounded and explicitly disabled until
   assert.deepEqual(JSON.parse(response.body), { ok: true, data: { articles: [], next: null } });
 });
 
+test('responsive article mode is explicit and cannot modify a legacy request', async () => {
+  const modes: boolean[] = [];
+  const reader: PublicArticles = {
+    ...articles,
+    getRender: async (_slug, _timings, responsive) => {
+      modes.push(responsive === true);
+      return null;
+    },
+  };
+  const path = '/api/articles/slug/missing';
+  assert.equal((await call(`${path}?view=render-web-v1`, reader)).statusCode, 404);
+  assert.equal((await call(`${path}?view=render-web-v1&responsive=1`, reader)).statusCode, 404);
+  for (const query of [
+    'responsive=1',
+    'view=render-web-v1&responsive=0',
+    'view=render-web-v1&responsive=1&responsive=1',
+  ])
+    assert.equal((await call(`${path}?${query}`, reader)).statusCode, 400);
+  assert.deepEqual(modes, [false, true]);
+});
+
 test('render-web-v1 is explicit and rejects unknown or duplicate views before reading articles', async () => {
   const calls: string[] = [];
   const reader: PublicArticles = {
@@ -79,7 +100,17 @@ test('new render response is separate from unchanged old GET and media filenames
   const reader: PublicArticles = {
     ...articles,
     get: async () => article,
-    getRender: async () => render,
+    getRender: async (_slug, onTiming) => {
+      onTiming?.({
+        slugMs: 12,
+        publicationMs: 4,
+        publicationReadMs: 3.5,
+        publicationValidationMs: 0.4,
+        webMediaMs: Number.NaN,
+        totalMs: 17,
+      });
+      return render;
+    },
     media: async (id, requested) => {
       assert.equal(id, 'image-one');
       assert.equal(requested, file);
@@ -90,6 +121,10 @@ test('new render response is separate from unchanged old GET and media filenames
   const response = await call('/api/articles/slug/guide?view=render-web-v1', reader);
   assert.equal(response.statusCode, 200);
   assert.deepEqual(JSON.parse(response.body).data, render);
+  assert.equal(
+    response.headers['Server-Timing'],
+    'ar-url;dur=12.0, ar-publication;dur=4.0, ar-pub-read;dur=3.5, ar-pub-check;dur=0.4, ar-total;dur=17.0',
+  );
   const media = await call(`/api/articles/media/image-one/${file}`, reader);
   assert.equal(media.statusCode, 200);
   assert.equal(media.isBase64Encoded, true);
@@ -188,4 +223,72 @@ test('article query preserves the gateway cursor and rejects conflicting intent 
     400,
   );
   assert.deepEqual(calls, [['p2', 'wholesale']]);
+});
+
+test('successful image diagnostics expose only fixed finite durations and preserve the binary response', async () => {
+  const response = await call('/api/articles/media/image-one/photo.webp', {
+    ...articles,
+    media: async (_id, _file, options) => {
+      assert.equal(options?.measure, true);
+      return {
+        body: 'AQI=',
+        mimeType: 'image/webp',
+        timings: {
+          referenceBeforeMs: 12.25,
+          storageMs: 30,
+          lookupMs: 10,
+          downloadMs: 19,
+          validationMs: 0.5,
+          referenceAfterMs: 11,
+          totalMs: 54,
+          privateUrl: 'https://storage.example/?signature=secret',
+          privateTenantId: 42,
+        },
+      };
+    },
+  });
+  assert.equal(response.statusCode, 200);
+  assert.equal(response.body, 'AQI=');
+  assert.equal(response.isBase64Encoded, true);
+  assert.equal(response.headers['Content-Type'], 'image/webp');
+  assert.equal(response.headers['Cache-Control'], 'no-store');
+  assert.equal(
+    response.headers['Server-Timing'],
+    'am-ref1;dur=12.3, am-storage;dur=30.0, am-url;dur=10.0, am-download;dur=19.0, am-check;dur=0.5, am-ref2;dur=11.0, am-total;dur=54.0',
+  );
+  assert.doesNotMatch(
+    JSON.stringify(response),
+    /signature|secret|storage\.example|privateUrl|privateTenantId/,
+  );
+  assert.equal(response.headers['Timing-Allow-Origin'], undefined);
+});
+
+test('invalid diagnostic values and unavailable images cannot disclose timing metadata', async () => {
+  const response = await call('/api/articles/media/image-one/photo.webp', {
+    ...articles,
+    media: async () => ({
+      body: 'AQI=',
+      mimeType: 'image/webp',
+      timings: {
+        referenceBeforeMs: Number.NaN,
+        storageMs: Number.POSITIVE_INFINITY,
+        validationMs: -1,
+        referenceAfterMs: 1,
+        totalMs: 120001,
+      },
+    }),
+  });
+  assert.equal(response.statusCode, 200);
+  assert.equal(response.headers['Server-Timing'], 'am-ref2;dur=1.0');
+  for (const media of [
+    async () => null,
+    async () => {
+      throw Error('private timing information');
+    },
+  ]) {
+    const denied = await call('/api/articles/media/image-one/photo.webp', { ...articles, media });
+    assert([404, 503].includes(denied.statusCode));
+    assert.equal(denied.headers['Server-Timing'], undefined);
+    assert.doesNotMatch(denied.body, /private timing/);
+  }
 });

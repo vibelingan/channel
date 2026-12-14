@@ -1,6 +1,26 @@
 # 07 海外静态分发：与上海后端分开验证
 
-> 2026-11-12用户明确延后本模块。以下保留历史高层调查，不开通资源、不改DNS、不购买套餐，也不把CDN当其他模块实施的前置条件。本次不追加实施任务。
+## 2026-11-30，美国文件传输及浏览器对照
+
+| 同一次官网发布的文件 | 洛杉矶完整 GET | 弗吉尼亚海滩完整 GET |
+| --- | ---: | ---: |
+| 耳机目录 HTML | 1.377 秒 | 1.220 秒 |
+| 约 60 KB 的目录 CSS | 1.304 秒 | 1.223 秒 |
+| 约 182 KB 的客户端 JS | 1.947 秒 | 1.613 秒 |
+
+两个美国节点都实际下载了这三个文件，状态均为 200。以上为独立 GET 的读数，各资源在浏览器里可以重叠加载。Google PageSpeed API 本次返回 429，未得到新的美国整页指标。 [HTML](https://api.globalping.io/v1/measurements/2AzetVCQ9AMKLvW1B00021b2E) · [CSS](https://api.globalping.io/v1/measurements/2YrCYdoGiuhkAs1II00021b2E) · [JS](https://api.globalping.io/v1/measurements/2PwW5TYTgi6SqtaAR00021b2E)
+
+另在本机用手机浏览器尺寸做对照。每页四次，从空浏览器缓存交替访问，先用官网资源，再从本地送出同一份 JS 和 CSS，以模拟很快的静态文件返回。目录首次内容显示的中间值由 478 毫秒降至 274 毫秒，商品页由 480 毫秒降至 246 毫秒。目录最大元素显示为 698 → 710 毫秒，商品页为 608 → 554 毫秒。两页最大的首屏元素都是图片，样本很少，暂时不能把 LCP 的变化归因于 CSS 或 JS。继续按独立子域的小范围试验判断实际冷、热缓存收益。 [Google 实际访客指标](https://web.dev/articles/vitals) · [Google 多地区站点说明](https://developers.google.com/search/docs/specialty/international/managing-multi-regional-sites)
+
+## 2026-11-27 恢复海外试验
+
+先用一个独立测试入口验证腾讯 EdgeOne 的海外节点对公开静态文件的效果。先选一份现有 `/_astro/` 下带内容哈希的 CSS、一份 JavaScript。在腾讯控制台查账号是否已有可用站点、覆盖区域、计费和证书范围。可以使用现有额度后，再用独立子域与 CloudBase 源站连接。测试入口只供这批资源，正式页面继续由官网主域提供。上海 API、数据库和 Blog 在现有位置提供响应。
+
+美国首次请求在边缘节点没有缓存时仍会回上海。资源命中缓存时可从离访客较近的节点直接读。页面 HTML 和商品接口仍各有自己的等待时间，所以先比较同一个文件和同一个访问地点的源站、节点冷读和节点热读，确认缓存命中与字节相同。接下来才在独立测试页面加载 CDN 资源，观察手机和桌面初始加载。应用配置只有在同节点热读确有改善、冷读可接受、浏览器能正常加载模块和字体后再接入。
+
+本轮探测计划取美国东、西部各一个固定出口，分开记录 DNS、HTTPS 建连、首字节、下载、缓存状态和错误。以同区域同行为的手机页面作对照。Google 会结合多个信号识别目标市场，服务位置只是其中之一。选择 CDN 的直接目标是减少访客等待。 [腾讯 EdgeOne 缓存](https://intl.cloud.tencent.com/document/product/1145/54213) · [全球和海外区域限制](https://intl.cloud.tencent.com/document/product/1145/63620) · [Google 多地区网站指南](https://developers.google.com/search/docs/specialty/international/managing-multi-regional-sites)
+
+本轮已从洛杉矶和弗吉尼亚海滩各取一次公开耳机目录的 HTTPS 响应头。两地返回 200、相同 ETag，总用时分别 1.184 秒与 1.136 秒，其中 DNS、TCP 和 TLS 用时分别合计 0.669 秒与 0.580 秒。请求使用 HEAD，首屏加载和静态文件下载时长还需用实际浏览器和 GET 衡量。 [两地原始测量](https://api.globalping.io/v1/measurements/2mr1wE5xXzdjOda2Y00021ZlW)
 
 ## 目标与现状
 

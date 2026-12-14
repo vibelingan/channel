@@ -1,7 +1,12 @@
 import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { PublicProductSchema } from '@vibelingan-channel/shared/catalog';
-import { decodeCatalogDetailView } from '@vibelingan-channel/shared/catalog-detail';
+import {
+  type CatalogPriceSummary,
+  CatalogPriceSummarySchema,
+  decodeCatalogDetailView,
+} from '@vibelingan-channel/shared/catalog-detail';
+import { imagePresentationMatchesSources } from '@vibelingan-channel/shared/catalog-image-presentation';
 import { z } from 'zod';
 import { startDetailPages } from '../../catalog/application/catalog-detail-pages.ts';
 import {
@@ -10,11 +15,21 @@ import {
 } from '../../catalog/infrastructure/catalog-detail-api.ts';
 import { siteOrigin } from './page.ts';
 import { productKey, productPath } from './product-identity.ts';
+import {
+  type ProductSnapshotImageEntry,
+  type ProductSnapshotImages,
+  createProductSnapshotImages,
+  decodeProductSnapshotImages,
+  presentProductSnapshot,
+  readProductSnapshotImages,
+} from './product-snapshot-images.ts';
 
 // Strip unknown top-level fields. Nested pricing still uses the strict shared contracts.
 // Missing family/slug are historical public data, never a reason to remove a product.
 const publicRow = PublicProductSchema.partial({ productFamily: true }).strip();
-export type SeoPublicProduct = z.infer<typeof publicRow>;
+export type SeoPublicProduct = z.infer<typeof publicRow> & {
+  priceSummary?: CatalogPriceSummary;
+};
 const publicVersionSchema = z
   .object({
     sequence: z.number().int().positive().safe(),
@@ -39,7 +54,11 @@ export interface ProductSnapshot {
 }
 const MAX_RESPONSE_BYTES = 2 * 1024 * 1024;
 const hash = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
-function projectRow(value: unknown): SeoPublicProduct {
+function legacyRevision(product: SeoPublicProduct): string {
+  const { imagePresentation: _presentation, ...content } = product;
+  return `legacy-${hash(content)}`;
+}
+function projectRow(value: unknown, includeApprovedPrice = false): SeoPublicProduct {
   const record = z.record(z.unknown()).parse(value);
   const fields: Record<string, unknown> = {};
   for (const key of Object.keys(PublicProductSchema.shape)) {
@@ -49,6 +68,11 @@ function projectRow(value: unknown): SeoPublicProduct {
     if (item !== undefined && key !== 'publicPageReady') fields[key] = item;
   }
   const row = publicRow.parse(fields);
+  if (
+    row.imagePresentation &&
+    !imagePresentationMatchesSources(row.imagePresentation, row.images ?? [])
+  )
+    throw Error(`Unrelated image presentation: ${row._id}`);
   productKey(row._id);
   if (row.published === false) throw new Error(`Non-public product in snapshot: ${row._id}`);
   // Only public same-origin media routes or HTTPS assets; no data/javascript URLs.
@@ -58,13 +82,20 @@ function projectRow(value: unknown): SeoPublicProduct {
     )
   )
     throw new Error(`Invalid public image: ${row._id}`);
+  if (includeApprovedPrice) {
+    // The anonymous list exposes this exact summary on approved products.
+    const summary = CatalogPriceSummarySchema.safeParse(record.priceSummary);
+    if (summary.success) return { ...row, priceSummary: summary.data };
+  }
   return row;
 }
 function projectDetail(value: unknown, id: string): DetailPage {
   const decoded = decodeCatalogDetailView(value);
   if (!decoded.ok || !decoded.value.revision || decoded.value._id !== id)
     throw new Error(`Invalid public detail: ${id}`);
-  const detail = { ...decoded.value, revision: decoded.value.revision };
+  // Keep saved detail DTOs readable by accepted older renderers with strict decoders.
+  const { imagePresentation: _presentation, ...approved } = decoded.value;
+  const detail = { ...approved, revision: decoded.value.revision };
   const pages = startDetailPages(detail, new TextEncoder().encode(JSON.stringify(detail)).length);
   if (pages.status !== 'ready') throw new Error(`Invalid initial detail page: ${id}`);
   return detail;
@@ -101,12 +132,12 @@ export function decodeProductSnapshot(value: unknown, expectedSite: string): Pro
     throw new Error('Synthetic SEO fixtures are restricted to local builds');
   const ids = new Set<string>();
   const products = root.products.map((entry) => {
-    const product = projectRow(entry.product);
+    const product = projectRow(entry.product, entry.detail !== undefined);
     if (ids.has(product._id)) throw new Error(`Duplicate public ID: ${product._id}`);
     ids.add(product._id);
     const detail =
       entry.detail === undefined ? undefined : projectDetail(entry.detail, product._id);
-    const revision = detail?.revision ?? `legacy-${hash(product)}`;
+    const revision = detail?.revision ?? legacyRevision(product);
     if (entry.revision !== revision) throw new Error(`Snapshot revision mismatch: ${product._id}`);
     return {
       product,
@@ -174,7 +205,7 @@ async function inventoryPage(page: number, api: typeof fetch) {
       page: z.number().int().positive(),
       pageSize: z.number().int().min(1).max(100),
     })
-    .parse(await publicJson(`/api/products?page=${page}&pageSize=48`, api));
+    .parse(await publicJson(`/api/products?page=${page}&pageSize=48&media=responsive-v1`, api));
 }
 
 /**
@@ -202,7 +233,7 @@ async function inventory(api: typeof fetch): Promise<SeoPublicProduct[]> {
     )
       throw new Error('Public inventory pagination changed or is incomplete');
     for (const value of result.items) {
-      const product = projectRow(value);
+      const product = projectRow(value, true);
       if (ids.has(product._id)) throw new Error(`Duplicate public inventory ID: ${product._id}`);
       ids.add(product._id);
       rows.push(product);
@@ -267,15 +298,32 @@ export async function collectProductSnapshot(
   origin: string,
   fetcher: typeof fetch = globalThis.fetch,
 ): Promise<ProductSnapshot> {
+  return (await captureProductSnapshot(site, origin, fetcher, false)).snapshot;
+}
+
+export async function collectProductSnapshotWithImages(
+  site: string,
+  origin: string,
+  fetcher: typeof fetch = globalThis.fetch,
+) {
+  return captureProductSnapshot(site, origin, fetcher, true);
+}
+
+async function captureProductSnapshot(
+  site: string,
+  origin: string,
+  fetcher: typeof fetch,
+  includeImages: boolean,
+): Promise<{ snapshot: ProductSnapshot; images: ProductSnapshotImages }> {
   const apiOrigin = siteOrigin(origin);
   const api = publicCatalogFetch(origin, fetcher);
   const products = await inventory(api);
-  const entries = await mapPublic(products, (listed) => captureEntry(listed, api));
+  const entries = await mapPublic(products, (listed) => captureEntry(listed, api, includeImages));
   const after = await inventory(api);
   if (hash(products) !== hash(after))
     throw new Error('Public inventory changed during snapshot; retry the complete acquisition');
   await mapPublic(entries, (entry) => verifyEntry(entry, api));
-  return decodeProductSnapshot(
+  const snapshot = decodeProductSnapshot(
     {
       schemaVersion: 1,
       purpose: 'public',
@@ -286,15 +334,27 @@ export async function collectProductSnapshot(
     },
     site,
   );
+  return {
+    snapshot,
+    images: createProductSnapshotImages(snapshot, includeImages ? capturedImages(entries) : []),
+  };
 }
 
 let loaded: Promise<ProductSnapshot> | undefined;
 export function readProductSnapshot(site: string): Promise<ProductSnapshot> {
   loaded ??= (async () => {
     const file = process.env.SEO_CATALOG_SNAPSHOT;
-    if (file) return decodeProductSnapshot(JSON.parse(await readFile(file, 'utf8')), site);
-    if (process.env.SEO_CATALOG_API_ORIGIN)
-      return collectProductSnapshot(site, process.env.SEO_CATALOG_API_ORIGIN);
+    if (file) {
+      const snapshot = decodeProductSnapshot(JSON.parse(await readFile(file, 'utf8')), site);
+      return presentProductSnapshot(snapshot, await readProductSnapshotImages(file, snapshot));
+    }
+    if (process.env.SEO_CATALOG_API_ORIGIN) {
+      const { snapshot, images } = await collectProductSnapshotWithImages(
+        site,
+        process.env.SEO_CATALOG_API_ORIGIN,
+      );
+      return presentProductSnapshot(snapshot, images);
+    }
     throw new Error(
       'Set SEO_CATALOG_SNAPSHOT or SEO_CATALOG_API_ORIGIN explicitly; refusing to build without the public product inventory.',
     );
@@ -328,17 +388,21 @@ export function reuseAcceptedProductSnapshot(
 async function captureEntry(
   listed: SeoPublicProduct,
   api: typeof fetch,
+  includeImagePresentation = false,
 ): Promise<ProductSnapshotEntry> {
-  const result = await fetchCatalogDetailPage({ productId: listed._id }, { fetch: api });
+  const result = await fetchCatalogDetailPage(
+    { productId: listed._id },
+    { fetch: api, includeImagePresentation },
+  );
   if (result.status === 'ready')
     return { product: listed, detail: result.detail, revision: result.detail.revision };
   if (result.status !== 'not-found')
     throw new Error(`Public detail ${listed._id}: ${result.status}`);
   const product = projectRow(
-    await publicJson(`/api/products/${encodeURIComponent(listed._id)}`, api),
+    await publicJson(`/api/products/${encodeURIComponent(listed._id)}?media=responsive-v1`, api),
   );
   if (product._id !== listed._id) throw new Error('Public base detail identity mismatch');
-  return { product, revision: `legacy-${hash(product)}` };
+  return { product, revision: legacyRevision(product) };
 }
 async function verifyEntry(entry: ProductSnapshotEntry, api: typeof fetch): Promise<void> {
   if (entry.detail) {
@@ -348,17 +412,38 @@ async function verifyEntry(entry: ProductSnapshotEntry, api: typeof fetch): Prom
         revision: entry.revision,
         pageSize: entry.detail.variants.pageSize,
       },
-      { fetch: api },
+      { fetch: api, includeImagePresentation: false },
     );
-    if (check.status !== 'ready' || hash(check.detail) !== hash(entry.detail))
+    if (
+      check.status !== 'ready' ||
+      hash(projectDetail(check.detail, entry.product._id)) !==
+        hash(projectDetail(entry.detail, entry.product._id))
+    )
       throw new Error(`Public revision changed: ${entry.product._id}`);
   } else {
     const check = projectRow(
-      await publicJson(`/api/products/${encodeURIComponent(entry.product._id)}`, api),
+      await publicJson(
+        `/api/products/${encodeURIComponent(entry.product._id)}?media=responsive-v1`,
+        api,
+      ),
     );
     if (publicCardHash(check) !== publicCardHash(entry.product))
       throw new Error(`Legacy public product changed: ${entry.product._id}`);
   }
+}
+
+function capturedImages(entries: readonly ProductSnapshotEntry[]): ProductSnapshotImageEntry[] {
+  return entries.flatMap((entry) =>
+    entry.detail?.imagePresentation
+      ? [
+          {
+            productId: entry.product._id,
+            revision: entry.revision,
+            images: entry.detail.imagePresentation,
+          },
+        ]
+      : [],
+  );
 }
 
 export async function collectProductInventory(
@@ -384,7 +469,45 @@ export async function collectProductRefresh(
   origin: string,
   fetcher: typeof fetch = globalThis.fetch,
 ): Promise<ProductSnapshot> {
+  return (await captureProductRefresh(acceptedInput, headsInput, site, origin, fetcher, false))
+    .snapshot;
+}
+
+export async function collectProductRefreshWithImages(
+  acceptedInput: unknown,
+  headsInput: unknown,
+  site: string,
+  origin: string,
+  acceptedImages: unknown,
+  fetcher: typeof fetch = globalThis.fetch,
+) {
+  return captureProductRefresh(
+    acceptedInput,
+    headsInput,
+    site,
+    origin,
+    fetcher,
+    true,
+    acceptedImages,
+  );
+}
+
+async function captureProductRefresh(
+  acceptedInput: unknown,
+  headsInput: unknown,
+  site: string,
+  origin: string,
+  fetcher: typeof fetch,
+  includeImages: boolean,
+  acceptedImages?: unknown,
+): Promise<{ snapshot: ProductSnapshot; images: ProductSnapshotImages }> {
   const accepted = decodeProductSnapshot(acceptedInput, site);
+  const retainedImages = new Map(
+    (acceptedImages === undefined
+      ? createProductSnapshotImages(accepted)
+      : decodeProductSnapshotImages(acceptedImages, accepted)
+    ).products.map((row) => [row.productId, row]),
+  );
   if (accepted.purpose !== 'public') throw Error('An accepted public snapshot is required');
   const parsed = z.array(refreshHeadSchema).max(50000).parse(headsInput);
   const heads = new Map(parsed.map((head) => [head.productId, head]));
@@ -403,8 +526,7 @@ export async function collectProductRefresh(
   const products = await mapPublic(before, async (row) => {
     const previous = old.get(row._id);
     const head = heads.get(row._id);
-    const cardChanged =
-      previous && publicCardHash(projectRow(previous.product)) !== publicCardHash(row);
+    const cardChanged = previous && publicCardHash(previous.product) !== publicCardHash(row);
     if ((!previous || cardChanged) && !head) throw Error('Public change is not tracked');
     const refresh =
       !previous ||
@@ -414,7 +536,9 @@ export async function collectProductRefresh(
           head.semanticHash !== previous.publicVersion?.semanticHash ||
           head.detailRevision !== (previous.detail?.revision ?? null)));
     if (!refresh && previous) return previous;
-    const entry = await captureEntry(row, api);
+    const entry = await captureEntry(row, api, includeImages);
+    retainedImages.delete(row._id);
+    for (const images of capturedImages([entry])) retainedImages.set(row._id, images);
     if (head && (entry.detail?.revision ?? null) !== head.detailRevision)
       throw Error(`Tracked product revision changed: ${row._id}`);
     const value = {
@@ -435,13 +559,18 @@ export async function collectProductRefresh(
   if (hash(before.map(publicCardHash)) !== hash((await inventory(api)).map(publicCardHash)))
     throw Error('Public inventory changed during incremental acquisition');
   await mapPublic(refreshed, (entry) => verifyEntry(entry, api));
-  return decodeProductSnapshot(
+  const snapshot = decodeProductSnapshot(
     { ...accepted, total: products.length, apiOrigin: siteOrigin(origin), products },
     site,
   );
+  return { snapshot, images: createProductSnapshotImages(snapshot, [...retainedImages.values()]) };
 }
 
 function publicCardHash(product: SeoPublicProduct): string {
-  const { alibabaSourceLastSyncedAt: _pollTime, ...content } = product;
+  const {
+    alibabaSourceLastSyncedAt: _pollTime,
+    imagePresentation: _presentation,
+    ...content
+  } = product;
   return hash(content);
 }

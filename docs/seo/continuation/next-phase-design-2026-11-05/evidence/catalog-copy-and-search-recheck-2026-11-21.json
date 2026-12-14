@@ -1,0 +1,1259 @@
+{
+  "websiteDelivery": 44855648951,
+  "source": "e0864a63b280f4b02970a9fcc2f4759cfecc6bbf",
+  "searchConsole": {
+    "readDate": "2026-11-21",
+    "pageIndexCoverage": {
+      "asOf": "2026-11-16",
+      "indexed": 529,
+      "notIndexed": 989,
+      "other4xxReported": 5,
+      "other4xxValidation": "Started"
+    },
+    "webSearchPerformance": {
+      "asOf": "2026-11-18",
+      "impressions": 93,
+      "clicks": 3
+    },
+    "videoIndexCoverage": {
+      "asOf": "2026-11-19",
+      "indexed": 0,
+      "notIndexed": 2
+    },
+    "coreWebVitals": {
+      "asOf": "2026-11-19",
+      "mobile": "insufficient data",
+      "desktop": "insufficient data"
+    }
+  },
+  "recentGatewayRead": {
+    "targetedPaths": 6,
+    "windowCloudBaseTime": {
+      "startTime": "2026-11-21 09:27:31",
+      "endTime": "2026-11-21 11:02:07"
+    },
+    "exactRows": 18,
+    "statuses": {
+      "200": 18
+    },
+    "verifiedGoogleRequests": [],
+    "unexpected": [],
+    "potentiallyTruncated": false
+  },
+  "historicalPhotoReadback": {
+    "readAt": "2026-11-21T03:09:18+00:00",
+    "images": [
+      {
+        "status": 200,
+        "url": "https://supplychainsai.com/api/images/3fbe8b166ac87f63003984d22ff5a5d7",
+        "bytes": 51178,
+        "type": "image/webp",
+        "sha256": "8e5b2780aaeb7d0fa3101bd275079c10297ca20d60291f9d44879452aff5c794"
+      },
+      {
+        "status": 200,
+        "url": "https://supplychainsai.com/api/images/66baec6f6ac882aa00729f35667d3ea5",
+        "bytes": 65170,
+        "type": "image/webp",
+        "sha256": "d7e2104d7a66d6eefb2837508b8a3cbb154bf0f630f7dc9dfddc9f3034162274"
+      },
+      {
+        "status": 200,
+        "url": "https://supplychainsai.com/api/images/4db8df016ac88396000781db489eb227",
+        "bytes": 69280,
+        "type": "image/webp",
+        "sha256": "f6cc44a7a680112be106c29d2d06cf4d25921111aa8507d181a02bb1a6ebc224"
+      },
+      {
+        "status": 200,
+        "url": "https://supplychainsai.com/api/images/ea7765a56ab1dbea01d9b6924386c973",
+        "bytes": 87330,
+        "type": "image/webp",
+        "sha256": "6c23c1329696912f874054590ab706d7483012d0f59837c56a927db126ed8b17"
+      },
+      {
+        "status": 200,
+        "url": "https://supplychainsai.com/api/images/31051309-b170-4ef2-a7f7-86c645fd3fad",
+        "bytes": 135494,
+        "type": "image/webp",
+        "sha256": "010efb28f96de9004c718e79cec1bd5138f1f0bb45f89713c6b784ac3281a659"
+      },
+      {
+        "status": 200,
+        "url": "https://supplychainsai.com/api/images/01f3430d6aaa0aaf0006470c395a33a9",
+        "bytes": 660144,
+        "type": "image/jpeg",
+        "sha256": "90ab9a23e2bcdbb9bf2037e7a3a95498f83ac3d1e9f491224b370710ac8f2876"
+      }
+    ]
+  },
+  "localPerformanceExperiment": {
+    "comparison": "The source is the same accepted catalog snapshot. Both builds use the same local HTTP route and fixed throttling. Captured public API responses are reused within the session after their first request, so the first original navigation also includes timing from the real upstream connection.",
+    "decision": "Did not deploy either implementation.",
+    "packageInventory": {
+      "productPageCount": 528,
+      "medianHtmlBytesSaved": 9080.0,
+      "range": [9078, 9082],
+      "intrinsicTagAndTextChanges": 0,
+      "moduleEntryGraph": {
+        "baseline": {
+          "entry": "ProductLanding.LbLGbl36.js",
+          "entryBytes": 1194,
+          "imports": {
+            "jsx-runtime.u17CrQMm.js": 479,
+            "index.DP38BoPS.js": 7746,
+            "public-quote-transport.CI5PG-a2.js": 12980,
+            "catalog-variant-state.LQTJgUdm.js": 262169,
+            "ProductMedia.DSb3nwCC.js": 3531
+          },
+          "htmlBytes": 93826
+        },
+        "candidate": {
+          "entry": "ProductLanding.Cya3_P7n.js",
+          "entryBytes": 1241,
+          "imports": {
+            "jsx-runtime.u17CrQMm.js": 479,
+            "index.DP38BoPS.js": 7746,
+            "public-quote-transport.CI5PG-a2.js": 12980,
+            "catalog-variant-state.LQTJgUdm.js": 262169,
+            "catalog.CGxqu-T4.js": 63210,
+            "ProductMedia.DSb3nwCC.js": 3531
+          },
+          "htmlBytes": 84745
+        },
+        "focused": {
+          "entry": "ProductLanding.7Y_6dybD.js",
+          "entryBytes": 1248,
+          "imports": {
+            "jsx-runtime.u17CrQMm.js": 479,
+            "index.DP38BoPS.js": 7746,
+            "public-quote-transport.CI5PG-a2.js": 12980,
+            "catalog-variant-state.LQTJgUdm.js": 262169,
+            "catalog-detail.B7R69Rwv.js": 6138,
+            "ProductMedia.DSb3nwCC.js": 3531
+          },
+          "htmlBytes": 84745
+        }
+      }
+    },
+    "measurements": {
+      "browser": "157.0.8103.79",
+      "device": {
+        "viewport": {
+          "width": 412,
+          "height": 823
+        },
+        "deviceScaleFactor": 1.75,
+        "isMobile": true,
+        "hasTouch": true
+      },
+      "network": {
+        "offline": false,
+        "latency": 150,
+        "downloadThroughput": 200000,
+        "uploadThroughput": 93750,
+        "connectionType": "cellular4g"
+      },
+      "cpuRate": 4,
+      "browserSamples": [
+        {
+          "version": "base",
+          "path": "/products/p-14185dbc-c03c-4f7a-ae46-0707766059b1/",
+          "phase": "cold",
+          "hydrationMs": 19312,
+          "hasAlternatives": true,
+          "openButtonReady": true,
+          "quoteOpenMs": 70,
+          "heroSource": "/api/images/66baec6f6ac77ca10068b51364d57105",
+          "heroStartMs": 498,
+          "heroCompleteMs": 3313,
+          "htmlBytes": 78823,
+          "lcp": {
+            "ms": 3344,
+            "tag": "IMG"
+          },
+          "scriptRequests": 22,
+          "scriptTransferBytes": 649995
+        },
+        {
+          "version": "base",
+          "path": "/products/p-50633c37-434c-4374-a540-f071a00fc799/",
+          "phase": "next-page",
+          "hydrationMs": 6668,
+          "hasAlternatives": false,
+          "openButtonReady": true,
+          "quoteOpenMs": 62,
+          "heroSource": "/api/images/4c2f81c76a87aa810006464f66008e31",
+          "heroStartMs": 953,
+          "heroCompleteMs": 4973,
+          "htmlBytes": 63879,
+          "lcp": {
+            "ms": 4988,
+            "tag": "IMG"
+          },
+          "scriptRequests": 22,
+          "scriptTransferBytes": 649995
+        },
+        {
+          "version": "candidate",
+          "path": "/products/p-14185dbc-c03c-4f7a-ae46-0707766059b1/",
+          "phase": "cold",
+          "hydrationMs": 19078,
+          "hasAlternatives": true,
+          "openButtonReady": true,
+          "quoteOpenMs": 78,
+          "heroSource": "/api/images/66baec6f6ac77ca10068b51364d57105",
+          "heroStartMs": 362,
+          "heroCompleteMs": 1096,
+          "htmlBytes": 69744,
+          "lcp": {
+            "ms": 1180,
+            "tag": "IMG"
+          },
+          "scriptRequests": 23,
+          "scriptTransferBytes": 656487
+        },
+        {
+          "version": "candidate",
+          "path": "/products/p-50633c37-434c-4374-a540-f071a00fc799/",
+          "phase": "next-page",
+          "hydrationMs": 9787,
+          "hasAlternatives": false,
+          "openButtonReady": true,
+          "quoteOpenMs": 38,
+          "heroSource": "/api/images/4c2f81c76a87aa810006464f66008e31",
+          "heroStartMs": 363,
+          "heroCompleteMs": 2198,
+          "htmlBytes": 54800,
+          "lcp": {
+            "ms": 2208,
+            "tag": "IMG"
+          },
+          "scriptRequests": 23,
+          "scriptTransferBytes": 656487
+        },
+        {
+          "version": "candidate",
+          "path": "/products/p-14185dbc-c03c-4f7a-ae46-0707766059b1/",
+          "phase": "cold",
+          "hydrationMs": 19393,
+          "hasAlternatives": true,
+          "openButtonReady": true,
+          "quoteOpenMs": 72,
+          "heroSource": "/api/images/66baec6f6ac77ca10068b51364d57105",
+          "heroStartMs": 356,
+          "heroCompleteMs": 1090,
+          "htmlBytes": 69744,
+          "lcp": {
+            "ms": 1180,
+            "tag": "IMG"
+          },
+          "scriptRequests": 23,
+          "scriptTransferBytes": 656487
+        },
+        {
+          "version": "candidate",
+          "path": "/products/p-50633c37-434c-4374-a540-f071a00fc799/",
+          "phase": "next-page",
+          "hydrationMs": 10390,
+          "hasAlternatives": false,
+          "openButtonReady": true,
+          "quoteOpenMs": 45,
+          "heroSource": "/api/images/4c2f81c76a87aa810006464f66008e31",
+          "heroStartMs": 994,
+          "heroCompleteMs": 2847,
+          "htmlBytes": 54800,
+          "lcp": {
+            "ms": 2860,
+            "tag": "IMG"
+          },
+          "scriptRequests": 23,
+          "scriptTransferBytes": 656487
+        },
+        {
+          "version": "base",
+          "path": "/products/p-14185dbc-c03c-4f7a-ae46-0707766059b1/",
+          "phase": "cold",
+          "hydrationMs": 19403,
+          "hasAlternatives": true,
+          "openButtonReady": true,
+          "quoteOpenMs": 69,
+          "heroSource": "/api/images/66baec6f6ac77ca10068b51364d57105",
+          "heroStartMs": 484,
+          "heroCompleteMs": 1138,
+          "htmlBytes": 78823,
+          "lcp": {
+            "ms": 1188,
+            "tag": "IMG"
+          },
+          "scriptRequests": 22,
+          "scriptTransferBytes": 649995
+        },
+        {
+          "version": "base",
+          "path": "/products/p-50633c37-434c-4374-a540-f071a00fc799/",
+          "phase": "next-page",
+          "hydrationMs": 10315,
+          "hasAlternatives": false,
+          "openButtonReady": true,
+          "quoteOpenMs": 35,
+          "heroSource": "/api/images/4c2f81c76a87aa810006464f66008e31",
+          "heroStartMs": 904,
+          "heroCompleteMs": 2784,
+          "htmlBytes": 63879,
+          "lcp": {
+            "ms": 2796,
+            "tag": "IMG"
+          },
+          "scriptRequests": 22,
+          "scriptTransferBytes": 649995
+        },
+        {
+          "version": "base",
+          "path": "/products/p-14185dbc-c03c-4f7a-ae46-0707766059b1/",
+          "phase": "cold",
+          "hydrationMs": 19109,
+          "hasAlternatives": true,
+          "openButtonReady": true,
+          "quoteOpenMs": 69,
+          "heroSource": "/api/images/66baec6f6ac77ca10068b51364d57105",
+          "heroStartMs": 478,
+          "heroCompleteMs": 1131,
+          "htmlBytes": 78823,
+          "lcp": {
+            "ms": 1172,
+            "tag": "IMG"
+          },
+          "scriptRequests": 22,
+          "scriptTransferBytes": 649995
+        },
+        {
+          "version": "base",
+          "path": "/products/p-50633c37-434c-4374-a540-f071a00fc799/",
+          "phase": "next-page",
+          "hydrationMs": 9835,
+          "hasAlternatives": false,
+          "openButtonReady": true,
+          "quoteOpenMs": 33,
+          "heroSource": "/api/images/4c2f81c76a87aa810006464f66008e31",
+          "heroStartMs": 430,
+          "heroCompleteMs": 2341,
+          "htmlBytes": 63879,
+          "lcp": {
+            "ms": 2356,
+            "tag": "IMG"
+          },
+          "scriptRequests": 22,
+          "scriptTransferBytes": 649995
+        },
+        {
+          "version": "candidate",
+          "path": "/products/p-14185dbc-c03c-4f7a-ae46-0707766059b1/",
+          "phase": "cold",
+          "hydrationMs": 19378,
+          "hasAlternatives": true,
+          "openButtonReady": true,
+          "quoteOpenMs": 70,
+          "heroSource": "/api/images/66baec6f6ac77ca10068b51364d57105",
+          "heroStartMs": 355,
+          "heroCompleteMs": 1091,
+          "htmlBytes": 69744,
+          "lcp": {
+            "ms": 1172,
+            "tag": "IMG"
+          },
+          "scriptRequests": 23,
+          "scriptTransferBytes": 656487
+        },
+        {
+          "version": "candidate",
+          "path": "/products/p-50633c37-434c-4374-a540-f071a00fc799/",
+          "phase": "next-page",
+          "hydrationMs": 10400,
+          "hasAlternatives": false,
+          "openButtonReady": true,
+          "quoteOpenMs": 39,
+          "heroSource": "/api/images/4c2f81c76a87aa810006464f66008e31",
+          "heroStartMs": 1006,
+          "heroCompleteMs": 2859,
+          "htmlBytes": 54800,
+          "lcp": {
+            "ms": 2876,
+            "tag": "IMG"
+          },
+          "scriptRequests": 23,
+          "scriptTransferBytes": 656487
+        }
+      ],
+      "errors": []
+    }
+  },
+  "liveQuotePreparation": {
+    "browser": "157.0.8103.79",
+    "pageUrl": "https://supplychainsai.com/products/p-14185dbc-c03c-4f7a-ae46-0707766059b1/",
+    "region": {
+      "colo": "NRT",
+      "loc": "JP"
+    },
+    "device": {
+      "viewport": {
+        "width": 412,
+        "height": 823
+      },
+      "deviceScaleFactor": 1.75,
+      "isMobile": true,
+      "hasTouch": true
+    },
+    "network": {
+      "offline": false,
+      "latency": 150,
+      "downloadThroughput": 200000,
+      "uploadThroughput": 93750,
+      "connectionType": "cellular4g"
+    },
+    "cpuRate": 4,
+    "samples": [
+      {
+        "html": {
+          "firstByte": 893,
+          "done": 1337,
+          "bytes": 80975,
+          "protocol": "http/1.1"
+        },
+        "island": 11051,
+        "lcp": {
+          "ms": 2384,
+          "tag": "IMG"
+        },
+        "landing": "ProductLanding.DoDhP8sm.js",
+        "mainImage": true,
+        "scriptRows": [
+          {
+            "asset": "SiteHeader.astro_astro_type_script_index_0_lang.DZtO4EId.js",
+            "bytes": 4993,
+            "transfer": 5293,
+            "start": 1069,
+            "first": 2027,
+            "end": 2095,
+            "protocol": "http/1.1"
+          },
+          {
+            "asset": "AccountMenu.DQ49V37Y.js",
+            "bytes": 4076,
+            "transfer": 4376,
+            "start": 2320,
+            "first": 2695,
+            "end": 2778,
+            "protocol": "http/1.1"
+          },
+          {
+            "asset": "client.CR28Oxrx.js",
+            "bytes": 182291,
+            "transfer": 182591,
+            "start": 2320,
+            "first": 2650,
+            "end": 5231,
+            "protocol": "http/1.1"
+          },
+          {
+            "asset": "ProductLanding.DoDhP8sm.js",
+            "bytes": 1194,
+            "transfer": 1494,
+            "start": 2326,
+            "first": 2709,
+            "end": 2747,
+            "protocol": "http/1.1"
+          },
+          {
+            "asset": "AssistantWidget.DTFzLaKg.js",
+            "bytes": 16837,
+            "transfer": 17137,
+            "start": 2326,
+            "first": 2946,
+            "end": 3220,
+            "protocol": "http/1.1"
+          },
+          {
+            "asset": "catalog-taxonomy.BRLFIL4G.js",
+            "bytes": 2414,
+            "transfer": 2714,
+            "start": 2375,
+            "first": 2745,
+            "end": 2824,
+            "protocol": "http/1.1"
+          },
+          {
+            "asset": "alibaba-sync-workflow.CIKqAOa1.js",
+            "bytes": 105538,
+            "transfer": 105838,
+            "start": 2375,
+            "first": 2765,
+            "end": 4618,
+            "protocol": "http/1.1"
+          },
+          {
+            "asset": "jsx-runtime.u17CrQMm.js",
+            "bytes": 479,
+            "transfer": 779,
+            "start": 2749,
+            "first": 3024,
+            "end": 3051,
+            "protocol": "http/1.1"
+          },
+          {
+            "asset": "index.DP38BoPS.js",
+            "bytes": 7746,
+            "transfer": 8046,
+            "start": 2749,
+            "first": 3244,
+            "end": 3431,
+            "protocol": "http/1.1"
+          },
+          {
+            "asset": "public-quote-transport.DqU6IsOC.js",
+            "bytes": 12980,
+            "transfer": 13280,
+            "start": 2749,
+            "first": 3226,
+            "end": 3520,
+            "protocol": "http/1.1"
+          },
+          {
+            "asset": "ProductMedia.CIXB7nIK.js",
+            "bytes": 3531,
+            "transfer": 3831,
+            "start": 2749,
+            "first": 3588,
+            "end": 3671,
+            "protocol": "http/1.1"
+          },
+          {
+            "asset": "catalog-variant-state.CBqUd3m2.js",
+            "bytes": 262169,
+            "transfer": 262469,
+            "start": 2749,
+            "first": 3380,
+            "end": 10340,
+            "protocol": "http/1.1"
+          },
+          {
+            "asset": "useSession.DwTpJZCm.js",
+            "bytes": 384,
+            "transfer": 684,
+            "start": 2779,
+            "first": 4113,
+            "end": 4158,
+            "protocol": "http/1.1"
+          },
+          {
+            "asset": "session.BhUOLuWk.js",
+            "bytes": 2848,
+            "transfer": 3148,
+            "start": 2779,
+            "first": 4111,
+            "end": 4225,
+            "protocol": "http/1.1"
+          },
+          {
+            "asset": "api-envelope.v-HjK5jP.js",
+            "bytes": 9586,
+            "transfer": 9886,
+            "start": 2826,
+            "first": 4051,
+            "end": 4287,
+            "protocol": "http/1.1"
+          },
+          {
+            "asset": "numbered-catalog-state.DRBcgeOa.js",
+            "bytes": 3507,
+            "transfer": 3807,
+            "start": 2826,
+            "first": 4578,
+            "end": 4661,
+            "protocol": "http/1.1"
+          },
+          {
+            "asset": "product-detail.cdSeV7G8.js",
+            "bytes": 5911,
+            "transfer": 6211,
+            "start": 3522,
+            "first": 4654,
+            "end": 4772,
+            "protocol": "http/1.1"
+          },
+          {
+            "asset": "quote-draft.CRBhcLRK.js",
+            "bytes": 7227,
+            "transfer": 7527,
+            "start": 3522,
+            "first": 4752,
+            "end": 4895,
+            "protocol": "http/1.1"
+          },
+          {
+            "asset": "index.B12p2oPd.js",
+            "bytes": 3654,
+            "transfer": 3954,
+            "start": 4895,
+            "first": 5286,
+            "end": 5350,
+            "protocol": "http/1.1"
+          },
+          {
+            "asset": "CatalogQuoteConditions.zgsNwH7T.js",
+            "bytes": 258,
+            "transfer": 558,
+            "start": 10344,
+            "first": 10961,
+            "end": 11021,
+            "protocol": "http/1.1"
+          },
+          {
+            "asset": "Gallery.qldYsEaG.js",
+            "bytes": 4940,
+            "transfer": 5240,
+            "start": 10345,
+            "first": 10749,
+            "end": 10960,
+            "protocol": "http/1.1"
+          },
+          {
+            "asset": "index.V_KxlPMr.js",
+            "bytes": 919,
+            "transfer": 1219,
+            "start": 10345,
+            "first": 10852,
+            "end": 10969,
+            "protocol": "http/1.1"
+          }
+        ],
+        "quoteOpenedAndClosed": true,
+        "nonReadRequests": [],
+        "scriptTotalBytes": 643482
+      },
+      {
+        "html": {
+          "firstByte": 1148,
+          "done": 1783,
+          "bytes": 80975,
+          "protocol": "http/1.1"
+        },
+        "island": 10074,
+        "lcp": {
+          "ms": 3076,
+          "tag": "IMG"
+        },
+        "landing": "ProductLanding.DoDhP8sm.js",
+        "mainImage": true,
+        "scriptRows": [
+          {
+            "asset": "SiteHeader.astro_astro_type_script_index_0_lang.DZtO4EId.js",
+            "bytes": 4993,
+            "transfer": 5293,
+            "start": 1303,
+            "first": 1822,
+            "end": 1880,
+            "protocol": "http/1.1"
+          },
+          {
+            "asset": "AccountMenu.DQ49V37Y.js",
+            "bytes": 4076,
+            "transfer": 4376,
+            "start": 2346,
+            "first": 2662,
+            "end": 2750,
+            "protocol": "http/1.1"
+          },
+          {
+            "asset": "client.CR28Oxrx.js",
+            "bytes": 182291,
+            "transfer": 182591,
+            "start": 2346,
+            "first": 2631,
+            "end": 5157,
+            "protocol": "http/1.1"
+          },
+          {
+            "asset": "ProductLanding.DoDhP8sm.js",
+            "bytes": 1194,
+            "transfer": 1494,
+            "start": 2351,
+            "first": 2664,
+            "end": 2705,
+            "protocol": "http/1.1"
+          },
+          {
+            "asset": "AssistantWidget.DTFzLaKg.js",
+            "bytes": 16837,
+            "transfer": 17137,
+            "start": 2351,
+            "first": 2686,
+            "end": 2915,
+            "protocol": "http/1.1"
+          },
+          {
+            "asset": "catalog-taxonomy.BRLFIL4G.js",
+            "bytes": 2414,
+            "transfer": 2714,
+            "start": 2398,
+            "first": 3085,
+            "end": 3153,
+            "protocol": "http/1.1"
+          },
+          {
+            "asset": "alibaba-sync-workflow.CIKqAOa1.js",
+            "bytes": 105538,
+            "transfer": 105838,
+            "start": 2398,
+            "first": 3039,
+            "end": 4664,
+            "protocol": "http/1.1"
+          },
+          {
+            "asset": "jsx-runtime.u17CrQMm.js",
+            "bytes": 479,
+            "transfer": 779,
+            "start": 2706,
+            "first": 3080,
+            "end": 3103,
+            "protocol": "http/1.1"
+          },
+          {
+            "asset": "index.DP38BoPS.js",
+            "bytes": 7746,
+            "transfer": 8046,
+            "start": 2706,
+            "first": 3341,
+            "end": 3483,
+            "protocol": "http/1.1"
+          },
+          {
+            "asset": "public-quote-transport.DqU6IsOC.js",
+            "bytes": 12980,
+            "transfer": 13280,
+            "start": 2706,
+            "first": 3403,
+            "end": 3649,
+            "protocol": "http/1.1"
+          },
+          {
+            "asset": "ProductMedia.CIXB7nIK.js",
+            "bytes": 3531,
+            "transfer": 3831,
+            "start": 2706,
+            "first": 3706,
+            "end": 3783,
+            "protocol": "http/1.1"
+          },
+          {
+            "asset": "catalog-variant-state.CBqUd3m2.js",
+            "bytes": 262169,
+            "transfer": 262469,
+            "start": 2706,
+            "first": 3715,
+            "end": 9492,
+            "protocol": "http/1.1"
+          },
+          {
+            "asset": "session.BhUOLuWk.js",
+            "bytes": 2848,
+            "transfer": 3148,
+            "start": 2750,
+            "first": 3841,
+            "end": 3928,
+            "protocol": "http/1.1"
+          },
+          {
+            "asset": "useSession.DwTpJZCm.js",
+            "bytes": 384,
+            "transfer": 684,
+            "start": 2750,
+            "first": 4276,
+            "end": 4311,
+            "protocol": "http/1.1"
+          },
+          {
+            "asset": "api-envelope.v-HjK5jP.js",
+            "bytes": 9586,
+            "transfer": 9886,
+            "start": 3155,
+            "first": 4266,
+            "end": 4490,
+            "protocol": "http/1.1"
+          },
+          {
+            "asset": "numbered-catalog-state.DRBcgeOa.js",
+            "bytes": 3507,
+            "transfer": 3807,
+            "start": 3155,
+            "first": 4670,
+            "end": 4737,
+            "protocol": "http/1.1"
+          },
+          {
+            "asset": "product-detail.cdSeV7G8.js",
+            "bytes": 5911,
+            "transfer": 6211,
+            "start": 3650,
+            "first": 4900,
+            "end": 5037,
+            "protocol": "http/1.1"
+          },
+          {
+            "asset": "quote-draft.CRBhcLRK.js",
+            "bytes": 7227,
+            "transfer": 7527,
+            "start": 3651,
+            "first": 4906,
+            "end": 5075,
+            "protocol": "http/1.1"
+          },
+          {
+            "asset": "index.B12p2oPd.js",
+            "bytes": 3654,
+            "transfer": 3954,
+            "start": 5076,
+            "first": 5431,
+            "end": 5464,
+            "protocol": "http/1.1"
+          },
+          {
+            "asset": "Gallery.qldYsEaG.js",
+            "bytes": 4940,
+            "transfer": 5240,
+            "start": 9497,
+            "first": 9840,
+            "end": 9898,
+            "protocol": "http/1.1"
+          },
+          {
+            "asset": "index.V_KxlPMr.js",
+            "bytes": 919,
+            "transfer": 1219,
+            "start": 9497,
+            "first": 10001,
+            "end": 10026,
+            "protocol": "http/1.1"
+          },
+          {
+            "asset": "CatalogQuoteConditions.zgsNwH7T.js",
+            "bytes": 258,
+            "transfer": 558,
+            "start": 9497,
+            "first": 10039,
+            "end": 10046,
+            "protocol": "http/1.1"
+          }
+        ],
+        "quoteOpenedAndClosed": true,
+        "nonReadRequests": [],
+        "scriptTotalBytes": 643482
+      }
+    ]
+  },
+  "localSharedChunkAttribution": {
+    "file": "_astro/alibaba-sync-workflow.DqOvWzE3.js",
+    "chunkBytesAfterMinification": 105508,
+    "modules": [
+      {
+        "module": "zod/v3/types.js",
+        "renderedBytesBeforeMinification": 122025
+      },
+      {
+        "module": "packages/shared/src/collections.ts",
+        "renderedBytesBeforeMinification": 56036
+      },
+      {
+        "module": "packages/shared/src/catalog-taxonomy.ts",
+        "renderedBytesBeforeMinification": 5592
+      },
+      {
+        "module": "zod/v3/locales/en.js",
+        "renderedBytesBeforeMinification": 5471
+      },
+      {
+        "module": "packages/shared/src/catalog/alibaba-pricing-adapter.ts",
+        "renderedBytesBeforeMinification": 5051
+      },
+      {
+        "module": "zod/v3/ZodError.js",
+        "renderedBytesBeforeMinification": 4155
+      },
+      {
+        "module": "zod/v3/helpers/util.js",
+        "renderedBytesBeforeMinification": 4026
+      },
+      {
+        "module": "zod/v3/helpers/parseUtil.js",
+        "renderedBytesBeforeMinification": 3394
+      },
+      {
+        "module": "packages/shared/src/catalog-product.ts",
+        "renderedBytesBeforeMinification": 3363
+      },
+      {
+        "module": "packages/shared/src/catalog/offer-pricing.ts",
+        "renderedBytesBeforeMinification": 2961
+      },
+      {
+        "module": "packages/shared/src/catalog/supplier-review.ts",
+        "renderedBytesBeforeMinification": 2699
+      },
+      {
+        "module": "packages/shared/src/manual-catalog-pricing.ts",
+        "renderedBytesBeforeMinification": 2267
+      },
+      {
+        "module": "packages/shared/src/category-api.ts",
+        "renderedBytesBeforeMinification": 1897
+      },
+      {
+        "module": "packages/shared/src/catalog/resolve-pricing.ts",
+        "renderedBytesBeforeMinification": 1893
+      },
+      {
+        "module": "packages/shared/src/media.ts",
+        "renderedBytesBeforeMinification": 1734
+      },
+      {
+        "module": "packages/shared/src/alibaba-sync-workflow.ts",
+        "renderedBytesBeforeMinification": 877
+      },
+      {
+        "module": "lib/api-url.ts",
+        "renderedBytesBeforeMinification": 832
+      },
+      {
+        "module": "packages/shared/src/auth.ts",
+        "renderedBytesBeforeMinification": 317
+      },
+      {
+        "module": "zod/v3/helpers/errorUtil.js",
+        "renderedBytesBeforeMinification": 292
+      },
+      {
+        "module": "zod/v3/errors.js",
+        "renderedBytesBeforeMinification": 88
+      },
+      {
+        "module": "packages/shared/src/media-lifecycle.ts",
+        "renderedBytesBeforeMinification": 24
+      }
+    ]
+  },
+  "adminDefinitionIsolationTrial": {
+    "manualBuildSplitGraph": [
+      {
+        "page": "products/p-14185dbc-c03c-4f7a-ae46-0707766059b1",
+        "build": "shared-catalog-copy-baseline",
+        "scripts": 22,
+        "bytes": 643395,
+        "adminDefinitionChains": []
+      },
+      {
+        "page": "products/p-14185dbc-c03c-4f7a-ae46-0707766059b1",
+        "build": "admin-definition-split-trial",
+        "scripts": 24,
+        "bytes": 644060,
+        "adminDefinitionChains": [
+          [
+            "SiteHeader.astro_astro_type_script_index_0_lang.BipV6Ltl.js",
+            "admin-definitions-trial.BUL3_Jyj.js"
+          ]
+        ]
+      },
+      {
+        "page": "products/p-50633c37-434c-4374-a540-f071a00fc799",
+        "build": "shared-catalog-copy-baseline",
+        "scripts": 22,
+        "bytes": 643395,
+        "adminDefinitionChains": []
+      },
+      {
+        "page": "products/p-50633c37-434c-4374-a540-f071a00fc799",
+        "build": "admin-definition-split-trial",
+        "scripts": 24,
+        "bytes": 644060,
+        "adminDefinitionChains": [
+          [
+            "SiteHeader.astro_astro_type_script_index_0_lang.BipV6Ltl.js",
+            "admin-definitions-trial.BUL3_Jyj.js"
+          ]
+        ]
+      },
+      {
+        "page": "headphones",
+        "build": "shared-catalog-copy-baseline",
+        "scripts": 22,
+        "bytes": 407545,
+        "adminDefinitionChains": []
+      },
+      {
+        "page": "headphones",
+        "build": "admin-definition-split-trial",
+        "scripts": 24,
+        "bytes": 408481,
+        "adminDefinitionChains": [
+          ["CatalogFamilyPage.DrfpiZhB.js", "admin-definitions-trial.BUL3_Jyj.js"]
+        ]
+      },
+      {
+        "page": "admin",
+        "build": "shared-catalog-copy-baseline",
+        "scripts": 16,
+        "bytes": 775039,
+        "adminDefinitionChains": []
+      },
+      {
+        "page": "admin",
+        "build": "admin-definition-split-trial",
+        "scripts": 18,
+        "bytes": 775619,
+        "adminDefinitionChains": [
+          ["AdminApp.Di0A2J3R.js", "AdminApp.DMV6X0p-.js", "admin-definitions-trial.BUL3_Jyj.js"]
+        ]
+      }
+    ],
+    "narrowedSourceImportsGraph": [
+      {
+        "page": "products/p-14185dbc-c03c-4f7a-ae46-0707766059b1",
+        "build": "shared-catalog-copy-baseline",
+        "scripts": 22,
+        "bytes": 643395,
+        "adminModules": {
+          "alibaba-sync-workflow.DqOvWzE3.js": {
+            "parent": "SiteHeader.astro_astro_type_script_index_0_lang.CZttWFOw.js",
+            "bytes": 105508,
+            "markers": {
+              "alibabaSyncSchema": true,
+              "adminCollection": false
+            }
+          }
+        }
+      },
+      {
+        "page": "products/p-14185dbc-c03c-4f7a-ae46-0707766059b1",
+        "build": "storefront-import-trial",
+        "scripts": 25,
+        "bytes": 607186,
+        "adminModules": {}
+      },
+      {
+        "page": "products/p-50633c37-434c-4374-a540-f071a00fc799",
+        "build": "shared-catalog-copy-baseline",
+        "scripts": 22,
+        "bytes": 643395,
+        "adminModules": {
+          "alibaba-sync-workflow.DqOvWzE3.js": {
+            "parent": "SiteHeader.astro_astro_type_script_index_0_lang.CZttWFOw.js",
+            "bytes": 105508,
+            "markers": {
+              "alibabaSyncSchema": true,
+              "adminCollection": false
+            }
+          }
+        }
+      },
+      {
+        "page": "products/p-50633c37-434c-4374-a540-f071a00fc799",
+        "build": "storefront-import-trial",
+        "scripts": 25,
+        "bytes": 607186,
+        "adminModules": {}
+      },
+      {
+        "page": "headphones",
+        "build": "shared-catalog-copy-baseline",
+        "scripts": 22,
+        "bytes": 407545,
+        "adminModules": {
+          "alibaba-sync-workflow.DqOvWzE3.js": {
+            "parent": "CatalogFamilyPage.DFNE_lFk.js",
+            "bytes": 105508,
+            "markers": {
+              "alibabaSyncSchema": true,
+              "adminCollection": false
+            }
+          }
+        }
+      },
+      {
+        "page": "headphones",
+        "build": "storefront-import-trial",
+        "scripts": 25,
+        "bytes": 371458,
+        "adminModules": {}
+      },
+      {
+        "page": "admin",
+        "build": "shared-catalog-copy-baseline",
+        "scripts": 16,
+        "bytes": 775039,
+        "adminModules": {
+          "alibaba-sync-workflow.DqOvWzE3.js": {
+            "parent": "AdminApp.DNmLZaTc.js",
+            "bytes": 105508,
+            "markers": {
+              "alibabaSyncSchema": true,
+              "adminCollection": false
+            }
+          }
+        }
+      },
+      {
+        "page": "admin",
+        "build": "storefront-import-trial",
+        "scripts": 19,
+        "bytes": 775382,
+        "adminModules": {
+          "AdminApp.CDKpZ4D3.js": {
+            "parent": "AdminApp.DkWkUoYV.js",
+            "bytes": 466324,
+            "markers": {
+              "alibabaSyncSchema": true,
+              "adminCollection": false
+            }
+          }
+        }
+      }
+    ],
+    "narrowedSourceImportsBrowser": {
+      "browser": "157.0.8103.79",
+      "device": {
+        "viewport": {
+          "width": 412,
+          "height": 823
+        },
+        "deviceScaleFactor": 1.75,
+        "isMobile": true,
+        "hasTouch": true
+      },
+      "network": {
+        "offline": false,
+        "latency": 150,
+        "downloadThroughput": 200000,
+        "uploadThroughput": 93750,
+        "connectionType": "cellular4g"
+      },
+      "cpuRate": 4,
+      "browserSamples": [
+        {
+          "version": "base",
+          "path": "/products/p-14185dbc-c03c-4f7a-ae46-0707766059b1/",
+          "phase": "cold",
+          "hydrationMs": 15487,
+          "hasAlternatives": true,
+          "openButtonReady": true,
+          "quoteOpenMs": 71,
+          "heroSource": "/api/images/66baec6f6ac77ca10068b51364d57105",
+          "heroStartMs": 483,
+          "heroCompleteMs": 1135,
+          "htmlBytes": 78823,
+          "lcp": {
+            "ms": 1228,
+            "tag": "IMG"
+          },
+          "scriptRequests": 22,
+          "scriptTransferBytes": 649995
+        },
+        {
+          "version": "candidate",
+          "path": "/products/p-14185dbc-c03c-4f7a-ae46-0707766059b1/",
+          "phase": "cold",
+          "hydrationMs": 18977,
+          "hasAlternatives": true,
+          "openButtonReady": true,
+          "quoteOpenMs": 72,
+          "heroSource": "/api/images/66baec6f6ac77ca10068b51364d57105",
+          "heroStartMs": 484,
+          "heroCompleteMs": 1137,
+          "htmlBytes": 78823,
+          "lcp": {
+            "ms": 1184,
+            "tag": "IMG"
+          },
+          "scriptRequests": 25,
+          "scriptTransferBytes": 614686
+        },
+        {
+          "version": "candidate",
+          "path": "/products/p-14185dbc-c03c-4f7a-ae46-0707766059b1/",
+          "phase": "cold",
+          "hydrationMs": 19268,
+          "hasAlternatives": true,
+          "openButtonReady": true,
+          "quoteOpenMs": 72,
+          "heroSource": "/api/images/66baec6f6ac77ca10068b51364d57105",
+          "heroStartMs": 485,
+          "heroCompleteMs": 1137,
+          "htmlBytes": 78823,
+          "lcp": {
+            "ms": 1176,
+            "tag": "IMG"
+          },
+          "scriptRequests": 25,
+          "scriptTransferBytes": 614686
+        },
+        {
+          "version": "base",
+          "path": "/products/p-14185dbc-c03c-4f7a-ae46-0707766059b1/",
+          "phase": "cold",
+          "hydrationMs": 19119,
+          "hasAlternatives": true,
+          "openButtonReady": true,
+          "quoteOpenMs": 74,
+          "heroSource": "/api/images/66baec6f6ac77ca10068b51364d57105",
+          "heroStartMs": 491,
+          "heroCompleteMs": 1136,
+          "htmlBytes": 78823,
+          "lcp": {
+            "ms": 1176,
+            "tag": "IMG"
+          },
+          "scriptRequests": 22,
+          "scriptTransferBytes": 649995
+        },
+        {
+          "version": "base",
+          "path": "/products/p-14185dbc-c03c-4f7a-ae46-0707766059b1/",
+          "phase": "cold",
+          "hydrationMs": 19101,
+          "hasAlternatives": true,
+          "openButtonReady": true,
+          "quoteOpenMs": 74,
+          "heroSource": "/api/images/66baec6f6ac77ca10068b51364d57105",
+          "heroStartMs": 476,
+          "heroCompleteMs": 1129,
+          "htmlBytes": 78823,
+          "lcp": {
+            "ms": 1172,
+            "tag": "IMG"
+          },
+          "scriptRequests": 22,
+          "scriptTransferBytes": 649995
+        },
+        {
+          "version": "candidate",
+          "path": "/products/p-14185dbc-c03c-4f7a-ae46-0707766059b1/",
+          "phase": "cold",
+          "hydrationMs": 18986,
+          "hasAlternatives": true,
+          "openButtonReady": true,
+          "quoteOpenMs": 71,
+          "heroSource": "/api/images/66baec6f6ac77ca10068b51364d57105",
+          "heroStartMs": 483,
+          "heroCompleteMs": 1137,
+          "htmlBytes": 78823,
+          "lcp": {
+            "ms": 1180,
+            "tag": "IMG"
+          },
+          "scriptRequests": 25,
+          "scriptTransferBytes": 614686
+        }
+      ],
+      "errors": []
+    },
+    "decision": "Kept the deployed program. Manual chunking retained admin definitions on the public graph. Narrowed imports removed them and reduced transfer bytes, but added requests and did not materially improve picture paint or interactive readiness in this lab."
+  }
+}

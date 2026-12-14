@@ -45,6 +45,8 @@ export function HeadphonesProductCard({
     >
       <div className="relative aspect-square overflow-hidden bg-white">
         <ProductMedia
+          imagePresentation={product.imagePresentation}
+          sizes="(min-width: 1280px) 280px, (min-width: 1024px) calc(33vw - 52px), (min-width: 640px) calc(50vw - 56px), calc(100vw - 80px)"
           sources={product.images ?? []}
           alt={product.name}
           unavailableLabel={imageUnavailableLabel}
@@ -63,11 +65,9 @@ export function HeadphonesProductCard({
             {product.modName}
           </p>
         )}
-        {product.description && (
-          <p className="mt-2 line-clamp-2 text-sm leading-relaxed text-ink-soft">
-            {product.description}
-          </p>
-        )}
+        {/* A-1: list cards carry identity, image, price and MOQ only. The description
+            (which may hold Alibaba boilerplate or promo wording) lives on the detail
+            page, so no marketing copy leaks into catalog lists. */}
 
         <div className="mt-auto pt-4">
           <div className="flex items-center justify-between text-xs text-ink-muted">

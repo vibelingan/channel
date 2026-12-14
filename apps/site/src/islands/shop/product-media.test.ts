@@ -12,6 +12,7 @@ import {
 } from './Gallery.tsx';
 import { detailScrollBehavior } from './HeadphonesPage.tsx';
 import {
+  CatalogHeroImageApiOrigin,
   ProductMedia,
   createProductMediaState,
   productMediaImageKey,
@@ -24,6 +25,127 @@ const SOURCES = [
   'https://media.example.test/two.jpg',
   'https://media.example.test/three.jpg',
 ] as const;
+
+test('initial product HTML shows the photos and waits to enable their controls', () => {
+  const html = renderToStaticMarkup(
+    createElement(Gallery, { images: SOURCES, alt: 'Product photo', layout: 'detail' }),
+  );
+  const thumbnails = [...html.matchAll(/<button\b[^>]*data-gallery-thumbnail="\d+"[^>]*>/g)];
+  assert.equal(thumbnails.length, SOURCES.length);
+  assert.ok(thumbnails.every(([button]) => /\sdisabled=""/.test(button)));
+  assert.match(html, /id="gallery-thumbnails"[^>]*aria-busy="true"/);
+  assert.match(html, /alt="Product photo"/);
+});
+
+test('responsive SSR preserves photo identity and alt and uses actual widths and thumbnail slot sizes', () => {
+  const source = '/api/images/ready';
+  const mediumOnly = '/api/images/medium-only';
+  const imagePresentation = {
+    [source]: [
+      { url: `${source}?w=160`, width: 160, height: 100 },
+      { url: `${source}?w=640`, width: 640, height: 400 },
+      { url: `${source}?w=1280`, width: 800, height: 500 },
+    ],
+    [mediumOnly]: [{ url: `${mediumOnly}?w=640`, width: 640, height: 400 }],
+  };
+  const html = renderToStaticMarkup(
+    createElement(Gallery, {
+      images: [source, mediumOnly, '/api/images/other'],
+      alt: 'Human caption',
+      layout: 'detail',
+      imagePresentation,
+    }),
+  );
+  assert.match(html, /src="\/api\/images\/ready"/);
+  assert.match(html, /alt="Human caption"/);
+  assert.match(html, /srcSet="[^"]*\?w=160 160w[^\"]*\?w=640 640w[^\"]*\?w=1280 800w"/);
+  assert.equal(html.includes('1280w'), false, 'A maximum request is not the actual pixel width');
+  assert.match(html, /sizes="80px"/);
+  const thumbnails = [
+    ...html.matchAll(/<button[^>]*data-gallery-thumbnail="\d+"[\s\S]*?<\/button>/g),
+  ];
+  assert.equal(thumbnails.length, 3);
+  assert.match(thumbnails[0]?.[0] ?? '', /loading="lazy" fetchPriority="auto"/);
+  assert.match(thumbnails[1]?.[0] ?? '', /loading="lazy" fetchPriority="low"/);
+  assert.match(thumbnails[2]?.[0] ?? '', /loading="lazy" fetchPriority="low"/);
+  const fallback = renderToStaticMarkup(
+    createElement(ProductMedia, {
+      sources: ['/api/images/other'],
+      alt: 'Other photo',
+      imagePresentation,
+    }),
+  );
+  assert.equal(
+    fallback.includes('srcSet='),
+    false,
+    'A different fallback never inherits the old photo candidates',
+  );
+});
+
+test('the approved storefront renders the main photo at its own origin and keeps other images unchanged', () => {
+  const origin = 'https://public-api.example.test';
+  const source = `${origin}/api/images/current`;
+  const imagePresentation = {
+    [source]: [{ url: `${source}?w=640`, width: 640, height: 480 }],
+  };
+  const media = (url: string, primary = true) =>
+    createElement(ProductMedia, {
+      sources: [url],
+      alt: 'Headphones',
+      preferSiteImage: primary,
+      ...(primary ? { loading: 'eager', fetchPriority: 'high' } : {}),
+      imagePresentation,
+    });
+  const render = (url: string, primary?: boolean) =>
+    renderToStaticMarkup(
+      createElement(CatalogHeroImageApiOrigin.Provider, { value: origin }, media(url, primary)),
+    );
+  assert.match(render(source), /src="\/api\/images\/current"/);
+  assert.match(render(source), /srcSet="\/api\/images\/current\?w=640 640w"/);
+  assert.match(render(source), /imageSrcSet="\/api\/images\/current\?w=640 640w"/);
+  assert.match(render(source, false), /https:\/\/public-api\.example\.test\/api\/images\/current/);
+  assert.match(render(SOURCES[0]), /https:\/\/media\.example\.test\/one\.jpg/);
+  assert.match(
+    render(`${origin}/api/admin/images/current`),
+    /https:\/\/public-api\.example\.test\/api\/admin/,
+  );
+  assert.match(
+    renderToStaticMarkup(media(source)),
+    /https:\/\/public-api\.example\.test\/api\/images\/current/,
+  );
+  const standalone = renderToStaticMarkup(
+    createElement(ProductMedia, {
+      sources: [source],
+      alt: 'Headphones category hero',
+      siteImageApiOrigin: origin,
+      preferSiteImage: true,
+      loading: 'eager',
+    }),
+  );
+  assert.match(standalone, /src="\/api\/images\/current"/);
+  assert.match(standalone, /alt="Headphones category hero"/);
+});
+
+test('a legacy photo shown as both the first main image and a thumbnail uses one URL', () => {
+  const api = 'https://public-api.example.test';
+  const first = `${api}/api/images/first`;
+  const other = `${api}/api/images/other`;
+  const html = renderToStaticMarkup(
+    createElement(
+      CatalogHeroImageApiOrigin.Provider,
+      { value: api },
+      createElement(Gallery, {
+        images: [first, other],
+        alt: 'Headphones',
+        layout: 'detail',
+        mainImagePriority: 'high',
+      }),
+    ),
+  );
+  assert.equal((html.match(/<img[^>]+src="\/api\/images\/first"/g) ?? []).length, 2);
+  assert(!html.includes(`src="${first}"`));
+  assert(html.includes(`src="${other}"`));
+});
 
 test('supplier gallery requests never send the admin preview URL as a referrer', () => {
   const html = renderToStaticMarkup(

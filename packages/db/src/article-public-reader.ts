@@ -1,17 +1,24 @@
 import { createHash } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
+import { firstArticleContentBlock } from '@vibelingan-channel/articles';
 import { ArticleMediaRecordSchema, articleIdentity } from '@vibelingan-channel/articles/media';
 import {
   ArticleListSchema,
+  type ArticleRenderTimings,
   type ArticleRenderWebV1,
+  type ArticleRenderWebV2,
   ArticleSummarySchema,
   type PublicArticles,
 } from '@vibelingan-channel/articles/public-read';
 import { articleMediaPath, parsePublishedArticle } from '@vibelingan-channel/articles/publication';
 import type { ArticleStore } from '@vibelingan-channel/articles/transaction-store';
 import {
+  articleMobileMediaPath,
+  articleMobileWidth,
+  articleWebMediaPath,
   assertArticleWebMediaSource,
   buildArticleWebPresentation,
+  publicArticleMediaFile,
 } from '@vibelingan-channel/articles/web-media';
 import { z } from 'zod';
 import {
@@ -19,7 +26,11 @@ import {
   articleListFilter,
   articleTransaction,
 } from './article-repository.ts';
-import { readArticleWebMedia } from './article-web-media.ts';
+import { readArticleResponsiveMedia, readArticleWebMedia } from './article-web-media.ts';
+
+const webByteLimit = 256 * 1024;
+const webByteEntries = 16;
+const webByteLifetimeMs = 60_000;
 
 async function row(store: ArticleStore, collection: string, id: string) {
   const raw = await store.read(collection, id);
@@ -28,11 +39,21 @@ async function row(store: ArticleStore, collection: string, id: string) {
   if (_id !== id) throw Error('Public article record identity mismatch');
   return value;
 }
-async function accepted(store: ArticleStore, id: string) {
+async function accepted(
+  store: ArticleStore,
+  id: string,
+  timings?: Pick<ArticleRenderTimings, 'publicationReadMs' | 'publicationValidationMs'>,
+) {
+  const started = timings ? performance.now() : 0;
   const value = await row(store, 'articleAccepted', id);
   if (!value || value.publication === null) return null;
+  const readAt = timings ? performance.now() : 0;
   const article = parsePublishedArticle(value.publication);
   if (article.articleId !== id) throw Error('Public article identity mismatch');
+  if (timings) {
+    timings.publicationReadMs = readAt - started;
+    timings.publicationValidationMs = performance.now() - readAt;
+  }
   return article;
 }
 export function createCloudBasePublicArticles(
@@ -40,16 +61,28 @@ export function createCloudBasePublicArticles(
   storage: {
     getObjectAsBase64(
       fileId: string,
-      options: { maxBytes: number; timeoutMs: number },
-    ): Promise<{ body: string }>;
+      options: { maxBytes: number; timeoutMs: number; measure?: boolean },
+    ): Promise<{ body: string; timings?: { lookupMs: number; downloadMs: number } }>;
   },
 ): PublicArticles {
   const transaction = articleTransaction(db);
+  // Hold only verified, immutable bytes for this function instance. Authorization stays live.
+  const webBytes = new Map<string, { body: string; expiresAt: number; storageFileId: string }>();
   const validSlug = (slug: string) => /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(slug) && slug.length <= 200;
-  async function bySlug(store: ArticleStore, slug: string) {
+  async function bySlug(
+    store: ArticleStore,
+    slug: string,
+    timings?: Omit<ArticleRenderTimings, 'totalMs' | 'webMediaMs'>,
+  ) {
+    const slugStarted = performance.now();
     const owner = await row(store, 'articleSlugs', slug);
     if (!owner) return null;
-    const article = await accepted(store, articleIdentity.parse(owner.articleId));
+    const publicationStarted = performance.now();
+    const article = await accepted(store, articleIdentity.parse(owner.articleId), timings);
+    if (timings) {
+      timings.slugMs = publicationStarted - slugStarted;
+      timings.publicationMs = performance.now() - publicationStarted;
+    }
     if (article && article.content.slug !== slug) throw Error('Public article URL mismatch');
     return article;
   }
@@ -86,17 +119,23 @@ export function createCloudBasePublicArticles(
           storage: image.storage,
         },
       };
-      if (file.startsWith('web-v1-')) {
-        const sidecar = await readArticleWebMedia(store, image.articleId);
-        const presentation = buildArticleWebPresentation(article, sidecar);
-        const descriptor = Object.hasOwn(presentation.media, id)
-          ? presentation.media[id]
-          : undefined;
-        if (!descriptor || descriptor.url !== `/media/articles/${id}/${file}`) return null;
-        const registered =
-          sidecar && Object.hasOwn(sidecar.media, id) ? sidecar.media[id] : undefined;
-        if (!registered) return null;
-        const ready = assertArticleWebMediaSource(registered, image);
+      if (file.startsWith('web-v')) {
+        const mobile = file.startsWith('web-v2-');
+        const record = mobile ? await readArticleResponsiveMedia(store, image.articleId) : null;
+        const sidecar = mobile
+          ? (record?.desktop ?? null)
+          : await readArticleWebMedia(store, image.articleId);
+        const registered = mobile ? record?.mobile : sidecar?.media;
+        if (!registered || !Object.hasOwn(registered, id)) return null;
+        if (!mobile) {
+          const presentation = buildArticleWebPresentation(article, sidecar);
+          if (!Object.hasOwn(presentation.media, id)) return null;
+        }
+        const ready = assertArticleWebMediaSource(registered[id], image);
+        const expected = mobile
+          ? articleMobileMediaPath(id, ready.web.checksumSha256)
+          : articleWebMediaPath(id, ready.web.checksumSha256);
+        if (expected !== `/media/articles/${id}/${file}`) return null;
         return {
           storageFileId: ready.web.storageFileId,
           byteSize: ready.web.byteSize,
@@ -120,18 +159,58 @@ export function createCloudBasePublicArticles(
       if (!validSlug(slug)) return null;
       return transaction((store) => bySlug(store, slug));
     },
-    getRender: async (slug): Promise<ArticleRenderWebV1 | null> => {
+    getRender: async (
+      slug,
+      onTiming,
+      responsive,
+    ): Promise<ArticleRenderWebV1 | ArticleRenderWebV2 | null> => {
       if (!validSlug(slug)) return null;
-      return transaction(async (store) => {
-        const article = await bySlug(store, slug);
+      const started = performance.now();
+      const result = await transaction(async (store) => {
+        const timings: Omit<ArticleRenderTimings, 'totalMs'> = { slugMs: 0, publicationMs: 0 };
+        const article = await bySlug(store, slug, timings);
         if (!article) return null;
-        const sidecar = await readArticleWebMedia(store, article.articleId);
-        return {
+        const ids = Object.keys(article.media);
+        const mediaStarted = performance.now();
+        const front =
+          responsive && ids.length ? firstArticleContentBlock(article.content.body) : null;
+        if (front?.type === 'articleImage') {
+          // A failed optional registration must not take down an otherwise readable article.
+          // Requests for the actual small bytes still fail closed in mediaReference.
+          const record = await readArticleResponsiveMedia(store, article.articleId).catch(
+            () => null,
+          );
+          const id = front.attrs.mediaId;
+          const mobile = record && Object.hasOwn(record.mobile, id) ? record.mobile[id] : undefined;
+          if (record && mobile && ids.every((id) => Object.hasOwn(record.desktop.media, id))) {
+            const value: ArticleRenderWebV2 = {
+              schemaVersion: 2,
+              article,
+              presentation: buildArticleWebPresentation(article, record.desktop),
+              mobile: {
+                mediaId: id,
+                sourceSha256: mobile.source.checksumSha256,
+                width: articleMobileWidth,
+                url: articleMobileMediaPath(id, mobile.web.checksumSha256),
+                sha256: mobile.web.checksumSha256,
+              },
+            };
+            timings.webMediaMs = performance.now() - mediaStarted;
+            return { value, timings };
+          }
+        }
+        const sidecar = ids.length ? await readArticleWebMedia(store, article.articleId) : null;
+        if (ids.length) timings.webMediaMs = performance.now() - mediaStarted;
+        const value: ArticleRenderWebV1 = {
           schemaVersion: 1,
           article,
           presentation: buildArticleWebPresentation(article, sidecar),
         };
+        return { value, timings };
       });
+      if (!result) return null;
+      onTiming?.({ ...result.timings, totalMs: performance.now() - started });
+      return result.value;
     },
     list: async (after, intent) => {
       if (after !== undefined) articleIdentity.parse(after);
@@ -184,18 +263,32 @@ export function createCloudBasePublicArticles(
         next: all.length > 12 ? articles.at(-1)?.articleId : null,
       });
     },
-    media: async (id, file) => {
-      if (
-        !articleIdentity.safeParse(id).success ||
-        !/^(?:[a-f0-9]{64}\.(?:jpg|png|webp)|web-v1-[a-f0-9]{64}\.webp)$/.test(file)
-      )
-        return null;
+    media: async (id, file, options) => {
+      if (!articleIdentity.safeParse(id).success || !publicArticleMediaFile.test(file)) return null;
+      const started = performance.now();
+      const key = file.startsWith('web-v') ? `${id}/${file}` : null;
+      const candidate = key === null ? undefined : webBytes.get(key);
+      // Read any in-memory candidate before checking the current public reference.
       const ref = await mediaReference(id, file);
+      const referenceMs = performance.now() - started;
       if (!ref) return null;
-      const result = await storage.getObjectAsBase64(ref.storageFileId, {
-        maxBytes: ref.byteSize,
-        timeoutMs: 10_000,
-      });
+      const cached =
+        candidate &&
+        candidate.expiresAt > Date.now() &&
+        candidate.storageFileId === ref.storageFileId &&
+        ref.byteSize <= webByteLimit
+          ? candidate
+          : undefined;
+      const storageStarted = performance.now();
+      const result = cached
+        ? { body: cached.body }
+        : await storage.getObjectAsBase64(ref.storageFileId, {
+            maxBytes: ref.byteSize,
+            timeoutMs: 10_000,
+            ...(options?.measure ? { measure: true } : {}),
+          });
+      const storageMs = cached ? 0 : performance.now() - storageStarted;
+      const validationStarted = performance.now();
       const bytes = Buffer.from(result.body, 'base64');
       if (
         bytes.toString('base64') !== result.body ||
@@ -203,10 +296,47 @@ export function createCloudBasePublicArticles(
         createHash('sha256').update(bytes).digest('hex') !== ref.sha256
       )
         throw Error('Public article image bytes mismatch');
-      // A withdrawal while storage was reading must not release private bytes.
-      const current = await mediaReference(id, file);
-      if (!current || !isDeepStrictEqual(current.authorization, ref.authorization)) return null;
-      return { body: result.body, mimeType: ref.mimeType };
+      const validationMs = performance.now() - validationStarted;
+      let referenceAfterMs = referenceMs;
+      if (!cached) {
+        // Recheck after the storage network request, which can overlap a withdrawal.
+        const referenceAfterStarted = performance.now();
+        const current = await mediaReference(id, file);
+        if (!current || !isDeepStrictEqual(current.authorization, ref.authorization)) return null;
+        referenceAfterMs = performance.now() - referenceAfterStarted;
+        if (key !== null && ref.byteSize <= webByteLimit) {
+          if (!webBytes.has(key) && webBytes.size === webByteEntries) {
+            const oldest = webBytes.keys().next();
+            if (!oldest.done) webBytes.delete(oldest.value);
+          }
+          webBytes.set(key, {
+            body: result.body,
+            expiresAt: Date.now() + webByteLifetimeMs,
+            storageFileId: ref.storageFileId,
+          });
+        }
+      }
+      return {
+        body: result.body,
+        mimeType: ref.mimeType,
+        ...(options?.measure
+          ? {
+              timings: {
+                referenceBeforeMs: cached ? 0 : referenceMs,
+                storageMs,
+                validationMs,
+                referenceAfterMs,
+                totalMs: performance.now() - started,
+                ...(result.timings
+                  ? {
+                      lookupMs: result.timings.lookupMs,
+                      downloadMs: result.timings.downloadMs,
+                    }
+                  : {}),
+              },
+            }
+          : {}),
+      };
     },
   };
 }

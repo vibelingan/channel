@@ -1,5 +1,9 @@
 import { ArticleIntentSchema } from '@vibelingan-channel/articles';
-import type { PublicArticles } from '@vibelingan-channel/articles/public-read';
+import type {
+  ArticleMediaTimings,
+  ArticleRenderTimings,
+  PublicArticles,
+} from '@vibelingan-channel/articles/public-read';
 import {
   type ApiResult,
   err,
@@ -13,6 +17,8 @@ import { handleQuoteEvent } from './catalog-quote-http.ts';
 import { getPublicCatalogTaxonomy } from './catalog-taxonomy.ts';
 import {
   type BinaryResult,
+  type CatalogImageTimings,
+  type CatalogListTimings,
   type CatalogQuery,
   type PublicApiConfig,
   getCatalogImage,
@@ -38,6 +44,55 @@ export interface HttpResponse {
   headers: Record<string, string>;
   body: string;
   isBase64Encoded: boolean;
+}
+
+/** Only fixed numeric stages of a successful public read belong in the response. */
+function fixedTimingHeaders<T extends object>(
+  timings: T | undefined,
+  fields: Readonly<Record<string, keyof T>>,
+): Record<string, string> {
+  if (!timings) return {};
+  const entries = Object.entries(fields).flatMap(([name, field]) => {
+    const value = timings[field];
+    return typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= 120_000
+      ? [`${name};dur=${value.toFixed(1)}`]
+      : [];
+  });
+  return entries.length ? { 'Server-Timing': entries.join(', ') } : {};
+}
+
+function articleMediaTimingHeaders(timings?: ArticleMediaTimings): Record<string, string> {
+  return fixedTimingHeaders(timings, {
+    'am-ref1': 'referenceBeforeMs',
+    'am-storage': 'storageMs',
+    'am-url': 'lookupMs',
+    'am-download': 'downloadMs',
+    'am-check': 'validationMs',
+    'am-ref2': 'referenceAfterMs',
+    'am-total': 'totalMs',
+  });
+}
+
+function catalogImageTimingHeaders(timings?: CatalogImageTimings): Record<string, string> {
+  return fixedTimingHeaders(timings, {
+    'ci-record': 'recordMs',
+    'ci-reference': 'referenceMs',
+    'ci-storage': 'storageMs',
+    'ci-url': 'lookupMs',
+    'ci-download': 'downloadMs',
+    'ci-check': 'validationMs',
+    'ci-total': 'totalMs',
+  });
+}
+
+function catalogListTimingHeaders(timings?: CatalogListTimings): Record<string, string> {
+  return fixedTimingHeaders(timings, {
+    'cl-list': 'listMs',
+    'cl-variants': 'variantsMs',
+    'cl-availability': 'availabilityMs',
+    'cl-images': 'imagesMs',
+    'cl-total': 'totalMs',
+  });
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -185,7 +240,10 @@ function binaryResponse(
 ): HttpResponse {
   return {
     statusCode: 200,
-    headers: responseHeaders(event, config, result.headers),
+    headers: responseHeaders(event, config, {
+      ...result.headers,
+      ...catalogImageTimingHeaders(result.timings),
+    }),
     body: result.body,
     isBase64Encoded: true,
   };
@@ -220,7 +278,16 @@ function queryParams(event: Record<string, unknown>, url: URL): URLSearchParams 
   const raw = new URLSearchParams(
     typeof event.rawQueryString === 'string' ? event.rawQueryString : '',
   );
-  for (const key of ['family', 'productFamily', 'subcategoryIds', 'category', 'intent', 'after']) {
+  for (const key of [
+    'family',
+    'productFamily',
+    'subcategoryIds',
+    'category',
+    'w',
+    'media',
+    'intent',
+    'after',
+  ]) {
     const sources = [url.searchParams.getAll(key), raw.getAll(key)];
     for (const source of [event.queryStringParameters, event.multiValueQueryStringParameters]) {
       if (!isRecord(source) || !hasKey(source, key)) continue;
@@ -308,8 +375,9 @@ function apiSegments(path: string): string[] {
 
 async function routeGet(
   event: Record<string, unknown>,
-  config: PublicHttpConfig,
+  initialConfig: PublicHttpConfig,
 ): Promise<HttpResponse> {
+  let config = initialConfig;
   const rawPath = requestPath(event);
   const originalRawPath = typeof event.rawPath === 'string' ? event.rawPath : rawPath;
   if (pathHasUnsafeEncodedSegment(originalRawPath)) {
@@ -358,7 +426,13 @@ async function routeGet(
       }
       if (segments.length === 3 && segments[1] === 'slug') {
         const views = params.getAll('view');
-        if (views.length > 1 || (views.length === 1 && views[0] !== 'render-web-v1'))
+        const responsive = params.getAll('responsive');
+        if (
+          views.length > 1 ||
+          (views.length === 1 && views[0] !== 'render-web-v1') ||
+          (responsive.length > 0 &&
+            (views.length !== 1 || responsive.length !== 1 || responsive[0] !== '1'))
+        )
           return jsonResponse(
             event,
             config,
@@ -367,25 +441,50 @@ async function routeGet(
             headers,
           );
         const slug = decodeSegment(segments[2] ?? '');
+        let timings: ArticleRenderTimings | undefined;
         const article = views.length
-          ? await config.articles.getRender(slug)
+          ? await config.articles.getRender(
+              slug,
+              (measured) => {
+                timings = measured;
+              },
+              responsive.length === 1,
+            )
           : await config.articles.get(slug);
         return jsonResponse(
           event,
           config,
           article ? ok(article) : err('NOT_FOUND', 'Article not found'),
           article ? 200 : 404,
-          headers,
+          article
+            ? {
+                ...headers,
+                ...fixedTimingHeaders<ArticleRenderTimings>(timings, {
+                  'ar-url': 'slugMs',
+                  'ar-publication': 'publicationMs',
+                  'ar-pub-read': 'publicationReadMs',
+                  'ar-pub-check': 'publicationValidationMs',
+                  'ar-web-media': 'webMediaMs',
+                  'ar-total': 'totalMs',
+                }),
+              }
+            : headers,
         );
       }
       if (segments.length === 4 && segments[1] === 'media') {
-        const media = await config.articles.media(segments[2] ?? '', segments[3] ?? '');
+        const media = await config.articles.media(segments[2] ?? '', segments[3] ?? '', {
+          measure: true,
+        });
         return media
           ? binaryResponse(event, config, {
               ok: true,
               isBase64Encoded: true,
               body: media.body,
-              headers: { ...headers, 'Content-Type': media.mimeType },
+              headers: {
+                ...headers,
+                'Content-Type': media.mimeType,
+                ...articleMediaTimingHeaders(media.timings),
+              },
             })
           : jsonResponse(event, config, err('NOT_FOUND', 'Image not found'), 404, headers);
       }
@@ -418,6 +517,18 @@ async function routeGet(
   }
 
   const collection = segments[0] ? parseCatalogName(segments[0]) : null;
+  if (collection === 'products') {
+    if (
+      params.getAll('media').length > 1 ||
+      (params.has('media') && params.get('media') !== 'responsive-v1')
+    )
+      return jsonResponse(
+        event,
+        config,
+        err('VALIDATION_ERROR', 'Invalid image presentation mode'),
+      );
+    config = { ...config, imagePresentation: params.get('media') === 'responsive-v1' };
+  }
   if (
     segments[0] === 'products' &&
     segments[1] !== 'slug' &&
@@ -453,6 +564,7 @@ async function routeGet(
         ['sections', 'sections-media'].includes(params.get('view') ?? ''),
         params.get('view') === 'sections-media',
         params.get('pagination') === 'byte-budget-v1',
+        config.imagePresentation === true,
       ),
       undefined,
       { ...CATALOG_CACHE_HEADERS, 'Cache-Control': 'no-store' },
@@ -462,13 +574,12 @@ async function routeGet(
     const query = parseCatalogQuery(params);
     if ('ok' in query) return jsonResponse(event, config, query);
     const viewer = await resolveCatalogViewer(headerValue(event.headers, 'authorization'), config);
-    return jsonResponse(
-      event,
-      config,
-      await listCatalog(collection, query, config, viewer),
-      undefined,
-      CATALOG_CACHE_HEADERS,
-    );
+    const timings: CatalogListTimings | undefined = collection === 'products' ? {} : undefined;
+    const result = await listCatalog(collection, query, config, viewer, timings);
+    return jsonResponse(event, config, result, undefined, {
+      ...CATALOG_CACHE_HEADERS,
+      ...catalogListTimingHeaders(result.ok ? timings : undefined),
+    });
   }
 
   if (segments[0] === 'products' && segments[1] === 'slug' && segments.length === 3) {
@@ -494,7 +605,20 @@ async function routeGet(
   }
 
   if (segments[0] === 'images' && segments.length === 2) {
-    const result = await getCatalogImage(decodeSegment(segments[1] ?? ''));
+    const widths = params.getAll('w');
+    if (
+      widths.length > 1 ||
+      (widths.length === 1 && !['160', '640', '1280'].includes(widths[0] ?? ''))
+    )
+      return jsonResponse(
+        event,
+        config,
+        err('VALIDATION_ERROR', 'Unsupported or repeated image width'),
+      );
+    const width = widths.length === 0 ? undefined : (Number(widths[0]) as 160 | 640 | 1280);
+    const result = await getCatalogImage(decodeSegment(segments[1] ?? ''), width, {
+      measure: true,
+    });
     return result.ok && 'isBase64Encoded' in result
       ? binaryResponse(event, config, result)
       : !result.ok && result.error.code === 'INTERNAL_ERROR'

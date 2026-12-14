@@ -8,6 +8,7 @@ export async function submitBlogServer({
   save,
   operation = 'create',
   archiveBefore,
+  prepareUpdate,
 }) {
   const serverName = 'blog-pages';
   const siteOrigin = 'https://supplychainsai.com';
@@ -36,6 +37,12 @@ export async function submitBlogServer({
       if (!exists) throw Error('The existing Blog service is required for an update');
       const detail = await client.call('queryCloudRun', { action: 'detail', serverName });
       record.before = blogServerRecoveryInput(detail.data);
+      if (prepareUpdate) {
+        const prepared = await prepareUpdate();
+        if (!isAbsolute(prepared.directory)) throw Error('Invalid Blog deployment directory');
+        directory = prepared.directory;
+        record.assetTransition = { phase: prepared.phase, missingAssets: prepared.missingAssets };
+      }
       record.operation = operation;
       record.status = 'recovery-input-saved';
       await save();
@@ -54,7 +61,7 @@ export async function submitBlogServer({
     // One submission. A timeout does not authorize repeating a possibly started deployment.
     record.status = 'submitting';
     await save();
-    const started = await client.call('manageCloudRun', {
+    const deployment = {
       action: 'deploy',
       serverName,
       serverType: 'container',
@@ -79,7 +86,9 @@ export async function submitBlogServer({
             },
           }
         : {}),
-    });
+    };
+    // The package upload precedes Tencent's registration and shares the request deadline.
+    const started = await client.call('manageCloudRun', deployment, { timeoutMs: 360_000 });
     if (started.success !== true) throw Error('The cloud submission has no successful receipt');
     record.status = 'submitted';
     record.submission = {

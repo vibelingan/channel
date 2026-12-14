@@ -6,7 +6,10 @@ import {
 } from '@vibelingan-channel/articles';
 import type { ArticlePageData } from '@vibelingan-channel/articles/build';
 import type { ArticleSummary } from '@vibelingan-channel/articles/public-read';
-import type { ArticleWebPresentation } from '@vibelingan-channel/articles/web-media';
+import type {
+  ArticleMobileWebPresentation,
+  ArticleWebPresentation,
+} from '@vibelingan-channel/articles/web-media';
 import PageHero from '../components/PageHero.astro';
 import SiteFooter from '../components/SiteFooter.astro';
 import SiteHeader from '../components/SiteHeader.astro';
@@ -20,6 +23,7 @@ import {
   articleSummary,
   blogCopy,
   blogPage,
+  blogServerLocation,
   dummyBlogLocation,
   publicBlogLocation,
   topicPath,
@@ -36,6 +40,7 @@ interface Props {
   cursor?: string;
   topic?: ArticleIntent | undefined;
   presentation?: ArticleWebPresentation;
+  mobile?: ArticleMobileWebPresentation;
 }
 const {
   articles,
@@ -46,11 +51,12 @@ const {
   cursor,
   topic,
   presentation,
+  mobile,
 } = Astro.props;
 const location = dummy
   ? dummyBlogLocation
   : server
-    ? { ...publicBlogLocation, mediaPrefix: '/blog' }
+    ? blogServerLocation(process.env.BLOG_MEDIA_DELIVERY)
     : publicBlogLocation;
 const site = getSiteContent(DEFAULT_LOCALE);
 const origin = (Astro.site ?? Astro.url.origin).toString();
@@ -73,7 +79,7 @@ const page = topic
     : basePage;
 ---
 <BaseLayout page={page} lang="en">
-  <SiteHeader brand={site.brand} nav={site.nav} includeBlog={server} />
+  <SiteHeader brand={site.brand} nav={site.nav} includeBlog={server} deferCatalogTaxonomy />
   <main>
     {article ? (
       <article class="mx-auto max-w-3xl px-4 pb-20 pt-10 sm:px-6 sm:pt-14 lg:px-8" data-blog-article>
@@ -99,7 +105,7 @@ const page = topic
           </p>
           {article.modifiedAt !== article.publishedAt && <p class="mt-2 text-sm text-ink-muted">Updated <time datetime={article.modifiedAt}>{articleDate(article.modifiedAt)}</time></p>}
         </header>
-        <div class="article-body" set:html={articleBody(article, location, presentation)} />
+        <div class="article-body" set:html={articleBody(article, location, presentation, mobile)} />
         <a href={location.root} class="mt-12 inline-flex min-h-11 items-center font-semibold text-brand-700 underline underline-offset-4">All insights</a>
       </article>
     ) : (

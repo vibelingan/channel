@@ -7,7 +7,7 @@ import { blogMcpEnvironment } from './mcp-environment.mjs';
 const requireTools = createRequire(
   new URL('../../tools/cloud-handoff/package.json', import.meta.url),
 );
-export async function connectBlogMcp() {
+export async function connectBlogMcp({ tracePath } = {}) {
   const { Client } = await import(
     pathToFileURL(requireTools.resolve('@modelcontextprotocol/sdk/client/index.js')).href
   );
@@ -27,11 +27,17 @@ export async function connectBlogMcp() {
     { name: 'channel-blog-isolated-test', version: '1.0.0' },
     { capabilities: {} },
   );
+  const mcpEnv = blogMcpEnvironment(process.env);
+  const args = [resolve(packagePath, bin)];
+  if (tracePath) {
+    mcpEnv.CHANNEL_BLOG_TRACE_PATH = tracePath;
+    args.unshift('--import', fileURLToPath(new URL('./cloudrun-http-trace.mjs', import.meta.url)));
+  }
   const transport = new StdioClientTransport({
     command: process.execPath,
-    args: [resolve(packagePath, bin)],
+    args,
     stderr: 'pipe',
-    env: blogMcpEnvironment(process.env),
+    env: mcpEnv,
   });
   transport.stderr?.resume();
   try {
@@ -40,8 +46,10 @@ export async function connectBlogMcp() {
     await client.close().catch(() => {});
     throw error;
   }
-  async function call(name, args) {
-    const result = await client.callTool({ name, arguments: args }, undefined, { timeout: 120000 });
+  async function call(name, args, { timeoutMs = 120_000 } = {}) {
+    const result = await client.callTool({ name, arguments: args }, undefined, {
+      timeout: timeoutMs,
+    });
     const block = result.content?.find((item) => item.type === 'text');
     if (!block) throw new Error('CloudBase MCP returned no structured response');
     const value = JSON.parse(block.text);

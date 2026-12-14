@@ -4,13 +4,15 @@ import test from 'node:test';
 import { parseArticleContent } from '@vibelingan-channel/articles';
 import { executeArticleDraftRequest } from '@vibelingan-channel/articles/draft-service';
 import {
+  articleMobileMediaPath,
   articleWebMediaObjectInput,
   articleWebMediaSource,
   articleWebMediaSourceDigest,
 } from '@vibelingan-channel/articles/web-media';
 import { createCloudBasePublicArticles } from './article-public-reader.ts';
-import { createCloudBaseArticleRepository } from './article-repository.ts';
+import { articleTransaction, createCloudBaseArticleRepository } from './article-repository.ts';
 import { articleSdkFixture } from './article-sdk-fixture.test-helper.ts';
+import { registerArticleResponsiveMedia } from './article-web-media.ts';
 
 const content = parseArticleContent({
   title: 'Public guide',
@@ -68,7 +70,7 @@ test('real SDK writes and reads the publication without exposing private drafts'
   assert.equal((await reader.list()).articles.length, 0);
 });
 
-test('the explicit render read reuses the accepted article and reads only one additional sidecar', async (t) => {
+test('a text-only article is rendered without reading image registrations and disappears on withdrawal', async (t) => {
   const f = articleSdkFixture(t);
   const repo = createCloudBaseArticleRepository(f.db, { mode: 'server' });
   const reader = createCloudBasePublicArticles(f.db, storage);
@@ -87,11 +89,17 @@ test('the explicit render read reuses the accepted article and reads only one ad
     presentation: { media: {} },
   });
   const reads = f.calls.slice(before).filter((c) => c.api === 'database.getDocument');
-  assert.deepEqual(reads.map((c) => c.params.collectionName).sort(), [
-    'articleAccepted',
-    'articleSlugs',
-    'articleWebMedia',
-  ]);
+  assert.deepEqual(
+    reads.map((c) => c.params.collectionName),
+    ['articleSlugs', 'articleAccepted'],
+  );
+  await repo.releases.request('admin', {
+    operation: 'withdraw',
+    articleId: draft.id,
+    expectedRevision: 1,
+    requestId: 'render-withdraw',
+  });
+  assert.equal(await reader.getRender(content.slug), null);
 });
 
 test('real SDK pagination returns twelve bounded summaries without documents or duplicates', async (t) => {
@@ -220,11 +228,15 @@ async function webFixture(
   t: Parameters<typeof articleSdkFixture>[0],
   sameWebpBytes = false,
   mediaId = 'web-image-one',
+  large = false,
 ) {
   const f = articleSdkFixture(t);
   const repo = createCloudBaseArticleRepository(f.db, { mode: 'server' });
   const bytes = Buffer.from('original article pixels');
   const webBytes = sameWebpBytes ? bytes : Buffer.from('prepared web pixels');
+  const mobileBytes = Buffer.from('small');
+  const width = large ? 1280 : 64;
+  const height = width / 2;
   const digest = (value: Buffer) => createHash('sha256').update(value).digest('hex');
   const draft = await repo.create({
     actorId: 'admin',
@@ -273,8 +285,8 @@ async function webFixture(
     mimeType: sameWebpBytes ? ('image/webp' as const) : ('image/png' as const),
     byteSize: bytes.length,
     checksumSha256: digest(bytes),
-    width: 64,
-    height: 32,
+    width,
+    height,
   };
   f.put('articleMedia', image.id, image);
   await repo.releases.request('admin', {
@@ -297,23 +309,45 @@ async function webFixture(
       storagePath: webPath,
       mimeType: 'image/webp' as const,
       byteSize: webBytes.length,
-      width: 64,
-      height: 32,
+      width,
+      height,
       checksumSha256: digest(webBytes),
     },
   };
   const sidecar = { schemaVersion: 1, articleId: draft.id, media: { [image.id]: ready } };
   f.put('articleWebMedia', draft.id, sidecar);
+  const mobileInput = articleWebMediaObjectInput(source, digest(mobileBytes));
+  const mobilePath = `articles/2026/11/${mobileInput.logicalId}/${mobileInput.fileName}`;
+  const compact = {
+    ...ready,
+    web: {
+      ...ready.web,
+      storageFileId: `cloud://private/${mobilePath}`,
+      storagePath: mobilePath,
+      width: 768,
+      height: 384,
+      byteSize: mobileBytes.length,
+      checksumSha256: digest(mobileBytes),
+    },
+  };
   const reads: string[] = [];
   let duringRead = async () => {};
   let corrupt = false;
   const reader = createCloudBasePublicArticles(f.db, {
     getObjectAsBase64: async (fileId, options) => {
       reads.push(fileId);
-      const selected = fileId === ready.web.storageFileId ? webBytes : bytes;
+      const selected =
+        fileId === originalStorage.storageFileId
+          ? bytes
+          : fileId === compact.web.storageFileId
+            ? mobileBytes
+            : webBytes;
       assert.equal(options.maxBytes, selected.length);
       await duringRead();
-      return { body: (corrupt ? Buffer.from('wrong') : selected).toString('base64') };
+      return {
+        body: (corrupt ? Buffer.from('wrong') : selected).toString('base64'),
+        ...(options.measure ? { timings: { lookupMs: 11, downloadMs: 19 } } : {}),
+      };
     },
   });
   return {
@@ -327,6 +361,8 @@ async function webFixture(
     reads,
     bytes,
     webBytes,
+    mobileBytes,
+    compact,
     file: `web-v1-${ready.web.checksumSha256}.webp`,
     setDuringRead(value: () => Promise<void>) {
       duringRead = value;
@@ -340,7 +376,17 @@ async function webFixture(
 test('render view has one sidecar read, no original-record scan or bytes, and no private storage fields', async (t) => {
   const x = await webFixture(t);
   const before = x.f.calls.length;
-  const result = await x.reader.getRender('web-image-guide');
+  let timingReported = false;
+  const result = await x.reader.getRender('web-image-guide', (timings) => {
+    assert(timings.slugMs >= 0 && timings.publicationMs >= 0);
+    assert(timings.webMediaMs !== undefined && timings.webMediaMs >= 0);
+    assert(timings.publicationReadMs !== undefined && timings.publicationReadMs >= 0);
+    assert(timings.publicationValidationMs !== undefined && timings.publicationValidationMs >= 0);
+    assert(timings.publicationMs >= timings.publicationReadMs + timings.publicationValidationMs);
+    assert(timings.totalMs >= timings.slugMs + timings.publicationMs + timings.webMediaMs);
+    timingReported = true;
+  });
+  assert(timingReported);
   assert.equal(
     result?.presentation.media[x.image.id]?.url,
     `/media/articles/${x.image.id}/${x.file}`,
@@ -372,6 +418,56 @@ test('web media reads exactly the ready bytes and rechecks the current source, p
   assert.equal(x.reads.length, 1);
 });
 
+test('a warm public web image reuses only the bytes and still checks withdrawal', async (t) => {
+  const x = await webFixture(t);
+  const cold = await x.reader.media(x.image.id, x.file, { measure: true });
+  assert.equal(cold?.timings?.downloadMs, 19);
+
+  const start = x.f.calls.length;
+  const warm = await x.reader.media(x.image.id, x.file, { measure: true });
+  assert.equal(warm?.body, cold?.body);
+  assert.equal(warm?.timings?.storageMs, 0);
+  assert.equal(warm?.timings?.referenceBeforeMs, 0);
+  assert.ok(warm?.timings && warm.timings.referenceAfterMs > 0);
+  assert.equal(warm?.timings?.downloadMs, undefined);
+  assert.deepEqual(x.reads, [x.ready.web.storageFileId]);
+  const checks = x.f.calls.slice(start).filter((c) => c.api === 'database.getDocument');
+  assert.deepEqual(
+    checks.map((c) => c.params.collectionName),
+    ['articleMedia', 'articleAccepted', 'articleWebMedia'],
+  );
+
+  await x.repo.releases.request('admin', {
+    operation: 'withdraw',
+    articleId: x.draft.id,
+    expectedRevision: 1,
+    requestId: 'withdraw-warm-image',
+  });
+  assert.equal(await x.reader.media(x.image.id, x.file, { measure: true }), null);
+  assert.equal(x.reads.length, 1);
+});
+
+test('web byte reuse expires and changes to the ready object force a new read', async (t) => {
+  const x = await webFixture(t);
+  let now = Date.now();
+  t.mock.method(Date, 'now', () => now);
+  await x.reader.media(x.image.id, x.file);
+  now += 60_001;
+  await x.reader.media(x.image.id, x.file);
+  assert.equal(x.reads.length, 2);
+  const storagePath = x.ready.web.storagePath.replace('/2026/11/', '/2026/12/');
+  const storageFileId = `cloud://private/${storagePath}`;
+  x.f.put('articleWebMedia', x.draft.id, {
+    ...x.sidecar,
+    media: {
+      [x.image.id]: { ...x.ready, web: { ...x.ready.web, storagePath, storageFileId } },
+    },
+  });
+  assert.equal((await x.reader.media(x.image.id, x.file))?.body, x.webBytes.toString('base64'));
+  assert.equal(x.reads.at(-1), storageFileId);
+  assert.equal(x.reads.length, 3);
+});
+
 test('withdrawal during a web object read prevents returning its bytes', async (t) => {
   const x = await webFixture(t);
   x.setDuringRead(async () => {
@@ -383,6 +479,45 @@ test('withdrawal during a web object read prevents returning its bytes', async (
     });
   });
   assert.equal(await x.reader.media(x.image.id, x.file), null);
+});
+
+test('requested public media diagnostics preserve bytes and reauthorization without leaking object identities', async (t) => {
+  const x = await webFixture(t);
+  const plainStart = x.f.calls.length;
+  await x.reader.media(x.image.id, x.file);
+  const plainReads = x.f.calls.slice(plainStart).filter((c) => c.api === 'database.getDocument');
+  const measured = await webFixture(t);
+  const before = measured.f.calls.length;
+  const result = await measured.reader.media(measured.image.id, measured.file, { measure: true });
+  assert.equal(result?.body, measured.webBytes.toString('base64'));
+  assert.equal(result?.mimeType, 'image/webp');
+  assert.ok(result?.timings, 'The reader must return requested public phase timings');
+  assert.equal(result.timings.lookupMs, 11);
+  assert.equal(result.timings.downloadMs, 19);
+  for (const key of [
+    'referenceBeforeMs',
+    'storageMs',
+    'validationMs',
+    'referenceAfterMs',
+    'totalMs',
+  ] as const)
+    assert.ok(Number.isFinite(result.timings[key]) && result.timings[key] >= 0);
+  assert.doesNotMatch(JSON.stringify(result.timings), /cloud:|private|storageFileId|articleId/);
+  const reads = measured.f.calls.slice(before).filter((c) => c.api === 'database.getDocument');
+  assert.equal(reads.length, plainReads.length, 'Measuring must not change the read budget');
+});
+
+test('measuring a read cannot release bytes or timings after an article is withdrawn during storage', async (t) => {
+  const x = await webFixture(t);
+  x.setDuringRead(async () => {
+    await x.repo.releases.request('admin', {
+      operation: 'withdraw',
+      articleId: x.draft.id,
+      expectedRevision: 1,
+      requestId: 'measured-web-withdraw',
+    });
+  });
+  assert.equal(await x.reader.media(x.image.id, x.file, { measure: true }), null);
 });
 
 test('replacement of the active source or ready registration while downloading never releases old web bytes', async (t) => {
@@ -556,4 +691,77 @@ test('intent filtering precedes pagination, respects overrides and never reads u
     requestId: 'withdraw-new',
   });
   assert.equal((await reader.list(undefined, 'wholesale')).articles.length, 0);
+});
+
+test('registered mobile hero uses a single sidecar read and keeps legacy delivery and withdrawal intact', async (t) => {
+  const x = await webFixture(t, false, 'web-image-one', true);
+  const mobileUrl = articleMobileMediaPath(x.image.id, x.compact.web.checksumSha256);
+  const mobileFile = mobileUrl.split('/').at(-1) ?? '';
+  const initial = await x.reader.getRender('web-image-guide', undefined, true);
+  assert.equal(initial?.schemaVersion, 1);
+  assert.equal(await x.reader.media(x.image.id, mobileFile), null);
+
+  const transaction = articleTransaction(x.f.db);
+  assert.equal(await registerArticleResponsiveMedia(transaction, x.compact), 'registered');
+  assert.equal(await registerArticleResponsiveMedia(transaction, x.compact), 'unchanged');
+  const start = x.f.calls.length;
+  const render = await x.reader.getRender('web-image-guide', undefined, true);
+  assert.equal(render?.schemaVersion, 2);
+  assert(render?.schemaVersion === 2);
+  assert.equal(render.mobile.url, mobileUrl);
+  assert.deepEqual(render.article, initial?.article);
+  assert.deepEqual(render.presentation, initial?.presentation);
+  assert.deepEqual(
+    x.f.calls
+      .slice(start)
+      .filter((c) => c.api === 'database.getDocument')
+      .map((c) => c.params.collectionName),
+    ['articleSlugs', 'articleAccepted', 'articleWebMedia'],
+  );
+  assert.deepEqual(await x.reader.getRender('web-image-guide'), initial);
+  const registryKey = [...x.f.rows.keys()].find((key) =>
+    key.startsWith('articleWebMedia/_responsive_'),
+  );
+  assert(registryKey);
+  const validRecord = x.f.rows.get(registryKey);
+  assert(validRecord);
+  x.f.rows.set(registryKey, { ...validRecord, mobile: { broken: true } });
+  assert.deepEqual(await x.reader.getRender('web-image-guide', undefined, true), initial);
+  await assert.rejects(x.reader.media(x.image.id, mobileFile));
+  x.f.rows.set(registryKey, validRecord);
+  assert.equal((await x.reader.media(x.image.id, x.file))?.body, x.webBytes.toString('base64'));
+  assert.equal(
+    (await x.reader.media(x.image.id, mobileFile))?.body,
+    x.mobileBytes.toString('base64'),
+  );
+
+  const warmStart = x.f.calls.length;
+  const warmMobile = await x.reader.media(x.image.id, mobileFile, { measure: true });
+  assert.equal(warmMobile?.body, x.mobileBytes.toString('base64'));
+  assert.equal(warmMobile?.timings?.storageMs, 0);
+  assert.deepEqual(
+    x.f.calls
+      .slice(warmStart)
+      .filter((c) => c.api === 'database.getDocument')
+      .map((c) => c.params.collectionName),
+    ['articleMedia', 'articleAccepted', 'articleWebMedia'],
+  );
+
+  // Withdraw between the first reference read and bytes being ready to return.
+  const cold = createCloudBasePublicArticles(x.f.db, {
+    async getObjectAsBase64() {
+      await x.repo.releases.request('admin', {
+        operation: 'withdraw',
+        articleId: x.draft.id,
+        expectedRevision: 1,
+        requestId: 'withdraw-responsive-while-reading',
+      });
+      return { body: x.mobileBytes.toString('base64') };
+    },
+  });
+  assert.equal(await cold.media(x.image.id, mobileFile), null);
+  assert.equal(await x.reader.media(x.image.id, mobileFile), null, 'hot bytes are also revoked');
+  assert.equal(await x.reader.media(x.image.id, x.file), null);
+  assert.equal(await x.reader.getRender('web-image-guide', undefined, true), null);
+  await assert.rejects(registerArticleResponsiveMedia(transaction, x.compact));
 });

@@ -44,7 +44,7 @@ import {
 import { z } from 'zod';
 import { readApiEnvelope } from '../../lib/api-envelope.ts';
 import { apiUrl } from '../../lib/api-url.ts';
-import { getToken } from '../../lib/session.ts';
+import { getToken, getUser } from '../../lib/session.ts';
 import {
   AdminSessionPausedError,
   bindAdminErrorSession,
@@ -85,9 +85,9 @@ export class DraftSavedError extends AdminApiError {
 }
 
 /**
- * BUSY means a database transaction collided with another and rolled back:
- * nothing was saved, so the same request is sent again after a short random
- * pause (DEC-21). Any other answer is returned as it is.
+ * BUSY asks the caller to retry the same operation after a short random pause.
+ * Multi-step actions may already have saved progress and must resume it safely.
+ * Any other answer is returned as it is.
  */
 export const BUSY_RETRIES = 3;
 const busyPause = (attempt: number, signal?: AbortSignal) =>
@@ -1134,7 +1134,7 @@ interface UploadIntentResponse {
  *   1. ask the server for a single-object pre-signed credential (createUploadIntent);
  *   2. `PUT` the raw bytes straight to COS — bypassing the function byte cap;
  *   3. have the server verify + activate (completeUpload).
- * Returns the new image id. The browser never holds a storage identity — only the
+ * Returns the image id. The browser never holds a storage identity — only the
  * custom JWT (carried by `call`); the COS signature is server-minted.
  *
  * PUT with credential HEADERS, never a multipart POST: the signature is minted
@@ -1142,17 +1142,98 @@ interface UploadIntentResponse {
  * `put`. A multipart POST against that signature is rejected by COS with 403
  * SignatureDoesNotMatch.
  */
+type ImageUploadProgress = {
+  actorId: string | null;
+  imageId: string | undefined;
+  intent: UploadIntentResponse | undefined;
+  pending: Promise<string> | undefined;
+  verifyOriginalBeforeRetry: boolean;
+};
+// Keep the same image and credential until the original is confirmed.
+// The credential only lives in memory, including after an interrupted response.
+const imageUploads = new WeakMap<File, ImageUploadProgress>();
+
 export async function uploadImage(file: File): Promise<string> {
-  const intent = await call<UploadIntentResponse>('createUploadIntent', {
-    fileName: file.name,
-    mimeType: file.type,
-    byteSize: file.size,
-  });
-
-  await putImageUpload(file, intent);
-
-  await call('completeUpload', { imageId: intent.imageId });
-  return intent.imageId;
+  const actor = getUser()?.id;
+  const actorId = typeof actor === 'string' && actor.length > 0 ? actor : null;
+  const ticket = captureAdminRequestSession('createUploadIntent');
+  const guard = () => {
+    confirmAdminRequestSession(ticket);
+    if (getToken() !== ticket.token || (actorId !== null && getUser()?.id !== actorId))
+      throw new AdminSessionPausedError();
+  };
+  guard();
+  const known = actorId === null ? undefined : imageUploads.get(file);
+  const state: ImageUploadProgress =
+    known?.actorId === actorId
+      ? known
+      : {
+          actorId,
+          imageId: undefined,
+          intent: undefined,
+          pending: undefined,
+          verifyOriginalBeforeRetry: false,
+        };
+  if (state.pending) return state.pending;
+  if (actorId !== null) imageUploads.set(file, state);
+  const run = async () => {
+    if (!state.imageId) {
+      state.intent ??= await call<UploadIntentResponse>(
+        'createUploadIntent',
+        { fileName: file.name, mimeType: file.type, byteSize: file.size },
+        undefined,
+        guard,
+      );
+      const intent = state.intent;
+      guard();
+      if (state.verifyOriginalBeforeRetry) {
+        const finalized = await call(
+          'completeUpload',
+          { imageId: intent.imageId },
+          undefined,
+          guard,
+        ).then(
+          () => true,
+          (error: unknown) => {
+            if (!(error instanceof AdminApiError && error.code === 'NOT_FOUND')) throw error;
+            return false;
+          },
+        );
+        if (finalized) {
+          state.imageId = intent.imageId;
+          state.intent = undefined;
+          return intent.imageId;
+        }
+      }
+      try {
+        await putImageUpload(file, intent);
+      } catch (error) {
+        state.verifyOriginalBeforeRetry = !(error instanceof AdminApiError);
+        throw error;
+      }
+      state.verifyOriginalBeforeRetry = false;
+      state.imageId = intent.imageId;
+      state.intent = undefined;
+      guard();
+    }
+    await call('completeUpload', { imageId: state.imageId }, undefined, guard);
+    return state.imageId;
+  };
+  const pending = run();
+  state.pending = pending;
+  try {
+    return await pending;
+  } catch (error) {
+    if (
+      (!state.imageId && !state.intent) ||
+      (error instanceof AdminApiError && ['VALIDATION_ERROR', 'CONFLICT'].includes(error.code))
+    ) {
+      if (imageUploads.get(file) === state) imageUploads.delete(file);
+    }
+    throw error;
+  } finally {
+    state.pending = undefined;
+  }
 }
 
 /**
@@ -1272,8 +1353,8 @@ export async function putImageUpload(
     credentials: 'omit',
     redirect: 'error',
     signal: signal
-      ? AbortSignal.any([signal, AbortSignal.timeout(60000)])
-      : AbortSignal.timeout(60000),
+      ? AbortSignal.any([signal, AbortSignal.timeout(300000)])
+      : AbortSignal.timeout(300000),
   });
   if (!put.ok) throw new AdminApiError('UPLOAD_FAILED', `Storage upload failed (${put.status})`);
 }

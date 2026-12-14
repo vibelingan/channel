@@ -1,4 +1,6 @@
 ---
+import { publicCatalogImageApiOrigin } from '../../../../../../scripts/release/site-policy.mjs';
+import { catalogCardImagePreload } from '../../../catalog/presentation/responsive-images.ts';
 import AssistantHost from '../../../components/AssistantHost.astro';
 import SiteFooter from '../../../components/SiteFooter.astro';
 import SiteHeader from '../../../components/SiteHeader.astro';
@@ -9,11 +11,12 @@ import {
 } from '../../../i18n/catalog.ts';
 import { DEFAULT_LOCALE, getSiteContent } from '../../../i18n/site.ts';
 import { CatalogFamilyPage } from '../../../islands/shop/CatalogFamilyPage.tsx';
-import BaseLayout from '../../../layouts/BaseLayout.astro';
+import DocumentLayout from '../../../layouts/DocumentLayout.astro';
 import { categoryPageIdentity } from '../../../lib/seo/category-page-metadata.ts';
 import { type CategoryPageData, categoryPages } from '../../../lib/seo/category-snapshot.ts';
 import { readProductSnapshot } from '../../../lib/seo/product-snapshot.ts';
 import { OEM_INQUIRY_HREF } from '../../../lib/site-navigation.ts';
+import '../../../styles/headphones.css';
 
 export async function getStaticPaths() {
   const snapshot = await readProductSnapshot(import.meta.env.SITE_URL || 'http://localhost:4321');
@@ -41,14 +44,36 @@ const identity = categoryPageIdentity(
 );
 const root = categoryPageIdentity(
   family,
-  { ...bootstrap, page: 1, path: family.href },
+  { page: 1, pageCount: bootstrap.pageCount, path: family.href },
   site.brand.name,
   Astro.site ?? Astro.url.origin,
 );
 const { page, heading, breadcrumbs } = identity;
 const pageMetadata = { current: identity, root };
+const cardImageApiOrigin = publicCatalogImageApiOrigin(
+  Astro.site?.origin,
+  import.meta.env.PUBLIC_API_BASE_URL,
+);
+const firstCard = bootstrap.items[0];
+const cardImagePreload = catalogCardImagePreload(
+  firstCard?.images ?? [],
+  firstCard?.imagePresentation,
+  cardImageApiOrigin,
+);
 ---
-<BaseLayout page={page}>
+<DocumentLayout page={page}>
+  <Fragment slot="head">
+    {cardImagePreload && (
+      <link
+        rel="preload"
+        as="image"
+        media="(min-width: 1024px) and (min-height: 800px)"
+        imagesrcset={cardImagePreload.srcSet}
+        imagesizes={cardImagePreload.sizes}
+        referrerpolicy="no-referrer"
+      />
+    )}
+  </Fragment>
   <SiteHeader brand={site.brand} nav={site.nav} />
   <main>
     <section class="border-b border-slate-200 bg-surface-alt">
@@ -70,10 +95,10 @@ const pageMetadata = { current: identity, root };
     </section>
     <section data-catalog-page-section class="bg-white py-10 sm:py-14" aria-label={heading}>
       <div class="mx-auto max-w-[var(--width-container)] px-4 sm:px-6 lg:px-8">
-        <CatalogFamilyPage content={catalog} family={family} previewContent={previewContent} bootstrap={bootstrap} pageMetadata={pageMetadata} client:load />
+        <CatalogFamilyPage content={catalog} family={family} previewContent={previewContent} bootstrap={bootstrap} pageMetadata={pageMetadata} cardImageApiOrigin={cardImageApiOrigin} client:load />
       </div>
     </section>
   </main>
   <SiteFooter brand={site.brand} footer={site.footer} />
   {bootstrap.family === 'headphones' && <AssistantHost />}
-</BaseLayout>
+</DocumentLayout>

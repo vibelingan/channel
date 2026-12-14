@@ -2,8 +2,36 @@ import { type ArticleIntent, articleClassification } from '@vibelingan-channel/a
 import {
   ArticleListSchema,
   parseArticleRenderWebV1,
+  parseArticleRenderWebV2,
 } from '@vibelingan-channel/articles/public-read';
 import { parsePublishedArticle } from '@vibelingan-channel/articles/publication';
+
+const articleImageMetrics = new Set([
+  'am-ref1',
+  'am-storage',
+  'am-url',
+  'am-download',
+  'am-check',
+  'am-ref2',
+  'am-total',
+]);
+
+function articleImageTiming(header: string | null, headersMs: number, bodyMs: number) {
+  // Accept only the numeric metrics emitted by the public image API.
+  const metrics = new Map<string, number>();
+  for (const part of header?.split(',') ?? []) {
+    const match = /^([a-z0-9-]+);dur=(\d{1,6}(?:\.\d)?)$/.exec(part.trim());
+    if (!match) continue;
+    const [, name, value] = match;
+    const duration = Number(value);
+    if (name && articleImageMetrics.has(name) && duration <= 120_000 && !metrics.has(name)) {
+      metrics.set(name, duration);
+    }
+  }
+  metrics.set('blog-image-headers', headersMs);
+  metrics.set('blog-image-body', bodyMs);
+  return Array.from(metrics, ([name, duration]) => `${name};dur=${duration.toFixed(1)}`).join(', ');
+}
 
 /** Fixed deployment configuration only; article input cannot choose another host. */
 function apiOrigin() {
@@ -21,12 +49,14 @@ function apiOrigin() {
   return url.origin;
 }
 async function read(path: string, maxBytes: number, binary = false) {
+  const started = binary ? performance.now() : 0;
   const response = await fetch(`${apiOrigin()}${path}`, {
     signal: AbortSignal.timeout(12_000),
     redirect: 'error',
     cache: 'no-store',
     headers: { Accept: binary ? 'image/png,image/jpeg,image/webp' : 'application/json' },
   });
+  const headersAt = binary ? performance.now() : 0;
   if (response.status === 404) {
     await response.body?.cancel();
     return null;
@@ -61,7 +91,14 @@ async function read(path: string, maxBytes: number, binary = false) {
     throw error;
   }
   const bytes = Buffer.concat(chunks);
-  return { bytes, contentType };
+  const serverTiming = binary
+    ? articleImageTiming(
+        response.headers.get('server-timing'),
+        headersAt - started,
+        performance.now() - headersAt,
+      )
+    : undefined;
+  return { bytes, contentType, serverTiming };
 }
 async function json(path: string, maxBytes: number) {
   const response = await read(path, maxBytes);
@@ -88,12 +125,23 @@ export async function publicArticleForRender(slug: string) {
     const article = await publicArticle(slug);
     return article ? { article, presentation: { media: {} }, format: 'legacy' as const } : null;
   }
+  const responsive = process.env.BLOG_RESPONSIVE_ARTICLE === slug;
   const data = await json(
-    `/api/articles/slug/${encodeURIComponent(slug)}?view=render-web-v1`,
+    `/api/articles/slug/${encodeURIComponent(slug)}?view=render-web-v1${responsive ? '&responsive=1' : ''}`,
     512 * 1024,
   );
   if (data === null) return null;
   if (typeof data === 'object' && 'schemaVersion' in data) {
+    if (responsive && data.schemaVersion === 2) {
+      const result = parseArticleRenderWebV2(data);
+      if (result.article.content.slug !== slug) throw Error('Article API returned a different URL');
+      return {
+        article: result.article,
+        presentation: result.presentation,
+        mobile: result.mobile,
+        format: 'render-web-v2' as const,
+      };
+    }
     const result = parseArticleRenderWebV1(data);
     if (result.article.content.slug !== slug) throw Error('Article API returned a different URL');
     return {
