@@ -53,6 +53,20 @@ jobs:
       - name: Install real public acceptance browser before cloud writes
         if: ${{ inputs.action == 'publish' || (inputs.action == 'restore' && inputs.renderer_sha != '') }}
         run: pnpm exec playwright install --with-deps chromium
+      # Reuse Deploy Test's checked archive and readback without deploying functions.
+      # Historical programs must already have their own approved archive.
+      - name: Preserve the exact checked test program for subsequent catalog rebuilds
+        if: >-
+          ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/test' &&
+          vars.CATALOG_SEO_RECORDING == '1' && inputs.action == 'publish' &&
+          inputs.product_source == 'fresh' && inputs.renderer_sha == github.sha &&
+          !inputs.catalog_bootstrap && !inputs.article_task_id && !inputs.restore_run_id &&
+          inputs.fault == 'none' }}
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          TENCENTCLOUD_SECRETID: ${{ secrets.TENCENTCLOUD_SECRETID }}
+          TENCENTCLOUD_SECRETKEY: ${{ secrets.TENCENTCLOUD_SECRETKEY }}
+        run: ./apps/site/node_modules/.bin/tsx scripts/archive-catalog-renderer.ts
       - name: Collect, build, archive, publish and verify under the existing shared queue
         uses: actions/github-script@v7
         env:
