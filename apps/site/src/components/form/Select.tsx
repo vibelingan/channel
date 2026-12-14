@@ -101,22 +101,14 @@ export function Select({
   const rootRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const nativeRef = useRef<HTMLSelectElement>(null);
-  const listboxRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => setHydrated(true), []);
 
   useEffect(() => {
     if (!scrollActiveOptionIntoView || !open || activeIndex < 0) return;
-    const listbox = listboxRef.current;
-    const option = document.getElementById(`${selectId}-option-${activeIndex}`);
-    if (!listbox || !option) return;
-    // Scroll only the menu: scrollIntoView would also scroll the page and every scrolling
-    // ancestor whenever the open menu reaches past the bottom of the viewport.
-    const top = option.offsetTop;
-    const bottom = top + option.offsetHeight;
-    if (top < listbox.scrollTop) listbox.scrollTop = top;
-    else if (bottom > listbox.scrollTop + listbox.clientHeight)
-      listbox.scrollTop = bottom - listbox.clientHeight;
+    document
+      .getElementById(`${selectId}-option-${activeIndex}`)
+      ?.scrollIntoView({ block: 'nearest' });
   }, [activeIndex, open, scrollActiveOptionIntoView, selectId]);
 
   useEffect(() => {
@@ -296,7 +288,6 @@ export function Select({
 
           {open && (
             <div
-              ref={listboxRef}
               id={listboxId}
               // biome-ignore lint/a11y/useSemanticElements: native select cannot render a browser-consistent popup.
               role="listbox"

@@ -870,7 +870,7 @@ test('choosing the buyer intent already shown for an unclassified article stores
   await expect(page.getByText('Unsaved changes', { exact: true })).toBeVisible();
 });
 
-test('moving through a long intent menu with keys scrolls the menu, not the page', async ({
+test('keys keep the highlighted intent on screen and leave a menu that fits where it is', async ({
   page,
 }) => {
   await login(page);
@@ -879,35 +879,63 @@ test('moving through a long intent menu with keys scrolls the menu, not the page
       window.scrollY,
       ...Array.from(document.querySelectorAll('main'), (main) => main.scrollTop),
     ]);
-  const check = async (trigger: ReturnType<typeof selectTrigger>) => {
+  const menu = page.getByRole('listbox');
+  const menuBottom = async () => {
+    const box = await menu.boundingBox();
+    return (box?.y ?? 0) + (box?.height ?? 0);
+  };
+  // The highlighted option must be fully inside both the viewport and the menu's own frame.
+  const activeOptionShown = async (trigger: ReturnType<typeof selectTrigger>) => {
+    await expect(trigger).toHaveAttribute('aria-activedescendant', /-option-\d+$/);
+    const id = await trigger.getAttribute('aria-activedescendant');
+    return menu.evaluate((element, optionId) => {
+      const option = document.getElementById(optionId ?? '')?.getBoundingClientRect();
+      const frame = element.getBoundingClientRect();
+      return (
+        !!option &&
+        option.top >= 0 &&
+        option.bottom <= innerHeight &&
+        option.top >= frame.top &&
+        option.bottom <= frame.bottom
+      );
+    }, id);
+  };
+  // When the open menu reaches past the screen, the page scrolls the least needed to reveal it.
+  const revealsActiveOption = async (trigger: ReturnType<typeof selectTrigger>) => {
+    await expect(trigger).toBeVisible();
+    await trigger.focus();
+    await trigger.press('ArrowDown');
+    // The menu must reach past the bottom of the viewport for this check to mean anything.
+    expect(await menuBottom()).toBeGreaterThan(page.viewportSize()?.height ?? 0);
+    await expect.poll(() => activeOptionShown(trigger)).toBe(true);
+    for (const key of ['End', 'Home']) {
+      await trigger.press(key);
+      await expect.poll(() => activeOptionShown(trigger)).toBe(true);
+    }
+    await trigger.press('Escape');
+  };
+  // When the whole menu already fits, nothing needs revealing and nothing scrolls.
+  const keepsScroll = async (trigger: ReturnType<typeof selectTrigger>) => {
     await expect(trigger).toBeVisible();
     await trigger.focus();
     const before = await scrollPositions();
     await trigger.press('ArrowDown');
-    const menu = page.getByRole('listbox');
-    // The menu must reach past the bottom of the viewport for this check to mean anything.
-    const box = await menu.boundingBox();
-    expect((box?.y ?? 0) + (box?.height ?? 0)).toBeGreaterThan(page.viewportSize()?.height ?? 0);
-    await trigger.press('End');
-    await expect(trigger).toHaveAttribute('aria-activedescendant', /-option-\d+$/);
-    await expect.poll(() => menu.evaluate((element) => element.scrollTop)).toBeGreaterThan(0);
-    const active = await trigger.getAttribute('aria-activedescendant');
-    expect(
-      await menu.evaluate((element, id) => {
-        const option = document.getElementById(id ?? '')?.getBoundingClientRect();
-        const frame = element.getBoundingClientRect();
-        return !!option && option.top >= frame.top && option.bottom <= frame.bottom;
-      }, active),
-    ).toBe(true);
-    await trigger.press('Home');
-    await expect.poll(() => menu.evaluate((element) => element.scrollTop)).toBeLessThan(8);
+    expect(await menuBottom()).toBeLessThanOrEqual(page.viewportSize()?.height ?? 0);
+    for (const key of ['End', 'Home']) {
+      await trigger.press(key);
+      await expect.poll(() => activeOptionShown(trigger)).toBe(true);
+    }
     expect(await scrollPositions()).toEqual(before);
     await trigger.press('Escape');
   };
   await page.setViewportSize({ width: 1280, height: 420 });
-  await check(selectTrigger(page, 'Filter by buyer intent'));
+  await revealsActiveOption(selectTrigger(page, 'Filter by buyer intent'));
   await page.setViewportSize({ width: 390, height: 500 });
-  await check(selectTrigger(page, 'Filter by buyer intent'));
+  await revealsActiveOption(selectTrigger(page, 'Filter by buyer intent'));
   await page.getByRole('button', { name: 'New article', exact: true }).click();
-  await check(selectTrigger(page, 'Buyer intent'));
+  await revealsActiveOption(selectTrigger(page, 'Buyer intent'));
+  await page.setViewportSize({ width: 1280, height: 1600 });
+  await keepsScroll(selectTrigger(page, 'Buyer intent'));
+  await page.getByRole('button', { name: '← Articles', exact: true }).click();
+  await keepsScroll(selectTrigger(page, 'Filter by buyer intent'));
 });
