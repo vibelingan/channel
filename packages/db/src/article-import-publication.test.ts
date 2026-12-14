@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import test from 'node:test';
-import { articleContentHash } from '@vibelingan-channel/articles/drafts';
+import { articleContentHash, saveArticleDraft } from '@vibelingan-channel/articles/drafts';
 import { prepareArticleImport } from '@vibelingan-channel/articles/import';
 import {
   createArticleImportPublicationService,
@@ -366,6 +366,76 @@ test('source sync takes the original category only when the article has none sto
   });
   const taken = await f.repo.get({ actorId: 'admin', articleId: f.imported.articleId });
   assert.equal(taken?.content.intent, 'specs-certifications');
+});
+
+test('a category-only publish keeps the visible Updated date; the receipt reports the date visitors see', async (t) => {
+  const f = await setup(t);
+  const publication = (articleId: string) =>
+    (
+      f.rows.get(`articleAccepted/${articleId}`) as {
+        publication: { modifiedAt: string; content: { intent?: string; title: string } };
+      }
+    ).publication;
+  const first = await f.publication.change(credential, f.imported.operationId, f.request);
+  const firstDate = publication(f.imported.articleId).modifiedAt;
+  assert.equal(first.publishedModifiedAt, firstDate);
+  // The tool, a minute later: the category changes, the date does not.
+  const later = createArticleImportPublicationService(articleTransaction(f.db), () => now + 61_000);
+  const set = await later.category(
+    credential,
+    categoryRequest({ operationId: f.imported.operationId }, 'quality'),
+  );
+  assert.equal(set.outcome, 'published');
+  assert.equal(publication(f.imported.articleId).content.intent, 'quality');
+  assert.equal(publication(f.imported.articleId).modifiedAt, firstDate);
+  // The assistant publishes a revision that differs only in category: same date, and the
+  // receipt carries it so the public-page check compares against what visitors see.
+  const current = await f.repo.get({ actorId: 'admin', articleId: f.imported.articleId });
+  assert(current);
+  const row = f.rows.get(`articleDrafts/${f.imported.articleId}`) as { draft: unknown };
+  row.draft = saveArticleDraft(current, {
+    expectedRevision: current.revision,
+    editorId: 'integration:company-publisher',
+    now: new Date(now + 62_000).toISOString(),
+    content: { ...current.content, intent: 'wholesale' },
+  });
+  const recategorized = await f.repo.get({ actorId: 'admin', articleId: f.imported.articleId });
+  assert(recategorized);
+  const third = createArticleImportPublicationService(articleTransaction(f.db), () => now + 63_000);
+  const state = await third.state(credential, f.imported.operationId);
+  const published = await third.change(credential, f.imported.operationId, {
+    ...f.request,
+    requestId: 'publish-category-only',
+    expectedRevision: recategorized.revision,
+    expectedContentHash: state.contentHash,
+    expectedSourceHash: state.sourceHash,
+  });
+  assert.equal(publication(f.imported.articleId).content.intent, 'wholesale');
+  assert.equal(publication(f.imported.articleId).modifiedAt, firstDate);
+  assert.equal(published.publishedModifiedAt, firstDate);
+  // A text change is an update: a new date, reported the same way.
+  const fourth = createArticleImportPublicationService(
+    articleTransaction(f.db),
+    () => now + 120_000,
+  );
+  const before = await fourth.state(credential, f.imported.operationId);
+  const synced = await fourth.sync(credential, f.imported.operationId, {
+    requestId: 'revised-text',
+    expectedRevision: before.revision,
+    expectedContentHash: before.contentHash,
+    expectedSourceHash: before.sourceHash,
+    source: { ...source, title: 'Approved company article, revised' },
+  });
+  const updated = await fourth.change(credential, f.imported.operationId, {
+    ...f.request,
+    requestId: 'publish-revised-text',
+    expectedRevision: synced.revision,
+    expectedContentHash: synced.contentHash,
+    expectedSourceHash: synced.sourceHash,
+  });
+  assert.equal(publication(f.imported.articleId).modifiedAt, new Date(now + 120_000).toISOString());
+  assert.equal(updated.publishedModifiedAt, new Date(now + 120_000).toISOString());
+  assert.equal(publication(f.imported.articleId).content.intent, 'wholesale');
 });
 
 test('pending edits, private and withdrawn articles get the category in the draft only', async (t) => {

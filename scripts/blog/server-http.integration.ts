@@ -634,6 +634,38 @@ test('built SSR server publishes, updates and withdraws without a rebuild; real 
       `<loc>${siteOrigin}/blog/manufacturing-guide/</loc>`,
     ),
   );
+  // A category-only publish shows no new Updated date and keeps the sitemap lastmod.
+  const lastmod = async () =>
+    new RegExp(`<loc>${siteOrigin}/blog/manufacturing-guide/</loc><lastmod>([^<]+)</lastmod>`).exec(
+      await (await get('/blog/sitemap.xml')).text(),
+    )?.[1];
+  const dateModified = async () =>
+    /"dateModified":"([^"]+)"/.exec(await (await get('/blog/manufacturing-guide/')).text())?.[1];
+  const lastmodBefore = await lastmod();
+  assert(lastmodBefore);
+  assert.equal(await dateModified(), lastmodBefore);
+  const shown = await repo.get({ actorId: 'admin', articleId: draft.id });
+  assert(shown);
+  const recategorized = await repo.save({
+    actorId: 'admin',
+    articleId: draft.id,
+    expectedRevision: shown.revision,
+    content: { ...shown.content, intent: 'supply-chain' },
+  });
+  assert(recategorized);
+  currentRevision = recategorized.revision;
+  await repo.releases.request('admin', {
+    operation: 'publish',
+    articleId: draft.id,
+    expectedRevision: currentRevision,
+    requestId: 'category-only',
+  });
+  assert.match(
+    await (await get('/blog/?topic=supply-chain')).text(),
+    /href="\/blog\/manufacturing-guide\/"/,
+  );
+  assert.equal(await lastmod(), lastmodBefore);
+  assert.equal(await dateModified(), lastmodBefore);
   const updated = await repo.save({
     actorId: 'admin',
     articleId: draft.id,
@@ -650,6 +682,8 @@ test('built SSR server publishes, updates and withdraws without a rebuild; real 
     requestId: 'update',
   });
   assert.match(await (await get('/blog/manufacturing-guide/')).text(), /Updated guidance/);
+  assert.notEqual(await lastmod(), lastmodBefore, 'A text change moves the sitemap lastmod');
+  assert.equal(await dateModified(), await lastmod());
   assert.match(await (await get('/blog/?topic=wholesale')).text(), /Updated guidance/);
   assert.doesNotMatch(await (await get('/blog/?topic=oem-development')).text(), /Updated guidance/);
   assert.equal(

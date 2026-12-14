@@ -10,7 +10,7 @@ import { validateStoredArticleImport } from './import-store.ts';
 import { ArticleImportError, importHash, prepareArticleImport } from './import.ts';
 import { type ArticleIntent, ArticleIntentSchema, effectiveArticleIntent } from './intents.ts';
 import { articleImageIds } from './media.ts';
-import { parsePublishedArticle } from './publication.ts';
+import { parsePublishedArticle, publicationModifiedAt } from './publication.ts';
 import { createArticleReleaseStore } from './release-store.ts';
 import type { ArticleStore, ArticleStoreTransaction } from './transaction-store.ts';
 
@@ -118,15 +118,9 @@ async function owned(store: ArticleStore, credential: string, operationId: strin
   );
   return { key, imported, draft };
 }
-async function snapshot(
-  store: ArticleStore,
-  operationId: string,
-  key: ArticleIntegration,
-  draft: ArticleDraft,
-  sourceHash: string,
-): Promise<ArticleImportPublicationReceipt> {
+/** The publication visitors see now; it must be the one the draft refers to. */
+async function currentPublication(store: ArticleStore, draft: ArticleDraft) {
   const accepted = await store.read('articleAccepted', draft.id);
-  const head = await store.read('articleReleaseHeads', draft.id);
   const published =
     accepted && typeof accepted === 'object' ? Reflect.get(accepted, 'publication') : null;
   const article =
@@ -139,6 +133,17 @@ async function snapshot(
   )
     throw Error('Current publication reference differs');
   if (!article && draft.published) throw Error('Current publication is unavailable');
+  return article;
+}
+async function snapshot(
+  store: ArticleStore,
+  operationId: string,
+  key: ArticleIntegration,
+  draft: ArticleDraft,
+  sourceHash: string,
+): Promise<ArticleImportPublicationReceipt> {
+  const article = await currentPublication(store, draft);
+  const head = await store.read('articleReleaseHeads', draft.id);
   const wasPublished =
     head && typeof head === 'object' && Reflect.get(head, 'firstPublishedAt') != null;
   return {
@@ -609,6 +614,7 @@ export function createArticleImportPublicationService(
               key: ArticleIntegration;
               draft: ArticleDraft;
               before: ArticleImportPublicationReceipt;
+              current: Awaited<ReturnType<typeof currentPublication>>;
               audit: z.infer<typeof auditSchema> | null;
               limits: { id: string; body: Record<string, unknown> }[];
             }
@@ -646,7 +652,11 @@ export function createArticleImportPublicationService(
                 : null,
               publishedRevision: published ? proof.draft.revision : null,
               publishedContentHash: published ? articleContentHash(proof.draft.content) : null,
-              publishedModifiedAt: published ? task.updatedAt : null,
+              // The same date the release store gave the publication: a category-only change
+              // keeps the current one.
+              publishedModifiedAt: published
+                ? publicationModifiedAt(proof.current, proof.draft.content, task.updatedAt)
+                : null,
               releaseId: task.id,
               replayed: false,
             };
@@ -735,7 +745,8 @@ export function createArticleImportPublicationService(
               });
             }
           }
-          state.proof = { key, draft, before, audit, limits };
+          const current = await currentPublication(store, draft);
+          state.proof = { key, draft, before, current, audit, limits };
         },
       });
       await release.request(actorId, {
