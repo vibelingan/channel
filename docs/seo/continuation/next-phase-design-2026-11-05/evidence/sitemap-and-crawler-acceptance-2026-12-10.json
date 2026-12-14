@@ -53,18 +53,14 @@
       "status": "200",
       "content-type": "text/plain",
       "x-cloudbase-request-id": "f2223451-3a24-4161-ad05-191d2923416a",
-      "advertised": [
-        "https://supplychainsai.com/sitemap-index.xml"
-      ]
+      "advertised": ["https://supplychainsai.com/sitemap-index.xml"]
     },
     {
       "url": "https://supplychainsai.com/",
       "status": "200",
       "content-type": "text/html",
       "x-cloudbase-request-id": "612988ce-a24e-401b-b259-a3630b697b32",
-      "canonical": [
-        "https://supplychainsai.com/"
-      ],
+      "canonical": ["https://supplychainsai.com/"],
       "noindex": [],
       "h1": 1,
       "links": 34
@@ -74,9 +70,7 @@
       "status": "200",
       "content-type": "text/html",
       "x-cloudbase-request-id": "86f0a0f5-c62a-4eff-9764-b2a28e85bd0c",
-      "canonical": [
-        "https://supplychainsai.com/oem/"
-      ],
+      "canonical": ["https://supplychainsai.com/oem/"],
       "noindex": [],
       "h1": 1,
       "links": 34
@@ -86,9 +80,7 @@
       "status": "200",
       "content-type": "text/html",
       "x-cloudbase-request-id": "ed429c91-d78a-4f3f-b998-3bcfa058b067",
-      "canonical": [
-        "https://supplychainsai.com/headphones/"
-      ],
+      "canonical": ["https://supplychainsai.com/headphones/"],
       "noindex": [],
       "h1": 1,
       "links": 91
@@ -98,9 +90,7 @@
       "status": "200",
       "content-type": "text/html",
       "x-cloudbase-request-id": "442f7d25-b124-4d2e-ba2a-8fd7deb62587",
-      "canonical": [
-        "https://supplychainsai.com/products/p-01121e8b-9503-4095-a889-0742a14c7f4c/"
-      ],
+      "canonical": ["https://supplychainsai.com/products/p-01121e8b-9503-4095-a889-0742a14c7f4c/"],
       "noindex": [],
       "h1": 1,
       "links": 31
@@ -122,9 +112,7 @@
       "status": "200",
       "content-type": "text/html",
       "x-cloudbase-request-id": "10a3c1b8-6b3a-46a6-b826-96678df13952",
-      "canonical": [
-        "https://supplychainsai.com/headphones/"
-      ],
+      "canonical": ["https://supplychainsai.com/headphones/"],
       "noindex": [],
       "h1": 1,
       "links": 91
