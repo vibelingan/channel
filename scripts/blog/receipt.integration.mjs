@@ -11,6 +11,7 @@ const draft = createArticleDraft({
   content: {
     title: 'Receipt test',
     slug: 'receipt-test',
+    intent: 'quality',
     authorName: 'Test',
     body: {
       schemaVersion: 1,
