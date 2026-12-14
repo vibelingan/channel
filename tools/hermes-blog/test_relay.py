@@ -94,6 +94,12 @@ class RelayTests(unittest.TestCase):
         by_url = {"slug": "one-month-from-invisible-to-google-one", "intent": "supply-chain", "approval": approval}
         self.assertEqual(relay.invoke(publisher, "category", by_url, kb=object(), execute=execute)["slug"], by_url["slug"])
         self.assertEqual(calls[-1][1], by_url)
+        # Another release was running: the category waits in the draft and the receipt says so.
+        busy = lambda command, payload: {**execute(command, payload), "outcome": "release-in-progress"}
+        self.assertEqual(relay.invoke(publisher, "category", by_url, kb=object(), execute=busy)["outcome"], "release-in-progress")
+        with self.assertRaises(ValueError):
+            relay.invoke(publisher, "category", by_url, kb=object(),
+                         execute=lambda command, payload: {**execute(command, payload), "outcome": "invented"})
         before = len(calls)
         for bad in ({**by_doc, "slug": "a"}, {**by_doc, "intent": "unclassified"}, {**by_url, "slug": "Bad Slug"},
                     {**by_doc, "approval": {"messageRef": "x"}}, {"documentId": ident, "intent": "quality"},
