@@ -15,6 +15,12 @@ export const ArticleContentSchema = z
   })
   .strict();
 export type ArticleContent = z.infer<typeof ArticleContentSchema>;
+/**
+ * Readers parse published content strictly and re-hash it, so a reader on a lower number cannot
+ * read content that uses newer fields. Raise this whenever ArticleContentSchema gains a field.
+ * The Blog page service reports the number it reads; a test deploy checks it first.
+ */
+export const ARTICLE_CONTENT_VERSION = 2;
 export function parseArticleContent(input: unknown): ArticleContent {
   return readArticleInput(ArticleContentSchema, input);
 }

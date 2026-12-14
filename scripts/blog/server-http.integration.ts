@@ -10,7 +10,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { handlePublicApiEvent } from '../../apps/functions/public-api/src/http-adapter.ts';
-import { parseArticleContent } from '../../packages/articles/src/article.ts';
+import {
+  ARTICLE_CONTENT_VERSION,
+  parseArticleContent,
+} from '../../packages/articles/src/article.ts';
 import { createCloudBasePublicArticles } from '../../packages/db/src/article-public-reader.ts';
 import {
   articleTransaction,
@@ -261,6 +264,10 @@ test('built SSR server publishes, updates and withdraws without a rebuild; real 
   });
   assert.match(String(Reflect.get(health, 'releaseId')), /^(?:[a-f0-9]{40}|local)$/);
   assert.equal(response.headers.get('x-channel-blog-version'), Reflect.get(health, 'releaseId'));
+  assert.equal(
+    response.headers.get('x-channel-blog-article-version'),
+    String(ARTICLE_CONTENT_VERSION),
+  );
   const imageResponse = await get(`/blog/media/articles/${imageId}/${imageHash}.webp`);
   assert.equal(
     imageResponse.status,

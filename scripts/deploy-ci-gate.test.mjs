@@ -538,6 +538,18 @@ test('normal static publication reuses the frozen build and common recovery whil
       backend < delivery,
   );
   assert(browser >= 0 && browser < backend);
+  const articleVersion = position("Check the live Blog pages can read this commit's articles");
+  assert(articleVersion >= 0, 'the test deploy must check the live Blog pages first');
+  assert.equal(steps[articleVersion].if, "${{ vars.BLOG_SERVER_ENABLED == '1' }}");
+  assert.equal(
+    steps[articleVersion].run,
+    './apps/site/node_modules/.bin/tsx scripts/blog/article-version.mjs',
+  );
+  assert.equal(steps[articleVersion].env, undefined, 'the check needs no secrets');
+  assert.match(release.jobs.deploy.env.SITE_URL, /^\$\{\{ vars\.SITE_URL \|\| /);
+  const firstCloudStep = steps.findIndex((step) => step.env?.TENCENTCLOUD_SECRETID);
+  assert(firstCloudStep > articleVersion, 'no cloud step may run before the Blog version check');
+  assert(articleVersion < position('Package CloudBase functions'));
   const expression = steps[build].env.SEO_BLOG_SNAPSHOT;
   const resolveSnapshot = (flag) =>
     Function(

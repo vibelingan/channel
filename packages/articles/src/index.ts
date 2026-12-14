@@ -1,4 +1,9 @@
-export { ArticleContentSchema, parseArticleContent, type ArticleContent } from './article.ts';
+export {
+  ARTICLE_CONTENT_VERSION,
+  ArticleContentSchema,
+  parseArticleContent,
+  type ArticleContent,
+} from './article.ts';
 export {
   ArticleDocumentSchema,
   ArticleValidationError,
