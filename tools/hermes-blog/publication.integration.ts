@@ -231,7 +231,8 @@ test('the category tool publishes a clean public article at once, retries to the
   assert.equal(accepted(first.articleId).content.intent, 'quality');
   let tasks = releases().length;
   const retried = await setArticleCategory(f.client, binding, ask);
-  assert.deepEqual({ ...retried, replayed: false }, set);
+  assert.deepEqual({ ...retried, replayed: false, message: set.message }, set);
+  assert.match(retried.message, /上次.*验厂与品质.*本次没有重复操作/);
   assert.equal(retried.replayed, true);
   assert.equal(releases().length, tasks);
   // Publishing the same knowledge-base document again still works: no human edit was recorded.
@@ -346,7 +347,9 @@ test('a category replay reports what it did; errors say whether the draft holds 
   assert.equal(later.outcome, 'published');
   // The receipt check accepts the replay: it is what the first request did, not today's state.
   const replay = await setArticleCategory(f.client, binding, ask);
-  assert.deepEqual({ ...replay, replayed: false }, first);
+  assert.deepEqual({ ...replay, replayed: false, message: first.message }, first);
+  assert.match(replay.message, /上次.*验厂与品质.*本次没有重复操作/);
+  assert.doesNotMatch(replay.message, /现在可见/);
   assert.equal(replay.replayed, true);
 
   const stubbed = (status, data) =>

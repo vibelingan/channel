@@ -144,6 +144,16 @@ const categoryInput = z
   .refine((x) => (x.documentId === undefined) === (x.workspaceId === undefined));
 function categoryMessage(receipt) {
   const name = `「${categoryNames[receipt.intent]}」`;
+  if (receipt.replayed) {
+    // Replays carry the saved receipt. Later edits may already have changed the public article.
+    const result = {
+      published: `已将分类改为${name}并发布`,
+      unchanged: `分类已是${name}，没有改动`,
+      'saved-to-draft': `已将${name}存入草稿，没有发布`,
+      'release-in-progress': `已将${name}存入草稿，当时另有一次发布尚未确认`,
+    }[receipt.outcome];
+    return `上次处理这条指令时，${result}。本次没有重复操作，也没有重新查询当前分类。`;
+  }
   if (receipt.outcome === 'published') return `已改为${name}并更新公开文章，访客现在可见。`;
   if (receipt.outcome === 'unchanged')
     return receipt.state !== 'published' || receipt.visibleNow
