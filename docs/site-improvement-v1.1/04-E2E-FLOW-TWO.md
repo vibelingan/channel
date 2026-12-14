@@ -54,9 +54,14 @@
 - **断言原文**(不放宽):SSG 详情页 `img[data-product-media="image"]` 需
   `complete && naturalWidth > 0`(HTML 里有 src 不算加载)。
 - 样本两款:`p-acc01279-3969-4683-ab68-2f4a13129bdf`、`p-0b06c67c-5a8e-42eb-a028-1e0a0dcfcb20`。
-- 本地表现:断言超时(30s);诊断证实页面主图元素不渲染——本地 mock 供给的
-  sections-media detail 视图被客户端校验拒绝(与首批 04 记录的离线数据限制同源),
-  属测试环境限制,非本批代码缺陷。
+- 本地表现:断言超时(30s);诊断证实页面主图元素不渲染。回放口径已修正:
+  归档中只有普通详情捕获(`catalog-product-detail-v1`),**没有** sections-media
+  分页视图捕获——旧版脚本把普通详情回放给 `view=sections-media&pagination=byte-budget-v1`
+  的分页请求,被客户端校验拒绝;本版改为对该类分页请求忠实 404(不伪造视图数据,
+  也不再把普通详情用于分页请求)。归档补齐 sections-media 捕获前,本地仍无法
+  验证画廊,属测试环境限制,非本批代码缺陷。
+- 历史失败结果保留:2026-12-14 复测 52 过/2 败(败项即本断言,desktop/mobile 各一,
+  旧回放口径下跑出),不放宽、不重跑,断言原文如上。
 - 交叉证据:两款主图线上直访均 200(249,572 B / 164,817 B,`server: tcbgw`);
   详情页 HTML 含主图相对径,生产加载正常(首批已交叉证明)。
 - **移交**:由用户在生产环境补验画廊加载;本地脚本保留该失败断言,复现步骤见下。
@@ -64,15 +69,16 @@
 ## 复现步骤
 
 ```bash
-# 依赖(仓库外,均在 ~/v11-audit-archive/):
-#   products-live.json(528 款线上导出)、taxonomy-{headphones,ai-gadgets}.json、
-#   snapshot-samples10.json(详情样本)、subcat-map.json(子类逐款分配);
-#   /tmp/v11-audit/snapshot-samples10.json 同源副本;node_modules 内 playwright-core。
-# 1. 构建与预览(SEO_CATALOG_SNAPSHOT 配方,见 CI):
+# 依赖(全部读自同一个可配置归档目录,默认 ~/v11-audit-archive/,ARCHIVE_DIR 可覆盖):
+#   products-live.json(528 款线上导出)、snapshot-samples10.json(10 款样本+普通详情捕获)、
+#   subcat-map.json(子类逐款分配)、taxonomy-{headphones,ai-gadgets}.json。
+#   环境变量:ARCHIVE_DIR(归档目录)/ LIVE_URL(线上基线,默认 https://supplychainsai.com)
+#   / LOCAL_URL(本地预览,默认 http://localhost:4399)。
+# 1. 构建(实际传入 10 款快照,与 CI 同配方)与预览:
 corepack pnpm --filter @vibelingan-channel/site seo:fixture /tmp/channel-product-seo-fixture.json
-corepack pnpm --filter @vibelingan-channel/site build   # 带 SEO_CATALOG_SNAPSHOT=/tmp/channel-product-seo-fixture.json
+SEO_CATALOG_SNAPSHOT=/tmp/channel-product-seo-fixture.json corepack pnpm --filter @vibelingan-channel/site build
 corepack pnpm --filter @vibelingan-channel/site exec astro preview --port 4399
-# 2. 跑双端对照(live 4 流 + 本地 4 流,约 10 分钟):
+# 2. 跑双端对照(live 4 流 + 本地 4 流,约 10 分钟;ESM 脚本,依赖仓库 @playwright/test):
 node docs/site-improvement-v1.1/data/verify-flow-two.js
 # 3. 结果 JSON 与截图(仓库外):
 #   ~/v11-audit-archive/flow-two-result-20261214.json、shots/flow2-20261214/
