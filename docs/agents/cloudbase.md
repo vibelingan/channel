@@ -46,6 +46,11 @@ upload/cleanup timings for making a deploy faster: the project skill
   (seo-blog-server-apis / -stage / -switch), then rerun. Live had no header
   on 2026-12-14, so the first `test` deploy of the article-intent change
   stops there.
+- Rollback: once any article stores a category, never deploy or switch back
+  to a function, admin or Blog page service build older than
+  `ARTICLE_CONTENT_VERSION` 2. Older builds reject the field: admin open and
+  save, single-article reads and `/blog/` fail. The deploy check above only
+  guards the forward direction.
 - API base: `https://diversity-123-d9grnqfux221323bb.service.tcloudbase.com`.
 
 ## Deploy timing and failure modes
