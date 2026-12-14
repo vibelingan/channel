@@ -71,7 +71,17 @@ python3 docs/site-improvement-v1.1/data/test_a1_pack_rules.py
   release-drill-journal 时钟修正(原 CI 报 ARTIFACT_EXPIRED 的两项)复测通过;
   本机另查出 cloudbase-function-code-upload 32 项因缺 `zip` 二进制失败,装 zip 后全绿(纯环境项);
 - 生成器回归测试:16/16 通过;文案包 11 类残留自检全 0;
-- 双端 e2e(卡片/详情/筛选/分页,同一批有图有价有 MOQ 样本):随本批 PR 附(见 01 文档与 PR 描述)。
+- 双端 e2e 一条流(评审项 2 首步,已跑通):现站 live 卡片(改前带描述) vs 本地构建卡片(改后)同款对照,
+  **23 项断言通过、2 项为本地 mock 环境限制**(见下),截图 6 张存 `~/v11-audit-archive/shots/{before2,after2}-20261214/`;
+  - 通过项(双端): 同款卡片名称/价格/起订量在位、**卡片无描述(A-1 生效)**、主图真实加载、无加载错误横幅、
+    点击卡片同页详情带渲染品名、详情页品名渲染且无失败提示;
+  - 视觉复核: 卡片网格仅含 品名/主图/价格/MOQ/查看详情, 全部真实产品照片, 布局无破碎;
+  - 测试环境: 本地 preview 无后端, /api 由 Playwright 路由 mock 供给(mockCatalogTaxonomy 同款口径,
+    列表数据=线上真实导出 528 款, taxonomy/detail 视图=线上公网端点捕获, 图片=线上 CDN 直链/代理);
+  - 本地环境限制(非本批代码缺陷,2 项): 详情画廊的 sections-media 分页视图无法离线供给
+    (线上真响应含本源绝对图径被本地解码器拒绝;原始 detail 视图则画廊为空),
+    已用线上详情页 HTML 交叉证明同款相对图径在生产正常加载;
+  - 待扩展(下轮): 筛选(分类勾选)、分页(page 2)、多家族样本。
 
 ## 待甲方确认(汇总)
 
