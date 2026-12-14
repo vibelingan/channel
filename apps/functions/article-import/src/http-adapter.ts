@@ -7,6 +7,7 @@ type Service = Pick<ImportService, 'create' | 'get'> &
       state(credential: string, operationId: string): Promise<unknown>;
       sync(credential: string, operationId: string, input: unknown): Promise<unknown>;
       change(credential: string, operationId: string, input: unknown): Promise<unknown>;
+      category?(credential: string, input: unknown): Promise<unknown>;
     };
     images?: {
       state(credential: string, operationId: string): Promise<unknown>;
@@ -59,6 +60,8 @@ export async function handleArticleImportEvent(
     const publicationRoute = new RegExp(
       `^${root}/(article-import-[a-f0-9]{64})/(publication|source)$`,
     ).exec(path);
+    // Category changes address any published article by URL, so the route has no import identity.
+    const categoryRoute = path === `${root}/category`;
     const imageRoute = new RegExp(
       `^${root}/(article-import-[a-f0-9]{64})/images/(state|intent|complete|attach)$`,
     ).exec(path);
@@ -68,7 +71,8 @@ export async function handleArticleImportEvent(
       path !== `${root}/health` &&
       path !== `${root}/credential-rotation` &&
       !imageRoute &&
-      !publicationRoute
+      !publicationRoute &&
+      !categoryRoute
     )
       return failure(404, 'NOT_FOUND', 'Route not found.');
     if (!service) return failure(503, 'UNAVAILABLE', 'Draft integration is not enabled.');
@@ -84,6 +88,7 @@ export async function handleArticleImportEvent(
     }
     const isPost =
       path === root ||
+      categoryRoute ||
       path === `${root}/credential-rotation` ||
       Boolean(imageRoute && imageRoute[2] !== 'state');
     const allowedMethods = publicationRoute
@@ -107,6 +112,8 @@ export async function handleArticleImportEvent(
       /^Bearer ([A-Za-z0-9][A-Za-z0-9_-]{0,47}\.[a-f0-9]{64})$/,
     )?.[1];
     if (!credential) return failure(401, 'UNAUTHORIZED', 'Draft integration is unavailable.');
+    if (categoryRoute && !service.publication?.category)
+      return failure(503, 'UNAVAILABLE', 'Category integration is not enabled.');
     if (publicationRoute && !service.publication)
       return failure(503, 'UNAVAILABLE', 'Publication integration is not enabled.');
     if (imageRoute && !service.images)
@@ -146,6 +153,11 @@ export async function handleArticleImportEvent(
     } catch {
       return failure(400, 'INVALID_REQUEST', 'Invalid UTF-8 JSON body.');
     }
+    if (categoryRoute && service.publication?.category)
+      return response(200, {
+        ok: true,
+        data: await service.publication.category(credential, body),
+      });
     if (publicationRoute && service.publication)
       return response(200, {
         ok: true,

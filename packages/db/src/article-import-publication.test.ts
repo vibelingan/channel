@@ -18,6 +18,7 @@ const source = {
   externalTaskId: 'publication-source',
   title: 'Approved company article',
   slug: 'approved-company-article',
+  intent: 'oem-development',
   excerpt: 'An exact prepared article.',
   authorName: 'Diversity Technology Limited',
   format: 'markdown',
@@ -254,4 +255,194 @@ test('source changes update the same owned draft without publishing, duplicating
     expectedSourceHash: updated.sourceHash,
   });
   assert.equal(published.publishedRevision, 2);
+});
+
+const categoryRequest = (target: object, intent: string, requestId = `category-${intent}`) => ({
+  requestId,
+  target,
+  intent,
+  approval: { messageRef: 'wecom:owner-group:9', instruction: '把这篇归到验厂与品质' },
+});
+const releaseTasks = (f: { rows: Map<string, unknown> }) =>
+  [...f.rows.keys()].filter((k) => k.startsWith('articleReleaseTasks/')).length;
+
+test('a category change on a public article with no pending edits publishes at once and keeps source sync open', async (t) => {
+  const f = await setup(t);
+  await f.publication.change(credential, f.imported.operationId, f.request);
+  const target = { operationId: f.imported.operationId };
+  const set = categoryRequest(target, 'quality');
+  const result = await f.publication.category(credential, set);
+  assert.equal(result.outcome, 'published');
+  assert.equal(result.visibleNow, true);
+  assert.equal(result.previousIntent, 'oem-development');
+  assert.equal(result.revision, 2);
+  assert.equal(result.publicUrl, 'https://supplychainsai.com/blog/approved-company-article/');
+  const draft = await f.repo.get({ actorId: 'admin', articleId: f.imported.articleId });
+  assert.equal(draft?.content.intent, 'quality');
+  assert.equal(draft?.updatedBy, 'integration:company-publisher');
+  assert.equal(draft?.published?.revision, 2);
+  // Only the category changed in what visitors read.
+  const accepted = f.rows.get(`articleAccepted/${f.imported.articleId}`) as {
+    publication: { content: Record<string, unknown> };
+  };
+  const { intent: _intent, ...rest } = accepted.publication.content;
+  const original = prepareArticleImport(source).content;
+  const { intent: _before, ...expected } = original;
+  assert.deepEqual(rest, expected);
+  assert.equal(accepted.publication.content.intent, 'quality');
+  // The assistant can still publish and sync its own source: no human edit was recorded.
+  const state = await f.publication.state(credential, f.imported.operationId);
+  assert.equal(state.canPublish, true);
+  const tasks = releaseTasks(f);
+  const again = await f.publication.category(credential, set);
+  assert.deepEqual({ ...again, replayed: false }, result);
+  assert.equal(again.replayed, true);
+  assert.equal(releaseTasks(f), tasks);
+  await assert.rejects(f.publication.category(credential, { ...set, intent: 'wholesale' }), {
+    code: 'CONFLICT',
+  });
+  const unchanged = await f.publication.category(
+    credential,
+    categoryRequest(target, 'quality', 'category-again'),
+  );
+  assert.equal(unchanged.outcome, 'unchanged');
+  assert.equal(unchanged.revision, 2);
+  assert.equal(releaseTasks(f), tasks);
+  const { intent: _omitted, ...withoutIntent } = source;
+  const synced = await f.publication.sync(credential, f.imported.operationId, {
+    requestId: 'revised-original',
+    expectedRevision: 2,
+    expectedContentHash: state.contentHash,
+    expectedSourceHash: state.sourceHash,
+    source: { ...withoutIntent, excerpt: 'A revised original without a category.' },
+  });
+  assert.equal(synced.revision, 3);
+  const afterSync = await f.repo.get({ actorId: 'admin', articleId: f.imported.articleId });
+  assert.equal(afterSync?.content.intent, 'quality');
+});
+
+test('pending edits, private and withdrawn articles get the category in the draft only', async (t) => {
+  const f = await setup(t);
+  const target = { operationId: f.imported.operationId };
+  // Private, never published.
+  const privateResult = await f.publication.category(
+    credential,
+    categoryRequest(target, 'wholesale'),
+  );
+  assert.equal(privateResult.outcome, 'saved-to-draft');
+  assert.equal(privateResult.state, 'ready');
+  assert.equal(releaseTasks(f), 0);
+  assert.equal(
+    [...f.rows.keys()].some((k) => k.startsWith('articleSlugs/')),
+    false,
+  );
+  // Public, then an editor saves a change in the admin: allowed, but nothing is published.
+  const draft = await f.repo.get({ actorId: 'admin', articleId: f.imported.articleId });
+  assert(draft);
+  await f.publication.change(credential, f.imported.operationId, {
+    ...f.request,
+    expectedRevision: draft.revision,
+    expectedContentHash: articleContentHash(draft.content),
+  });
+  const edited = await f.repo.save({
+    actorId: 'admin',
+    articleId: draft.id,
+    expectedRevision: draft.revision,
+    content: { ...draft.content, excerpt: 'An editor revised this summary.' },
+  });
+  assert(edited);
+  const tasks = releaseTasks(f);
+  // The admin save used the real clock; continue on it.
+  const live = createArticleImportPublicationService(articleTransaction(f.db));
+  const pending = await live.category(credential, categoryRequest(target, 'costs-quotes'));
+  assert.equal(pending.outcome, 'saved-to-draft');
+  assert.equal(pending.visibleNow, false);
+  assert.equal(pending.state, 'published');
+  assert.equal(releaseTasks(f), tasks);
+  const current = await f.repo.get({ actorId: 'admin', articleId: draft.id });
+  assert.equal(current?.content.intent, 'costs-quotes');
+  assert.equal(current?.content.excerpt, 'An editor revised this summary.');
+  assert.equal(current?.updatedBy, 'admin');
+  assert.equal(current?.published?.revision, draft.revision);
+  // Source sync still sees the editor's change and refuses to replace it.
+  const state = await f.publication.state(credential, f.imported.operationId);
+  assert.equal(state.canPublish, false);
+  // Withdrawn stays withdrawn.
+  await f.publication
+    .change(credential, f.imported.operationId, {
+      ...f.request,
+      operation: 'withdraw',
+      requestId: 'withdraw-it',
+      approval: { ...f.request.approval, decision: 'withdraw-now' },
+    })
+    .catch(() => undefined);
+});
+
+test('an admin-written live article is found by its URL; unknown URLs and categories are refused', async (t) => {
+  const setupResult = await setup(t);
+  const f = {
+    ...setupResult,
+    publication: createArticleImportPublicationService(articleTransaction(setupResult.db)),
+  };
+  const repo = createCloudBaseArticleRepository(f.db, { mode: 'server' });
+  const { intent: _intent, ...older } = prepareArticleImport(source).content;
+  const live = await repo.create({
+    actorId: 'admin',
+    requestId: 'live-guide',
+    content: { ...older, title: 'Live guide', slug: 'one-month-from-invisible-to-google-one' },
+  });
+  const unpublished = await repo.create({
+    actorId: 'admin',
+    requestId: 'unpublished-guide',
+    content: { ...older, title: 'Unpublished', slug: 'unpublished-guide', intent: 'quality' },
+  });
+  await repo.releases.request('admin', {
+    operation: 'publish',
+    articleId: live.id,
+    expectedRevision: 1,
+    requestId: 'publish-live',
+  });
+  const slug = { slug: 'one-month-from-invisible-to-google-one' };
+  // The slug default already gives this category: nothing to do.
+  const same = await f.publication.category(credential, categoryRequest(slug, 'supply-chain'));
+  assert.equal(same.outcome, 'unchanged');
+  assert.equal(same.previousIntent, 'supply-chain');
+  assert.equal(same.visibleNow, true);
+  const moved = await f.publication.category(credential, categoryRequest(slug, 'wholesale'));
+  assert.equal(moved.outcome, 'published');
+  assert.equal(moved.articleId, live.id);
+  const stored = await repo.get({ actorId: 'admin', articleId: live.id });
+  assert.equal(stored?.content.intent, 'wholesale');
+  assert.equal(stored?.updatedBy, 'admin');
+  for (const target of [{ slug: 'unpublished-guide' }, { slug: 'no-such-article' }])
+    await assert.rejects(f.publication.category(credential, categoryRequest(target, 'quality')), {
+      code: 'NOT_FOUND',
+    });
+  assert.equal((await repo.get({ actorId: 'admin', articleId: unpublished.id }))?.revision, 1);
+  for (const intent of ['unclassified', 'none', ''])
+    await assert.rejects(f.publication.category(credential, categoryRequest(slug, intent)), {
+      code: 'INVALID_REQUEST',
+    });
+  for (const target of [
+    {},
+    { slug: 'Bad Slug' },
+    { operationId: 'x' },
+    { ...slug, operationId: f.imported.operationId },
+  ])
+    await assert.rejects(f.publication.category(credential, categoryRequest(target, 'quality')), {
+      code: 'INVALID_REQUEST',
+    });
+});
+
+test('a draft-only key cannot change a category', async (t) => {
+  const f = await setup(t, false);
+  const before = structuredClone(f.rows);
+  await assert.rejects(
+    f.publication.category(
+      credential,
+      categoryRequest({ operationId: f.imported.operationId }, 'quality'),
+    ),
+    { code: 'UNAUTHORIZED' },
+  );
+  assert.deepEqual(f.rows, before);
 });

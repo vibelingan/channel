@@ -42,7 +42,7 @@ def run(args):
                 time.sleep(0.1)
         if args.get_import and not re.fullmatch(r"article-import-[a-f0-9]{64}", args.get_import):
             raise ValueError("Invalid import identity")
-        if sum(bool(x) for x in (args.maintain, args.get_import, args.image_job, args.publication)) > 1:
+        if sum(bool(x) for x in (args.maintain, args.get_import, args.image_job, args.publication, args.category)) > 1:
             raise ValueError("One operation required")
         if args.image_job and not Path(args.image_job).is_absolute():
             raise ValueError("Absolute image job required")
@@ -52,6 +52,8 @@ def run(args):
         command = [args.node, args.bundle, "--credential", str(credential)]
         if args.publication:
             command.append('--publication')
+        elif args.category:
+            command.append('--category')
         elif args.maintain:
             command.append("--maintain")
         elif args.get_import:
@@ -80,6 +82,7 @@ if __name__ == "__main__":
     parser.add_argument("--get-import")
     parser.add_argument("--image-job")
     parser.add_argument("--publication", action="store_true")
+    parser.add_argument("--category", action="store_true")
     try:
         sys.exit(run(parser.parse_args()))
     except (ValueError, OSError, TimeoutError, subprocess.TimeoutExpired):

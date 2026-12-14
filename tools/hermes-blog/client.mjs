@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import { z } from 'zod';
 import { fetchFully } from '../../scripts/smoke-http.mjs';
-import { publicationReceiptSchema } from './publication-contract.mjs';
+import { categoryReceiptSchema, publicationReceiptSchema } from './publication-contract.mjs';
 const siteOrigin = 'https://supplychainsai.com';
 const apiOrigin =
   'https://diversity-123-d9grnqfux221323bb-1443560658.ap-shanghai.app.tcloudbase.com';
@@ -111,11 +111,28 @@ export function createBlogToolClient(config, { request = fetchFully, pause = del
       const envelope = z
         .object({
           ok: z.literal(true),
-          data: publication ? publicationReceiptSchema : receiptSchema,
+          data:
+            publication === 'category'
+              ? categoryReceiptSchema
+              : publication
+                ? publicationReceiptSchema
+                : receiptSchema,
         })
         .strict()
         .parse(JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(response.body)));
       const r = envelope.data;
+      if (publication === 'category') {
+        // An imported article keeps its derived identity; a URL target keeps its URL.
+        if (
+          response.status !== 200 ||
+          ('operationId' in input.target
+            ? r.articleId !== input.target.operationId.replace('article-import-', 'article-')
+            : r.slug !== input.target.slug) ||
+          r.intent !== input.intent
+        )
+          throw Error('Category response identity differs');
+        return r;
+      }
       if (
         r.operationId !== expectedOperation ||
         r.articleId !== expectedOperation.replace('article-import-', 'article-') ||
@@ -156,6 +173,18 @@ export function createBlogToolClient(config, { request = fetchFully, pause = del
         operationId,
         true,
       ),
+    /** Sets one of the seven categories on an imported article or on a published URL. */
+    setCategory: (input) => {
+      if (trusted.draftKey) throw new BlogToolError('隔离草稿连接没有改分类能力。');
+      const target = input?.target ?? {};
+      if (
+        'operationId' in target
+          ? !/^article-import-[a-f0-9]{64}$/.test(target.operationId ?? '')
+          : !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(target.slug ?? '')
+      )
+        throw new BlogToolError('文章编号或网址无效。');
+      return call('POST', `${root}/category`, input, null, 'category');
+    },
     syncSource: (operationId, input) =>
       call('POST', `${root}/${checkedOperation(operationId)}/source`, input, operationId, true),
     createDraft: async (input) => {

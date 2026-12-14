@@ -17,7 +17,7 @@ import { articleSdkFixture } from '../../packages/db/src/article-sdk-fixture.tes
 import { BlogToolError, createBlogToolClient } from './client.mjs';
 import { draftInput } from './input.mjs';
 import { kbDraftRequest, kbSourceHash } from './kb-draft.mjs';
-import { publishKbDocument } from './publication.mjs';
+import { publishKbDocument, setArticleCategory } from './publication.mjs';
 const binding = {
   siteId: 'supplychainsai.com',
   integrationId: 'publisher-integration',
@@ -43,7 +43,7 @@ const approval = {
   messageRef: 'wecom:customer:message-1',
   instruction: 'Publish this article on our company Blog.',
 };
-function fixture(t) {
+function fixture(t, publicationClock = () => now + 1000) {
   const f = articleSdkFixture(t);
   let visible = true;
   const calls = [];
@@ -66,7 +66,7 @@ function fixture(t) {
   const transaction = articleTransaction(f.db);
   const service = {
     ...createArticleImportService(transaction, () => now),
-    publication: createArticleImportPublicationService(transaction, () => now + 1000),
+    publication: createArticleImportPublicationService(transaction, publicationClock),
   };
   const request = async (method, url, options) => {
     calls.push([method, new URL(url).pathname]);
@@ -207,4 +207,110 @@ test('source update stays on the same article; a human-edited draft is never rep
     (await f.repo.get({ actorId: 'admin', articleId: d.id })).content.title,
     'Human changes',
   );
+});
+
+test('the category tool publishes a clean public article at once, retries to the same result and never touches pending edits or private articles', async (t) => {
+  // Admin saves use the real clock; keep the publisher on it too.
+  const f = fixture(t, Date.now);
+  const releases = () => [...f.rows.keys()].filter((k) => k.startsWith('articleReleaseTasks/'));
+  const accepted = (articleId) => f.rows.get(`articleAccepted/${articleId}`)?.publication;
+  const first = await publishKbDocument(f.client, binding, selected, approval, {
+    request: f.request,
+  });
+  const ask = {
+    documentId: selected.documentId,
+    workspaceId: selected.workspaceId,
+    intent: 'quality',
+    approval: { messageRef: 'wecom:owner:category-1', instruction: '把这篇归到验厂与品质' },
+  };
+  const set = await setArticleCategory(f.client, binding, ask);
+  assert.equal(set.outcome, 'published');
+  assert.equal(set.visibleNow, true);
+  assert.equal(set.articleId, first.articleId);
+  assert.equal(set.message, '已改为「验厂与品质」并更新公开文章，访客现在可见。');
+  assert.equal(accepted(first.articleId).content.intent, 'quality');
+  const tasks = releases().length;
+  const retried = await setArticleCategory(f.client, binding, ask);
+  assert.deepEqual({ ...retried, replayed: false }, set);
+  assert.equal(retried.replayed, true);
+  assert.equal(releases().length, tasks);
+  // Publishing the same knowledge-base document again still works: no human edit was recorded.
+  const again = await publishKbDocument(
+    f.client,
+    binding,
+    selected,
+    { ...approval, messageRef: 'wecom:customer:message-again' },
+    { request: f.request },
+  );
+  assert.equal(again.alreadyPublished, true);
+
+  // Pending edits: the category goes to the draft only, visitors keep the published version.
+  const d = await f.repo.get({ actorId: 'admin', articleId: first.articleId });
+  await f.repo.save({
+    actorId: 'admin',
+    articleId: d.id,
+    expectedRevision: d.revision,
+    content: { ...d.content, excerpt: 'An editor is still reviewing this.' },
+  });
+  const pending = await setArticleCategory(f.client, binding, {
+    ...ask,
+    intent: 'wholesale',
+    approval: { ...ask.approval, messageRef: 'wecom:owner:category-2' },
+  });
+  assert.equal(pending.outcome, 'saved-to-draft');
+  assert.match(pending.message, /未发布的修改，分类在下次发布后显示/);
+  assert.equal(accepted(first.articleId).content.intent, 'quality');
+  const draft = await f.repo.get({ actorId: 'admin', articleId: first.articleId });
+  assert.equal(draft.content.intent, 'wholesale');
+  assert.equal(draft.content.excerpt, 'An editor is still reviewing this.');
+  assert.equal(releases().length, tasks);
+
+  // A private draft stays private.
+  const privateSource = {
+    documentId: 43,
+    workspaceId: '2',
+    article: { ...selected.article, title: 'Private article', slug: 'private-article' },
+  };
+  const created = await f.client.createDraft(kbDraftRequest(binding, privateSource));
+  const hidden = await setArticleCategory(f.client, binding, {
+    ...ask,
+    documentId: 43,
+    intent: 'costs-quotes',
+  });
+  assert.equal(hidden.outcome, 'saved-to-draft');
+  assert.equal(hidden.state, 'ready');
+  assert.equal(hidden.publicUrl, null);
+  assert.equal(accepted(created.articleId), undefined);
+  assert.match(hidden.message, /尚未公开，发布后显示/);
+
+  // Unknown categories and URLs are refused without a change.
+  const before = structuredClone(f.rows);
+  await assert.rejects(setArticleCategory(f.client, binding, { ...ask, intent: 'unclassified' }));
+  await assert.rejects(
+    f.client.setCategory({
+      requestId: 'raw-unknown-category',
+      target: { slug: 'prepared-article' },
+      intent: 'unclassified',
+      approval: ask.approval,
+    }),
+    (e) => e instanceof BlogToolError && e.status === 400,
+  );
+  await assert.rejects(
+    setArticleCategory(f.client, binding, {
+      slug: 'no-such-article',
+      intent: 'quality',
+      approval: ask.approval,
+    }),
+    /这个网址没有发布过文章/,
+  );
+  assert.deepEqual(f.rows, before);
+  // The same live article is also reachable by its public URL.
+  const byUrl = await setArticleCategory(f.client, binding, {
+    slug: 'prepared-article',
+    intent: 'wholesale',
+    approval: ask.approval,
+  });
+  assert.equal(byUrl.outcome, 'unchanged');
+  assert.equal(byUrl.articleId, first.articleId);
+  assert.match(byUrl.message, /草稿已经是「批发与选品」/);
 });

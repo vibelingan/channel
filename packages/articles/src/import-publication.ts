@@ -8,6 +8,7 @@ import {
 } from './import-credentials.ts';
 import { validateStoredArticleImport } from './import-store.ts';
 import { ArticleImportError, importHash, prepareArticleImport } from './import.ts';
+import { type ArticleIntent, ArticleIntentSchema, effectiveArticleIntent } from './intents.ts';
 import { articleImageIds } from './media.ts';
 import { parsePublishedArticle } from './publication.ts';
 import { createArticleReleaseStore } from './release-store.ts';
@@ -82,7 +83,8 @@ function known(error: unknown): ArticleImportError | null {
   }
   return null;
 }
-async function owned(store: ArticleStore, credential: string, operationId: string, time: number) {
+/** The separately granted publication capability; draft-only keys never pass. */
+async function publisher(store: ArticleStore, credential: string, time: number) {
   const auth = parseIntegrationCredential(credential);
   const key = await authorizedIntegration(store, auth, time);
   if (!key) return fail('UNAUTHORIZED', 'Publication access is unavailable.');
@@ -97,6 +99,10 @@ async function owned(store: ArticleStore, credential: string, operationId: strin
     access.data.integrationId !== key.integrationId
   )
     return fail('UNAUTHORIZED', 'Publication access is unavailable.');
+  return key;
+}
+async function owned(store: ArticleStore, credential: string, operationId: string, time: number) {
+  const key = await publisher(store, credential, time);
   const value = await store.read('articleImports', operationId);
   if (
     !value ||
@@ -167,6 +173,96 @@ const auditSchema = z
     messageRefHash: hash,
   })
   .strict();
+
+const slug = z
+  .string()
+  .max(120)
+  .regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/);
+/** Sets one of the seven categories on an existing article; nothing else in the article changes. */
+export const ArticleCategoryRequestSchema = z
+  .object({
+    requestId: identity,
+    target: z.union([
+      // An article this integration imported from its knowledge base.
+      z
+        .object({ operationId: operationIdentity })
+        .strict(),
+      // Any article that has been published at this URL, including ones written in the admin.
+      z
+        .object({ slug })
+        .strict(),
+    ]),
+    intent: ArticleIntentSchema,
+    approval: z
+      .object({
+        messageRef: z.string().trim().min(1).max(200),
+        instruction: z.string().trim().min(1).max(1000),
+      })
+      .strict(),
+  })
+  .strict();
+const categoryRecordSchema = z
+  .object({
+    _id: z.string().regex(/^category-request-[a-f0-9]{64}$/),
+    kind: z.literal('category'),
+    siteId: z.literal('supplychainsai.com'),
+    integrationId: z.string(),
+    requestHash: hash,
+    articleId: identity,
+    intent: ArticleIntentSchema,
+    previousIntent: ArticleIntentSchema.nullable(),
+    revisionBefore: z.number().int().positive().safe(),
+    revision: z.number().int().positive().safe(),
+    publishedRevisionBefore: z.number().int().positive().safe().nullable(),
+    publish: z.boolean(),
+    createdAt: z.string().datetime(),
+    messageRefHash: hash,
+  })
+  .strict();
+export interface ArticleCategoryReceipt {
+  articleId: string;
+  slug: string;
+  intent: ArticleIntent;
+  previousIntent: ArticleIntent | null;
+  changed: boolean;
+  revision: number;
+  state: 'ready' | 'published' | 'withdrawn';
+  publicUrl: string | null;
+  /** unchanged: it already had this category. published: visitors see it now. saved-to-draft: it shows after the next publish. */
+  outcome: 'unchanged' | 'published' | 'saved-to-draft';
+  visibleNow: boolean;
+  replayed: boolean;
+}
+async function categoryTarget(
+  store: ArticleStore,
+  key: ArticleIntegration,
+  target: z.infer<typeof ArticleCategoryRequestSchema>['target'],
+): Promise<string> {
+  if ('operationId' in target) {
+    const value = await store.read('articleImports', target.operationId);
+    if (
+      !value ||
+      typeof value !== 'object' ||
+      Reflect.get(value, 'integrationId') !== key.integrationId
+    )
+      return fail('NOT_FOUND', 'Owned article was not found.');
+    const imported = await validateStoredArticleImport(store, value, key);
+    if (imported._id !== target.operationId) throw Error('Category import identity differs');
+    return imported.articleId;
+  }
+  // Published URLs are reserved permanently; unpublished drafts have no unique URL.
+  const owner = z
+    .object({ _id: z.literal(target.slug), articleId: identity })
+    .strict()
+    .nullable()
+    .parse(await store.read('articleSlugs', target.slug));
+  if (!owner)
+    return fail(
+      'NOT_FOUND',
+      'No article has been published at this URL. Use its knowledge-base document, or set the category in the admin.',
+    );
+  return owner.articleId;
+}
 
 /** Publication is a separately granted server capability; old draft keys remain draft-only. */
 export function createArticleImportPublicationService(
@@ -330,6 +426,166 @@ export function createArticleImportPublicationService(
           contentHash: articleContentHash(next.content),
           sourceHash: prepared.requestHash,
         };
+      });
+    },
+    /**
+     * Changes only the category, as a new draft revision. If the article was public with no
+     * unpublished changes, that revision is published too; otherwise visitors see it after the
+     * next publish. The last editor stays recorded, so source sync keeps its human-edit check.
+     */
+    category: async (credential: string, value: unknown): Promise<ArticleCategoryReceipt> => {
+      const input = parsed(ArticleCategoryRequestSchema, value);
+      const auth = parseIntegrationCredential(credential);
+      const actorId = `publisher:${auth.keyId}`;
+      const requestHash = importHash(['category', input]);
+      const decided = await transact(async (store) => {
+        const time = clock();
+        const key = await publisher(store, credential, time);
+        const id = `category-request-${importHash([key.integrationId, input.requestId])}`;
+        const prior = await store.read('articleImports', id);
+        if (prior !== null) {
+          const record = categoryRecordSchema.parse(prior);
+          if (
+            record._id !== id ||
+            record.integrationId !== key.integrationId ||
+            record.requestHash !== requestHash
+          )
+            return fail('CONFLICT', 'This category request was already used for another change.');
+          return { record, replayed: true };
+        }
+        const articleId = await categoryTarget(store, key, input.target);
+        const rawDraft = await store.read('articleDrafts', articleId);
+        if (!rawDraft || typeof rawDraft !== 'object' || Array.isArray(rawDraft))
+          return fail('NOT_FOUND', 'Article was not found.');
+        const { _id: draftId, ...draftBody } = z.record(z.unknown()).parse(rawDraft);
+        const draft = parseArticleDraft(draftBody.draft);
+        if (draftId !== articleId || draft.id !== articleId)
+          throw Error('Article identity differs');
+        const previousIntent = effectiveArticleIntent(draft.content) ?? null;
+        const changed = previousIntent !== input.intent;
+        const next = changed
+          ? saveArticleDraft(draft, {
+              expectedRevision: draft.revision,
+              // Keep the last editor: a category change is neither a human edit nor a source sync.
+              editorId: draft.updatedBy,
+              now: new Date(time).toISOString(),
+              content: { ...draft.content, intent: input.intent },
+            })
+          : draft;
+        const { _id: _recordId, ...record } = categoryRecordSchema.parse({
+          _id: id,
+          kind: 'category',
+          siteId: key.siteId,
+          integrationId: key.integrationId,
+          requestHash,
+          articleId,
+          intent: input.intent,
+          previousIntent,
+          revisionBefore: draft.revision,
+          revision: next.revision,
+          publishedRevisionBefore: draft.published?.revision ?? null,
+          // Only a public article with no unpublished changes is republished. Never a private or
+          // withdrawn one, and never someone else's pending edits.
+          publish: changed && draft.published?.revision === draft.revision,
+          createdAt: new Date(time).toISOString(),
+          messageRefHash: importHash(input.approval.messageRef),
+        });
+        if (changed) await store.write('articleDrafts', articleId, { ...draftBody, draft: next });
+        await store.write('articleImports', id, record);
+        return { record: { _id: id, ...record }, replayed: false };
+      });
+      const { record } = decided;
+      if (record.publish) {
+        const release = createArticleReleaseStore(transaction, clock, {
+          mode: 'server',
+          authorizeRequest: async (store, actor, request) => {
+            await publisher(store, credential, clock());
+            const current = categoryRecordSchema.parse(
+              await store.read('articleImports', record._id),
+            );
+            const rawDraft = await store.read('articleDrafts', record.articleId);
+            const draft = parseArticleDraft(
+              rawDraft && typeof rawDraft === 'object' ? Reflect.get(rawDraft, 'draft') : null,
+            );
+            if (
+              actor !== actorId ||
+              request.operation !== 'publish' ||
+              request.articleId !== record.articleId ||
+              request.expectedRevision !== record.revision ||
+              JSON.stringify(current) !== JSON.stringify(record)
+            )
+              throw Error('Category publication target differs');
+            if (
+              draft.revision !== record.revision ||
+              draft.published?.revision !== record.publishedRevisionBefore
+            )
+              throw new ArticleDraftError(
+                'CONFLICT',
+                'The article changed after its category was saved; it shows after the next publish.',
+              );
+          },
+        });
+        try {
+          await release.request(actorId, {
+            operation: 'publish',
+            articleId: record.articleId,
+            expectedRevision: record.revision,
+            requestId: `category:${record._id.slice('category-request-'.length)}`,
+          });
+        } catch (error) {
+          // Already published by an earlier attempt, or edited since: the final read reports it.
+          if (!(error instanceof ArticleDraftError && error.code === 'CONFLICT'))
+            throw (
+              known(error) ??
+              new ArticleImportError(
+                'UNAVAILABLE',
+                'The category change could not be confirmed. Keep the same request.',
+              )
+            );
+        }
+      }
+      return transact(async (store) => {
+        await publisher(store, credential, clock());
+        const current = categoryRecordSchema.parse(await store.read('articleImports', record._id));
+        if (JSON.stringify(current) !== JSON.stringify(record))
+          throw Error('Category request record changed');
+        const rawDraft = await store.read('articleDrafts', record.articleId);
+        const draft = parseArticleDraft(
+          rawDraft && typeof rawDraft === 'object' ? Reflect.get(rawDraft, 'draft') : null,
+        );
+        const accepted = await store.read('articleAccepted', record.articleId);
+        const head = await store.read('articleReleaseHeads', record.articleId);
+        const published =
+          accepted && typeof accepted === 'object' ? Reflect.get(accepted, 'publication') : null;
+        const article =
+          published === null || published === undefined ? null : parsePublishedArticle(published);
+        if (
+          article &&
+          (article.articleId !== draft.id || article.revision !== draft.published?.revision)
+        )
+          throw Error('Current publication reference differs');
+        const changed = record.revision !== record.revisionBefore;
+        return {
+          articleId: record.articleId,
+          slug: article?.content.slug ?? draft.content.slug,
+          intent: record.intent,
+          previousIntent: record.previousIntent,
+          changed,
+          revision: record.revision,
+          state: article
+            ? 'published'
+            : head && typeof head === 'object' && Reflect.get(head, 'firstPublishedAt') != null
+              ? 'withdrawn'
+              : 'ready',
+          publicUrl: article ? `https://supplychainsai.com/blog/${article.content.slug}/` : null,
+          outcome: !changed
+            ? 'unchanged'
+            : record.publish && (draft.published?.revision ?? 0) >= record.revision
+              ? 'published'
+              : 'saved-to-draft',
+          visibleNow: article ? effectiveArticleIntent(article.content) === record.intent : false,
+          replayed: decided.replayed,
+        } satisfies ArticleCategoryReceipt;
       });
     },
     change: async (

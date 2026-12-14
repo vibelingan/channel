@@ -1,6 +1,8 @@
 import { createHash } from 'node:crypto';
+import { z } from 'zod';
 import { fetchFully } from '../../scripts/smoke-http.mjs';
 import { BlogToolError } from './client.mjs';
+import { articleCategory, categoryNames } from './input.mjs';
 import { kbDraftRequest, kbImportOperation, kbSourceHash } from './kb-draft.mjs';
 import { publicationApproval } from './publication-contract.mjs';
 
@@ -118,4 +120,67 @@ export async function publishKbDocument(
   if (result.publishedContentHash !== current.contentHash)
     throw new BlogToolError('当前公开版本与本次指定成稿不同；没有覆盖后来变更。请核对原任务。');
   return verifyPublicArticle(result, source.article.title, request);
+}
+
+const categoryInput = z
+  .object({
+    documentId: z.number().int().positive().safe().optional(),
+    workspaceId: z.string().optional(),
+    slug: z
+      .string()
+      .max(120)
+      .regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/)
+      .optional(),
+    intent: articleCategory,
+    approval: z
+      .object({
+        messageRef: z.string().trim().min(1).max(200),
+        instruction: z.string().trim().min(1).max(1000),
+      })
+      .strict(),
+  })
+  .strict()
+  .refine((x) => (x.documentId === undefined) !== (x.slug === undefined))
+  .refine((x) => (x.documentId === undefined) === (x.workspaceId === undefined));
+function categoryMessage(receipt) {
+  const name = `「${categoryNames[receipt.intent]}」`;
+  if (receipt.outcome === 'published') return `已改为${name}并更新公开文章，访客现在可见。`;
+  if (receipt.outcome === 'unchanged')
+    return receipt.state !== 'published' || receipt.visibleNow
+      ? `这篇文章已经是${name}，没有改动。`
+      : `草稿已经是${name}，没有改动；访客在下次发布后看到。`;
+  if (receipt.state === 'published')
+    return `已改为${name}并存入草稿。这篇文章还有未发布的修改，分类在下次发布后显示。`;
+  if (receipt.state === 'withdrawn') return `已改为${name}并存入草稿。文章已撤回，没有重新公开。`;
+  return `已改为${name}并存入草稿。文章尚未公开，发布后显示。`;
+}
+
+/** Changes only the category. The website decides whether visitors see it now. */
+export async function setArticleCategory(client, binding, value) {
+  const input = categoryInput.parse(value);
+  const target =
+    input.documentId === undefined
+      ? { slug: input.slug }
+      : { operationId: kbImportOperation(binding, input.documentId, input.workspaceId) };
+  try {
+    const receipt = await client.setCategory({
+      // Retries of the same instruction keep the same request; a different category is a new one.
+      requestId: `category:${hash([target, input.intent, input.approval.messageRef])}`,
+      target,
+      intent: input.intent,
+      approval: input.approval,
+    });
+    return { ...receipt, message: categoryMessage(receipt) };
+  } catch (error) {
+    if (error instanceof BlogToolError && error.status === 404)
+      throw new BlogToolError(
+        input.documentId === undefined
+          ? '这个网址没有发布过文章。从未公开的草稿请在后台设置分类，或提供它的知识库文档编号。'
+          : '这篇知识库文档还没有存入网站，先保存网站草稿再改分类。',
+        404,
+      );
+    if (error instanceof BlogToolError && error.status === 400)
+      throw new BlogToolError('分类只能是七个分类之一，未做改动。', 400);
+    throw error;
+  }
 }
