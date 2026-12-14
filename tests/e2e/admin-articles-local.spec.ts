@@ -1,10 +1,41 @@
-import { readFile } from 'node:fs/promises';
-import { type Page, expect, test } from '@playwright/test';
+import { readFile, rm } from 'node:fs/promises';
+import { join } from 'node:path';
+import { type Page, test as base, expect } from '@playwright/test';
 import { appendArticleParagraph } from './helpers/article-editor-input.ts';
 import { signInAdminThroughUi } from './helpers/ui-admin-login.ts';
 
 const database = process.env.E2E_CATALOG_LOCAL_DB;
 const site = process.env.E2E_SITE_URL;
+// The local server allows 10 sign-ins per source per minute (fixed window), and every request
+// from this browser comes from 127.0.0.1. Signing in once per test exceeded it. Each worker signs
+// in once through the real form and its tests reuse that browser storage; only the draft-link
+// test signs in again, in its own fresh context. A run therefore signs in workers + 1 times.
+const test = base.extend<object, { adminStorage: string }>({
+  storageState: ({ adminStorage }, use) => use(adminStorage),
+  adminStorage: [
+    async ({ browser }, use, workerInfo) => {
+      const file = join(
+        workerInfo.project.outputDir,
+        `.admin-articles-storage-${workerInfo.parallelIndex}.json`,
+      );
+      if (!site) throw Error('The local runner must provide its owned site.');
+      // Start signed out, whatever the default context options hold.
+      const context = await browser.newContext({
+        baseURL: site,
+        storageState: { cookies: [], origins: [] },
+      });
+      try {
+        await signInAdminThroughUi(await context.newPage(), 'admin@channel.local', 'admin');
+        await context.storageState({ path: file });
+      } finally {
+        await context.close();
+      }
+      await use(file);
+      await rm(file, { force: true });
+    },
+    { scope: 'worker' },
+  ],
+});
 // @skip-when No disposable local runner was requested; production mutation suites must not run this fixture lane.
 test.skip(
   process.env.E2E_CATALOG_LOCAL_SEED !== '1',
@@ -20,8 +51,8 @@ function ownedLabel(value: string) {
   const { retry, repeatEachIndex } = test.info();
   return retry || repeatEachIndex ? `${value}--retry${retry}-repeat${repeatEachIndex}` : value;
 }
-async function login(page: Page) {
-  await signInAdminThroughUi(page, 'admin@channel.local', 'admin');
+async function openArticles(page: Page) {
+  await page.goto('/admin', { waitUntil: 'domcontentloaded' });
   await page.getByRole('button', { name: 'Articles', exact: true }).click();
 }
 // A new article has no category until the editor chooses one of the seven.
@@ -62,7 +93,7 @@ async function open(page: Page, title: string) {
 test('real editor saves formatted content to disk, previews, reopens and survives refresh', async ({
   page,
 }) => {
-  await login(page);
+  await openArticles(page);
   await create(page, 'Blog local persistence');
   await page.getByRole('textbox', { name: 'Article body' }).press('ControlOrMeta+End');
   await page.getByRole('button', { name: 'Bold', exact: true }).click();
@@ -137,7 +168,7 @@ test('two real tabs conflict without overwriting either author input', async ({
   page,
   context,
 }) => {
-  await login(page);
+  await openArticles(page);
   await create(page, 'Blog revision collision');
   const other = await context.newPage();
   await other.goto('/admin');
@@ -162,7 +193,7 @@ test('failed connection preserves the draft and retries the same creation withou
   page,
   context,
 }) => {
-  await login(page);
+  await openArticles(page);
   await page.getByRole('button', { name: 'New article', exact: true }).click();
   await chooseCategory(page);
   await page.getByLabel('Title', { exact: true }).fill(ownedLabel('Blog offline retry'));
@@ -186,7 +217,7 @@ test('failed connection preserves the draft and retries the same creation withou
 test('discard protection covers available navigation and narrow screens have no overflow', async ({
   page,
 }) => {
-  await login(page);
+  await openArticles(page);
   await page.getByRole('button', { name: 'New article', exact: true }).click();
   await chooseCategory(page);
   await page.getByLabel('Title', { exact: true }).fill('Do not discard');
@@ -208,7 +239,7 @@ test('discard protection covers available navigation and narrow screens have no 
 test('a lost acknowledgement retries real create and save without duplicate revisions', async ({
   page,
 }) => {
-  await login(page);
+  await openArticles(page);
   await page.getByRole('button', { name: 'New article', exact: true }).click();
   await chooseCategory(page);
   await page.getByLabel('Title', { exact: true }).fill(ownedLabel('Blog lost acknowledgement'));
@@ -257,7 +288,7 @@ test('the real Tiptap schema round-trips every enabled node without losing saved
 }) => {
   const { editorContractDocument } = await import('../fixtures/article-document.ts');
   const { fromTiptapJSON } = await import('../../packages/articles/src/index.ts');
-  await login(page);
+  await openArticles(page);
   const token = await page.evaluate(() => localStorage.getItem('channel.token'));
   const api = process.env.E2E_API_URL || site;
   if (!api || !['localhost', '127.0.0.1'].includes(new URL(api).hostname))
@@ -339,7 +370,7 @@ test('the real Tiptap schema round-trips every enabled node without losing saved
 test('common formatting controls, private preview and desktop/mobile layout remain usable', async ({
   page,
 }) => {
-  await login(page);
+  await openArticles(page);
   await page.getByRole('button', { name: 'New article', exact: true }).click();
   await chooseCategory(page);
   await page.getByLabel('Title', { exact: true }).fill(ownedLabel('Editorial workspace'));
@@ -471,7 +502,7 @@ async function apiUpload(page: Page, token: string, articleId: string) {
 test('real private image upload locks save, preserves bytes, previews and reopens without storage URLs', async ({
   page,
 }) => {
-  await login(page);
+  await openArticles(page);
   await page.getByRole('button', { name: 'New article', exact: true }).click();
   await chooseCategory(page);
   await page.getByLabel('Title', { exact: true }).fill(ownedLabel('Private image acceptance'));
@@ -590,7 +621,7 @@ test('image response loss retries the same upload and replacement/removal releas
       return originalRevoke(url);
     };
   });
-  await login(page);
+  await openArticles(page);
   await create(page, 'Image retry and replacement');
   let loseOnce = true;
   await page.route('**/api/admin', async (route) => {
@@ -659,8 +690,7 @@ test('a private draft link survives sign-in and opens the same editor after refr
   page,
   browser,
 }) => {
-  test.setTimeout(120000);
-  await login(page);
+  await openArticles(page);
   await create(page, 'Assistant draft link');
   await page.getByRole('button', { name: '← Articles', exact: true }).click();
   const row = page.getByRole('row').filter({
@@ -669,42 +699,28 @@ test('a private draft link survives sign-in and opens the same editor after refr
   const id = await row.getAttribute('data-article-id');
   if (!id || !site) throw Error('Owned draft was not found');
   const path = `/admin/?${new URLSearchParams({ section: 'articles', article: id })}`;
-  const fresh = await browser.newContext({ baseURL: site });
+  // A signed-out browser: none of the worker's stored session.
+  const fresh = await browser.newContext({
+    baseURL: site,
+    storageState: { cookies: [], origins: [] },
+  });
   try {
     const editor = await fresh.newPage();
     await editor.goto(path);
     await expect(editor).toHaveURL(/\/login\?returnTo=/);
     await editor.getByLabel('Email', { exact: true }).fill('admin@channel.local');
     await editor.getByLabel('Password', { exact: true }).fill('admin');
-    const loginReply = editor.waitForResponse(
-      (response) =>
-        response.url().endsWith('/api/admin') &&
-        response.request().postDataJSON()?.action === 'login',
-    );
     await editor.getByRole('button', { name: 'Sign in', exact: true }).click();
-    const firstLogin = await loginReply;
-    // A successful login immediately replaces the document and its response body.
+    // A successful login replaces the document at once; a refusal stays on the form.
     await expect
       .poll(async () =>
         new URL(editor.url()).pathname.replace(/\/$/, '') === '/admin'
           ? 'opened'
           : (await editor.locator('form p.text-red-700').isVisible())
-            ? 'rejected'
+            ? `refused: ${await editor.locator('form p.text-red-700').innerText()}`
             : 'waiting',
       )
-      .not.toBe('waiting');
-    if (new URL(editor.url()).pathname === '/login') {
-      const firstBody = await firstLogin.json();
-      expect(firstLogin.status() === 429 || firstBody.error?.code === 'RATE_LIMITED').toBe(true);
-      const seconds = Number(
-        firstLogin.headers()['retry-after'] ?? firstBody.error.retryAfterSeconds,
-      );
-      expect(Number.isSafeInteger(seconds) && seconds > 0 && seconds <= 60).toBe(true);
-      // Respect the actual server cooldown; this suite deliberately performs eleven sign-ins.
-      await new Promise((resolve) => setTimeout(resolve, seconds * 1000 + 100));
-      await editor.getByRole('button', { name: 'Sign in', exact: true }).click();
-    }
-
+      .toBe('opened');
     await expect(editor).toHaveURL(new URL(path, site).href);
     await expect(editor.getByLabel('Title', { exact: true })).toHaveValue(
       ownedLabel('Assistant draft link'),
@@ -739,7 +755,7 @@ for (const viewport of [
   test(`long article preview opens in the viewport and returns to editing at ${viewport.width}px`, async ({
     page,
   }) => {
-    await login(page);
+    await openArticles(page);
     await create(page, `Long preview ${viewport.width}`);
     await page.setViewportSize(viewport);
     const body = page.getByRole('textbox', { name: 'Article body' });
@@ -809,7 +825,7 @@ for (const viewport of [
 test('the category survives preview, reopen and filtering, and changes without ever clearing', async ({
   page,
 }) => {
-  await login(page);
+  await openArticles(page);
   const title = 'Selecting a supplier for inspection';
   const selected = ownedLabel(title);
   const filter = selectTrigger(page, 'Filter by category');
@@ -912,7 +928,7 @@ test('the category survives preview, reopen and filtering, and changes without e
 test('a new article cannot be saved until a category is chosen, in the page or at the server', async ({
   page,
 }) => {
-  await login(page);
+  await openArticles(page);
   await page.getByRole('button', { name: 'New article', exact: true }).click();
   const intent = selectTrigger(page, 'Category');
   await expect(intent).toHaveText('Choose a category');
@@ -964,7 +980,7 @@ test('a new article cannot be saved until a category is chosen, in the page or a
 test('drafts stored before categories were required: slug default, no-op re-pick and "No category yet"', async ({
   page,
 }) => {
-  await login(page);
+  await openArticles(page);
   const token = await page.evaluate(() => localStorage.getItem('channel.token'));
   const api = process.env.E2E_API_URL;
   if (!api || !token || !database) throw Error('Owned loopback API, session and database required');
@@ -1068,7 +1084,7 @@ test('drafts stored before categories were required: slug default, no-op re-pick
 test('keys keep the highlighted category on screen and leave a menu that fits where it is', async ({
   page,
 }) => {
-  await login(page);
+  await openArticles(page);
   const scrollPositions = () =>
     page.evaluate(() => [
       window.scrollY,
