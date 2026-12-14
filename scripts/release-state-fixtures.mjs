@@ -21,7 +21,9 @@ export function component(label = 'A') {
       runId: label === 'A' ? '1' : '2',
       artifactId: label === 'A' ? '10' : '20',
       manifestSha256: label.toLowerCase().repeat(64),
-      expiresAt: '2026-12-01T00:00:00Z',
+      expiresAt: new Date(Date.now() + 365 * 24 * 3600 * 1000)
+      .toISOString()
+      .replace(/\.\d{3}Z$/, 'Z'),
     },
   };
 }
