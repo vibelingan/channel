@@ -52,7 +52,9 @@ test('family island renders public body and product and pagination links before 
   );
   assert.match(html, /href="\/products\/p-initial-product\/"/);
   assert.match(html, /Initial public product/);
-  assert.match(html, /Initial public description/);
+  // A-1: catalog cards show name, image, price and MOQ only — the description must
+  // not leak into the list grid, even when the bootstrap row carries one.
+  assert.doesNotMatch(html, /Initial public description/);
   assert.match(html, /href="\/headphones\/page\/3\/"/);
   assert.equal((html.match(/data-product-card="/g) ?? []).length, 1);
   assert.doesNotMatch(html, /animate-pulse/);
