@@ -72,11 +72,8 @@ function CatalogProductCard({
       <h3 className="mt-1 line-clamp-2 font-display text-lg font-semibold text-ink group-hover:text-brand-700">
         {product.name}
       </h3>
-      {product.description && (
-        <p className="mt-2 line-clamp-2 text-sm leading-relaxed text-ink-soft">
-          {product.description}
-        </p>
-      )}
+      {/* A-1: no description on catalog cards — identity, image, price and MOQ only.
+          Detail pages own the full copy, so list grids never surface boilerplate. */}
       <div className="mt-auto flex items-end justify-between gap-3 pt-4 text-sm">
         {moq !== undefined && (
           <span className="text-ink-muted">

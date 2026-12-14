@@ -54,3 +54,64 @@ test('rebuilt public pages install their acceptance browser before any cloud wri
   }
   assert(job.steps.every((step) => step['continue-on-error'] === undefined));
 });
+test('manual test site publication preserves only its own checked program before delivery', () => {
+  const job = workflow('seo-site-delivery').jobs.site;
+  const command = './apps/site/node_modules/.bin/tsx scripts/archive-catalog-renderer.ts';
+  const matches = job.steps.filter((step) => step.run === command);
+  assert.equal(matches.length, 1);
+  const archive = matches[0];
+  const before = job.steps.findIndex((step) => step.run?.includes('playwright install'));
+  const after = job.steps.findIndex((step) =>
+    step.with?.script?.includes('scripts/run-site-delivery.ts'),
+  );
+  assert(before >= 0 && before < job.steps.indexOf(archive) && job.steps.indexOf(archive) < after);
+  assert.equal(archive['continue-on-error'], undefined);
+  assert.equal(job.env.SITE_RENDERER_SHA, '${{ inputs.renderer_sha }}');
+  assert.deepEqual(Object.keys(archive.env).sort(), [
+    'GITHUB_TOKEN',
+    'TENCENTCLOUD_SECRETID',
+    'TENCENTCLOUD_SECRETKEY',
+  ]);
+  const sha = 'a'.repeat(40);
+  const selected = (inputs = {}, github = {}, recording = '1') =>
+    runInNewContext(
+      archive.if.slice(3, -2),
+      {
+        github: { ref: 'refs/heads/test', sha, event_name: 'workflow_dispatch', ...github },
+        vars: { CATALOG_SEO_RECORDING: recording },
+        inputs: {
+          renderer_sha: sha,
+          action: 'publish',
+          product_source: 'fresh',
+          catalog_bootstrap: false,
+          article_task_id: '',
+          restore_run_id: '',
+          fault: 'none',
+          ...inputs,
+        },
+      },
+      { timeout: 100 },
+    );
+  assert.equal(selected(), true);
+  for (const other of [
+    { renderer_sha: '' },
+    { renderer_sha: 'b'.repeat(40) },
+    { action: 'restore' },
+    { action: 'initialize' },
+    { catalog_bootstrap: true },
+    { product_source: 'refresh' },
+    { product_source: 'accepted' },
+    { article_task_id: 'auto' },
+    { restore_run_id: 'prior' },
+    { fault: 'after-upload' },
+  ])
+    assert.equal(selected(other), false);
+  for (const ref of [
+    'refs/heads/feat/seo-foundation',
+    'refs/heads/main',
+    'refs/heads/feat/example',
+  ])
+    assert.equal(selected({}, { ref }), false);
+  assert.equal(selected({}, { event_name: 'push' }), false);
+  assert.equal(selected({}, {}, '0'), false);
+});
