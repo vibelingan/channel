@@ -10,6 +10,7 @@ const start = Date.parse('2026-10-23T01:00:00.000Z');
 const content = {
   title: 'Dummy article A',
   slug: 'dummy-article',
+  intent: 'quality',
   authorName: 'Sean',
   body: {
     schemaVersion: 1,
@@ -19,7 +20,7 @@ const content = {
     },
   },
 };
-function fixture(mode: 'static' | 'server' = 'static') {
+function fixture(mode: 'static' | 'server' = 'static', draftContent: object = content) {
   let now = start;
   let rows = new Map<string, Record<string, unknown>>();
   rows.set('users/admin', { _id: 'admin', role: 'admin', status: 'active' });
@@ -27,7 +28,7 @@ function fixture(mode: 'static' | 'server' = 'static') {
     id: 'article-a',
     editorId: 'admin',
     now: new Date(now).toISOString(),
-    content,
+    content: draftContent,
   });
   rows.set('articleDrafts/article-a', {
     _id: draft.id,
@@ -628,4 +629,30 @@ test('server mode cannot requeue a legacy build retry', async () => {
     (await server.request('admin', { ...f.request, requestId: 'publish-server' })).state,
     'SUCCEEDED',
   );
+});
+
+test('a publish request needs a stored category or a reviewed slug default', async () => {
+  const { intent: _intent, ...uncategorized } = content;
+  for (const mode of ['static', 'server'] as const) {
+    const f = fixture(mode, uncategorized);
+    await assert.rejects(f.service.request('admin', f.request), {
+      code: 'VALIDATION_ERROR',
+      message: 'Choose one of the seven categories before publishing this article.',
+    });
+    assert.equal(f.rows().has('articleReleaseTasks/release-publish-a'), false);
+    assert.equal(
+      [...f.rows().keys()].some((key) => key.startsWith('articleSlugs/')),
+      false,
+    );
+  }
+  // A live article published before categories were required keeps working through its slug.
+  const legacy = fixture('server', {
+    ...uncategorized,
+    slug: 'one-month-from-invisible-to-google-one',
+  });
+  assert.equal((await legacy.service.request('admin', legacy.request)).state, 'SUCCEEDED');
+  const accepted = legacy.rows().get('articleAccepted/article-a') as {
+    publication: { content: Record<string, unknown> };
+  };
+  assert.equal(Object.hasOwn(accepted.publication.content, 'intent'), false);
 });

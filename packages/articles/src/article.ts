@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { ArticleDocumentSchema, readArticleInput } from './document.ts';
-import { ArticleClassificationSchema } from './intents.ts';
+import { ArticleIntentSchema } from './intents.ts';
 
 export const ArticleContentSchema = z
   .object({
@@ -10,7 +10,9 @@ export const ArticleContentSchema = z
     authorName: z.string().trim().max(120).default(''),
     seoTitle: z.string().trim().max(200).default(''),
     seoDescription: z.string().trim().max(320).default(''),
-    intent: ArticleClassificationSchema.optional(),
+    // Optional with no default only so content stored before categories were required still
+    // parses and hashes identically. Writers must supply one (see draft-service and release-store).
+    intent: ArticleIntentSchema.optional(),
     body: ArticleDocumentSchema,
   })
   .strict();

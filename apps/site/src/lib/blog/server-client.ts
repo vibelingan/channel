@@ -1,4 +1,4 @@
-import { type ArticleIntent, articleClassification } from '@vibelingan-channel/articles';
+import { type ArticleIntent, effectiveArticleIntent } from '@vibelingan-channel/articles';
 import {
   ArticleListSchema,
   parseArticleRenderWebV1,
@@ -161,7 +161,7 @@ export async function publicArticleList(after?: string, intent?: ArticleIntent) 
   if (intent) params.set('intent', intent);
   const data = await json(`/api/articles${params.size ? `?${params}` : ''}`, 64 * 1024);
   const list = ArticleListSchema.parse(data);
-  if (intent && list.articles.some(({ content }) => articleClassification(content) !== intent))
+  if (intent && list.articles.some(({ content }) => effectiveArticleIntent(content) !== intent))
     throw Error('Article API returned a different intent');
   return list;
 }

@@ -22,10 +22,9 @@ export {
 } from './render.ts';
 export {
   ArticleIntentSchema,
-  ArticleClassificationSchema,
-  articleClassification,
+  NO_ARTICLE_INTENT_LABEL,
   articleIntentLabels,
+  effectiveArticleIntent,
   legacyArticleIntents,
   type ArticleIntent,
-  type ArticleClassification,
 } from './intents.ts';

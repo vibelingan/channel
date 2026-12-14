@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { parseArticleContent } from '@vibelingan-channel/articles';
+import { ArticleIntentSchema, parseArticleContent } from '@vibelingan-channel/articles';
 import { articleContentHash } from '@vibelingan-channel/articles/drafts';
 import type { PublicArticles } from '@vibelingan-channel/articles/public-read';
 import { parsePublishedArticle } from '@vibelingan-channel/articles/publication';
@@ -190,11 +190,19 @@ test('article intent is validated before reading and passed with the cursor', as
     'intent=unclassified',
     'intent=bogus',
     'intent=quality&intent=quality',
+    'intent=none',
+    'intent=No%20category%20yet',
   ]) {
     assert.equal((await call(`/api/articles?${query}`, reader)).statusCode, 400);
   }
   assert.equal((await call('/api/articles?after=cursor&intent=quality', reader)).statusCode, 200);
   assert.deepEqual(calls, [['cursor', 'quality']]);
+  for (const intent of ArticleIntentSchema.options)
+    assert.equal((await call(`/api/articles?intent=${intent}`, reader)).statusCode, 200);
+  assert.deepEqual(
+    calls.slice(1).map(([, intent]) => intent),
+    ArticleIntentSchema.options,
+  );
 });
 
 test('article query preserves the gateway cursor and rejects conflicting intent representations', async () => {

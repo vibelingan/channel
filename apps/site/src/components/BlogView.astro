@@ -1,8 +1,8 @@
 ---
 import {
   type ArticleIntent,
-  articleClassification,
   articleIntentLabels,
+  effectiveArticleIntent,
 } from '@vibelingan-channel/articles';
 import type { ArticlePageData } from '@vibelingan-channel/articles/build';
 import type { ArticleSummary } from '@vibelingan-channel/articles/public-read';
@@ -63,7 +63,7 @@ const origin = (Astro.site ?? Astro.url.origin).toString();
 const basePage = article
   ? articlePage(article, origin, site.brand.name, location, presentation)
   : blogPage(articles, origin, site.brand.name, location);
-const currentIntent = article && articleClassification(article.content);
+const currentIntent = article && effectiveArticleIntent(article.content);
 const page = topic
   ? {
       ...basePage,
@@ -93,7 +93,7 @@ const page = topic
           </ol>
         </nav>
         <header class="mb-10 border-b border-slate-200 pb-8">
-          {server && currentIntent && currentIntent !== 'unclassified' && (
+          {server && currentIntent && (
             <a href={topicPath(currentIntent)} class="mb-3 inline-block text-sm font-semibold text-brand-700 hover:underline">{articleIntentLabels[currentIntent]}</a>
           )}
           <h1 class="break-words font-display text-3xl font-bold leading-tight text-ink sm:text-4xl">{article.content.title}</h1>
@@ -120,12 +120,12 @@ const page = topic
             {!articles.length && <p class="text-ink-muted">{topic ? 'No articles in this topic yet.' : 'No published articles.'}</p>}
             <div class:list={["grid gap-6 md:grid-cols-2", !server && "lg:grid-cols-3"]}>
               {articles.map((item) => {
-                const intent = articleClassification(item.content);
+                const intent = effectiveArticleIntent(item.content);
                 return (
                   <article class="flex flex-col rounded-[var(--radius-card)] border border-slate-200 bg-surface p-6 shadow-[var(--shadow-card)]">
                     <div class="flex flex-wrap items-center gap-x-3 gap-y-2 text-sm text-ink-muted">
                       <time datetime={item.publishedAt}>{articleDate(item.publishedAt)}</time>
-                      {server && intent !== 'unclassified' && (
+                      {server && intent && (
                         <a href={topicPath(intent)} class="rounded-full bg-brand-50 px-2.5 py-1 text-xs font-semibold text-brand-800 hover:underline">{articleIntentLabels[intent]}</a>
                       )}
                     </div>

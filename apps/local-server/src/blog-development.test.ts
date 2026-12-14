@@ -38,6 +38,7 @@ test('real local HTTP routes use the installed CloudBase repository; business ro
   const content = {
     title: 'Cloud-backed developer article',
     slug: '',
+    intent: 'quality',
     body: {
       schemaVersion: 1,
       document: {

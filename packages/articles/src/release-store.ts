@@ -4,6 +4,7 @@ import { parseArticleContent } from './article.ts';
 import { ArticleValidationError } from './document.ts';
 import { ArticleDraftError, parseArticleDraft } from './draft-repository.ts';
 import { type ArticleCandidate, prepareArticlePublication } from './drafts.ts';
+import { effectiveArticleIntent } from './intents.ts';
 import {
   type ActiveArticleMedia,
   ArticleMediaRecordSchema,
@@ -392,6 +393,12 @@ export function createArticleReleaseStore(
               );
             throw error;
           }
+          // Only new publish requests are checked; already frozen candidates stay readable.
+          if (!effectiveArticleIntent(frozen.content))
+            throw new ArticleDraftError(
+              'VALIDATION_ERROR',
+              'Choose one of the seven categories before publishing this article.',
+            );
         }
         if (head && frozen && frozen.content.slug !== head.stableSlug)
           conflict('Changing a published URL requires a redirect plan.');

@@ -2,8 +2,8 @@
 import {
   type ArticleIntent,
   ArticleIntentSchema,
-  articleClassification,
   articleIntentLabels,
+  effectiveArticleIntent,
 } from '@vibelingan-channel/articles';
 import type { ArticleSummary } from '@vibelingan-channel/articles/public-read';
 import { articlePath, topicPath } from '../lib/blog/page.ts';
@@ -18,7 +18,7 @@ const topics = ArticleIntentSchema.options.map((id) => ({
   id,
   name: articleIntentLabels[id],
   href: topicPath(id),
-  entries: articles.filter((article) => articleClassification(article.content) === id),
+  entries: articles.filter((article) => effectiveArticleIntent(article.content) === id),
 }));
 const link =
   'flex min-h-11 items-center rounded-lg px-3 py-2 text-sm font-semibold text-ink hover:bg-slate-50 hover:text-brand-700 focus-visible:outline-2 focus-visible:outline-brand-700 aria-[current=page]:bg-brand-50 aria-[current=page]:text-brand-800';

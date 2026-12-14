@@ -1,5 +1,6 @@
 import { z } from 'zod';
 
+/** The seven categories are fixed here. Nothing else is stored, selected or sent. */
 export const ArticleIntentSchema = z.enum([
   'oem-development',
   'private-label',
@@ -10,11 +11,8 @@ export const ArticleIntentSchema = z.enum([
   'specs-certifications',
 ]);
 export type ArticleIntent = z.infer<typeof ArticleIntentSchema>;
-// An explicit clear must override the legacy lookup even after a reload.
-export const ArticleClassificationSchema = ArticleIntentSchema.or(z.literal('unclassified'));
-export type ArticleClassification = z.infer<typeof ArticleClassificationSchema>;
 
-export const articleIntentLabels: Record<ArticleClassification, string> = {
+export const articleIntentLabels: Record<ArticleIntent, string> = {
   'oem-development': 'OEM Development',
   'private-label': 'Private Label & Customization',
   'costs-quotes': 'Costs & Quotes',
@@ -22,11 +20,17 @@ export const articleIntentLabels: Record<ArticleClassification, string> = {
   'supply-chain': 'Supply Chain Strategy',
   wholesale: 'Wholesale & Product Selection',
   'specs-certifications': 'Specifications & Certification',
-  unclassified: 'Unclassified',
 };
 
+/** Admin list filter and label for content stored before categories were required. Never stored. */
+export const NO_ARTICLE_INTENT_LABEL = 'No category yet';
+
 // Reviewed public URLs only. Never infer from keywords or rewrite previously published content.
-export const legacyArticleIntents = new Map<string, ArticleIntent>([
+// Every article published before categories were required has an entry here.
+export const legacyArticleIntents: ReadonlyMap<string, ArticleIntent> = new Map<
+  string,
+  ArticleIntent
+>([
   ['prototype-to-mass-production-oem-odm', 'oem-development'],
   ['oem-project-brief-acceptance-40249243887', 'oem-development'],
   ['private-label-odm-customization', 'private-label'],
@@ -36,13 +40,15 @@ export const legacyArticleIntents = new Map<string, ArticleIntent>([
   ['verify-hk-supplier-before-deposit', 'quality'],
   ['oem-headphone-sample-inspection-wecom-20261027', 'quality'],
   ['component-shortage-one-stop-vs-multiple-suppliers', 'supply-chain'],
+  ['one-month-from-invisible-to-google-one', 'supply-chain'],
   ['wholesale-electronics-product-selection', 'wholesale'],
   ['spec-sheet-and-certifications', 'specs-certifications'],
 ]);
 
-export function articleClassification(content: {
+/** The stored category, else the reviewed slug default. Undefined only for old unpublished drafts. */
+export function effectiveArticleIntent(content: {
   slug: string;
-  intent?: ArticleClassification | undefined;
-}): ArticleClassification {
-  return content.intent ?? legacyArticleIntents.get(content.slug) ?? 'unclassified';
+  intent?: ArticleIntent | undefined;
+}): ArticleIntent | undefined {
+  return content.intent ?? legacyArticleIntents.get(content.slug);
 }

@@ -1,9 +1,9 @@
 /** Server-only CloudBase persistence; no resource creation or publication side effects. */
 import { createHash } from 'node:crypto';
 import {
-  type ArticleClassification,
-  ArticleClassificationSchema,
-  articleClassification,
+  type ArticleIntent,
+  ArticleIntentSchema,
+  effectiveArticleIntent,
   legacyArticleIntents,
   parseArticleContent,
 } from '@vibelingan-channel/articles';
@@ -54,23 +54,31 @@ export interface ArticleDatabase {
     }) => Promise<T>,
   ): Promise<T>;
 }
+/** One of the seven, or content with neither a stored category nor a slug default. */
+export type ArticleIntentFilter = ArticleIntent | { uncategorized: true };
 // Apply visibility, title search and cursor to BOTH branches before the query limit.
 export function articleListFilter(
   db: ArticleDatabase,
   base: Record<string, unknown>,
   path: 'draft.content' | 'publication.content',
-  intent?: ArticleClassification,
+  filter?: ArticleIntentFilter,
 ) {
-  if (!intent) return base;
-  const legacy = [...legacyArticleIntents]
-    .filter(([, value]) => intent === 'unclassified' || value === intent)
-    .map(([slug]) => slug);
+  if (!filter) return base;
+  const slugs = [...legacyArticleIntents.keys()];
+  if (typeof filter !== 'string')
+    return {
+      ...base,
+      [`${path}.intent`]: db.command.exists(false),
+      [`${path}.slug`]: db.command.nin(slugs),
+    };
   return db.command.or(
-    { ...base, [`${path}.intent`]: intent },
+    { ...base, [`${path}.intent`]: filter },
     {
       ...base,
       [`${path}.intent`]: db.command.exists(false),
-      [`${path}.slug`]: intent === 'unclassified' ? db.command.nin(legacy) : db.command.in(legacy),
+      [`${path}.slug`]: db.command.in(
+        slugs.filter((slug) => legacyArticleIntents.get(slug) === filter),
+      ),
     },
   );
 }
@@ -123,7 +131,7 @@ const listRowSchema = z
           .object({
             title: z.string(),
             slug: z.string(),
-            intent: ArticleClassificationSchema.optional(),
+            intent: ArticleIntentSchema.optional(),
             excerpt: z.string(),
             authorName: z.string(),
           })
@@ -139,7 +147,7 @@ const listRowSchema = z
 function decodeCursor(
   cursor: string | undefined,
   query: string,
-  intent?: ArticleClassification,
+  filter?: ArticleIntentFilter,
 ): string {
   if (cursor === undefined) return '';
   try {
@@ -149,15 +157,28 @@ function decodeCursor(
       .object({
         afterId: identity,
         query: z.string().max(200),
-        intent: ArticleClassificationSchema.optional(),
+        intent: ArticleIntentSchema.optional(),
+        uncategorized: z.literal(true).optional(),
       })
       .strict()
       .parse(JSON.parse(Buffer.from(cursor, 'base64url').toString('utf8')));
-    if (decoded.query !== query || decoded.intent !== intent) throw internal();
+    if (
+      decoded.query !== query ||
+      JSON.stringify(cursorFilter(filter)) !==
+        JSON.stringify(
+          cursorFilter(
+            decoded.intent ?? (decoded.uncategorized ? { uncategorized: true } : undefined),
+          ),
+        )
+    )
+      throw internal();
     return decoded.afterId;
   } catch {
     throw new ArticleDraftError('VALIDATION_ERROR', 'Invalid article list cursor.');
   }
+}
+function cursorFilter(filter?: ArticleIntentFilter) {
+  return typeof filter === 'string' ? { intent: filter } : filter ? { uncategorized: true } : {};
 }
 
 function internal(): ArticleDraftError {
@@ -370,7 +391,11 @@ export function createCloudBaseArticleRepository(
         const actorId = identity.parse(input.actorId);
         const query = z.string().trim().max(100).parse(input.query).toLowerCase();
         const limit = z.number().int().min(1).max(50).parse(input.limit);
-        const afterId = decodeCursor(input.cursor, query, input.intent);
+        if (input.intent && input.uncategorized)
+          throw new ArticleDraftError('VALIDATION_ERROR', 'Choose one article list filter.');
+        const intentFilter: ArticleIntentFilter | undefined =
+          input.intent ?? (input.uncategorized ? { uncategorized: true } : undefined);
+        const afterId = decodeCursor(input.cursor, query, intentFilter);
         await db.runTransaction((transaction) => requireAdmin(transaction, actorId));
         const filter: Record<string, unknown> = {};
         if (afterId) filter._id = db.command.gt(afterId);
@@ -380,7 +405,7 @@ export function createCloudBaseArticleRepository(
           });
         const result = await db
           .collection('articleDrafts')
-          .where(articleListFilter(db, filter, 'draft.content', input.intent))
+          .where(articleListFilter(db, filter, 'draft.content', intentFilter))
           .orderBy('_id', 'asc')
           .limit(limit + 1)
           .field(listProjection)
@@ -399,7 +424,7 @@ export function createCloudBaseArticleRepository(
             title: row.draft.content.title,
             authorName: row.draft.content.authorName,
             excerpt: row.draft.content.excerpt,
-            intent: articleClassification(row.draft.content),
+            ...withIntent(effectiveArticleIntent(row.draft.content)),
             createdAt: row.draft.createdAt,
             updatedAt: row.draft.updatedAt,
             published: row.draft.published,
@@ -414,7 +439,7 @@ export function createCloudBaseArticleRepository(
           nextCursor:
             summaries.length > limit && last
               ? Buffer.from(
-                  JSON.stringify({ afterId: last.id, query, intent: input.intent }),
+                  JSON.stringify({ afterId: last.id, query, ...cursorFilter(intentFilter) }),
                 ).toString('base64url')
               : null,
         };
@@ -461,4 +486,9 @@ export function createCloudBaseArticleRepository(
         }),
       ),
   };
+}
+
+/** Summaries omit the key when there is no category yet; stored rows never carry undefined. */
+function withIntent(intent: ArticleIntent | undefined) {
+  return intent ? { intent } : {};
 }

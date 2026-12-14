@@ -51,7 +51,7 @@ test('Markdown tables, nested lists, quotations and code map to supported editor
   );
 });
 
-test('buyer intent is optional, validated and part of the original submission identity', () => {
+test('the import category is one of the seven when present and part of the original submission identity', () => {
   const legacy = prepareArticleImport(input);
   assert.ok(!Object.hasOwn(legacy.content, 'intent'));
   const costs = prepareArticleImport({ ...input, intent: 'costs-quotes' });

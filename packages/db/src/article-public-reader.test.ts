@@ -17,6 +17,7 @@ import { registerArticleResponsiveMedia } from './article-web-media.ts';
 const content = parseArticleContent({
   title: 'Public guide',
   slug: 'public-guide',
+  intent: 'oem-development',
   authorName: 'Sean',
   excerpt: 'Guide summary',
   body: {
@@ -604,23 +605,30 @@ test('an own constructor media entry serves its ready image but an empty ready m
 });
 
 test('intent filtering precedes pagination, respects overrides and never reads unpublished edits', async (t) => {
+  const { intent: _stored, ...stored } = content;
   const f = articleSdkFixture(t);
   const repo = createCloudBaseArticleRepository(f.db, { mode: 'server' });
   const reader = createCloudBasePublicArticles(f.db, storage);
   const legacy = await repo.create({
     actorId: 'admin',
     requestId: 'old',
-    content: { ...content, slug: 'verify-hk-supplier-before-deposit' },
+    content: { ...stored, slug: 'verify-hk-supplier-before-deposit' },
   });
   const current = await repo.create({
     actorId: 'admin',
     requestId: 'new',
-    content: { ...content, intent: 'quality' },
+    content: { ...stored, intent: 'quality' },
   });
+  // Created at the repository layer, like content stored before categories were required.
   const other = await repo.create({
     actorId: 'admin',
     requestId: 'other',
-    content: { ...content, slug: 'other-guide', title: 'Other' },
+    content: { ...stored, slug: 'other-guide', title: 'Other' },
+  });
+  const another = await repo.create({
+    actorId: 'admin',
+    requestId: 'another',
+    content: { ...stored, slug: 'another-guide', title: 'Other two' },
   });
   const list = (params: Record<string, unknown>) =>
     executeArticleDraftRequest(repo, 'admin', { operation: 'list', ...params });
@@ -630,7 +638,12 @@ test('intent filtering precedes pagination, respects overrides and never reads u
     items: all.items.map(({ intent: _intent, ...row }) => row),
     nextCursor: null,
   });
-  await assert.rejects(list({ intent: 'anything-else' }), { code: 'VALIDATION_ERROR' });
+  for (const intent of ['anything-else', 'unclassified', ''])
+    await assert.rejects(list({ intent }), { code: 'VALIDATION_ERROR' });
+  await assert.rejects(list({ intent: 'quality', uncategorized: true }), {
+    code: 'VALIDATION_ERROR',
+  });
+  await assert.rejects(list({ uncategorized: false }), { code: 'VALIDATION_ERROR' });
   const q = { actorId: 'admin', query: 'PUBLIC', limit: 1, intent: 'quality' as const };
   const first = await repo.list(q);
   assert.ok(first.nextCursor);
@@ -644,9 +657,26 @@ test('intent filtering precedes pagination, respects overrides and never reads u
   await assert.rejects(repo.list({ ...q, cursor: first.nextCursor, intent: 'wholesale' }), {
     code: 'VALIDATION_ERROR',
   });
+  // "No category yet" is a filter applied before the query limit, with its own cursor.
+  const none = { actorId: 'admin', query: '', limit: 1, uncategorized: true as const };
+  const firstNone = await repo.list(none);
+  assert.ok(firstNone.nextCursor);
+  const lastNone = await repo.list({ ...none, cursor: firstNone.nextCursor });
+  assert.equal(lastNone.nextCursor, null);
   assert.deepEqual(
-    (await repo.list({ ...q, query: '', intent: 'unclassified' })).items.map((x) => x.id),
-    [other.id],
+    new Set([...firstNone.items, ...lastNone.items].map((x) => x.id)),
+    new Set([other.id, another.id]),
+  );
+  assert.ok([...firstNone.items, ...lastNone.items].every((x) => !('intent' in x) || !x.intent));
+  await assert.rejects(repo.list({ ...q, query: '', cursor: firstNone.nextCursor }), {
+    code: 'VALIDATION_ERROR',
+  });
+  await assert.rejects(repo.list({ ...none, cursor: first.nextCursor }), {
+    code: 'VALIDATION_ERROR',
+  });
+  assert.deepEqual(
+    (await list({ uncategorized: true, limit: 50 })) as unknown,
+    await repo.list({ ...none, limit: 50 }),
   );
   assert.equal((await repo.list({ ...q, query: 'Other' })).items.length, 0);
   const publish = (articleId: string, expectedRevision: number) =>
@@ -656,6 +686,10 @@ test('intent filtering precedes pagination, respects overrides and never reads u
       expectedRevision,
       requestId: `${articleId}-${expectedRevision}`,
     });
+  await assert.rejects(publish(other.id, 1), {
+    code: 'VALIDATION_ERROR',
+    message: /seven categories/,
+  });
   await publish(legacy.id, 1);
   await publish(current.id, 1);
   const oldHash = (await reader.get(legacy.content.slug))?.contentHash;
@@ -663,7 +697,7 @@ test('intent filtering precedes pagination, respects overrides and never reads u
     actorId: 'admin',
     articleId: legacy.id,
     expectedRevision: 1,
-    content: { ...legacy.content, intent: 'unclassified' },
+    content: { ...legacy.content, intent: 'supply-chain' },
   });
   await repo.save({
     actorId: 'admin',
@@ -683,6 +717,7 @@ test('intent filtering precedes pagination, respects overrides and never reads u
   await publish(current.id, 2);
   assert.equal((await reader.list(undefined, 'quality')).articles.length, 0);
   assert.equal((await reader.list(undefined, 'wholesale')).articles[0]?.articleId, current.id);
+  assert.equal((await reader.list(undefined, 'supply-chain')).articles[0]?.articleId, legacy.id);
   assert.equal((await reader.list()).articles.length, 2);
   await repo.releases.request('admin', {
     operation: 'withdraw',

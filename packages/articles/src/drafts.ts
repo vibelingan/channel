@@ -63,7 +63,7 @@ export function saveArticleDraft(
   if (timestamp(input.now) < timestamp(current.updatedAt))
     throw new Error('ARTICLE_CLOCK_MOVED_BACKWARDS');
   const content = parseArticleContent(input.content);
-  // Older writers omit this field. Clearing a classification is an explicit edit.
+  // A writer that omits the category keeps the stored one; a category can change but never clear.
   if (content.intent === undefined && current.content.intent !== undefined)
     content.intent = current.content.intent;
   if (canonical(content) === canonical(current.content)) return structuredClone(current);

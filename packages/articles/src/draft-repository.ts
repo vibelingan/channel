@@ -7,7 +7,7 @@ import {
   type PublishedArticleReference,
   saveArticleDraft,
 } from './drafts.ts';
-import { type ArticleClassification, ArticleClassificationSchema } from './intents.ts';
+import { type ArticleIntent, ArticleIntentSchema } from './intents.ts';
 import type { ArticleMediaRepository } from './media.ts';
 import type { ArticleReleases } from './release.ts';
 
@@ -15,7 +15,8 @@ export interface ArticleDraftSummary {
   id: string;
   revision: number;
   title: string;
-  intent?: ArticleClassification | undefined;
+  /** Stored category or slug default; absent means "No category yet". */
+  intent?: ArticleIntent | undefined;
   excerpt: string;
   authorName: string;
   createdAt: string;
@@ -42,7 +43,9 @@ export interface ArticleRepository {
     actorId: string;
     limit: number;
     query: string;
-    intent?: ArticleClassification;
+    /** One of the seven, or `uncategorized` for content with neither a stored category nor a slug default. */
+    intent?: ArticleIntent;
+    uncategorized?: true;
     cursor?: string;
   }): Promise<{
     items: ArticleDraftSummary[];
@@ -139,7 +142,7 @@ const summarySchema = z
     id: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9:_-]{0,127}$/),
     revision: draftSchema.shape.revision,
     title: ArticleContentSchema.shape.title,
-    intent: ArticleClassificationSchema.optional(),
+    intent: ArticleIntentSchema.optional(),
     excerpt: ArticleContentSchema.shape.excerpt,
     authorName: ArticleContentSchema.shape.authorName,
     createdAt: timestampSchema,
