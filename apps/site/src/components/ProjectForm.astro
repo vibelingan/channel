@@ -244,6 +244,10 @@ const fieldBase =
         if (submitBtn) submitBtn.textContent = 'Submitting…';
         const result = await postAction<{ id?: string }>(endpoint, 'submitProject', data);
 
+        // GA4 conversion event: OEM inquiry submitted
+        window.dataLayer = window.dataLayer || [];
+        window.dataLayer.push({ event: 'generate_lead', form: 'oem_inquiry' });
+
         // Redirect to a dedicated result page carrying the new reference id.
         if (resultPath && result?.id) {
           window.location.href = `${resultPath}?id=${encodeURIComponent(result.id)}`;
