@@ -5,6 +5,10 @@
 - PR #94 合入 `test` 的 `ef6b23eb` 和 `86b14ecd` 目录树相同。后者的 CI、浏览器和 HTTP 检查通过。先确认旧服务没有文章版本头，手动检查拒绝版本 1，再执行[资源预载](https://github.com/vibelingan/channel/actions/runs/49330446374)和[页面更新](https://github.com/vibelingan/channel/actions/runs/49331401877)。实际响应为 `86b14ecd`、文章版本 2。
 - [旧接口准备程序](https://github.com/vibelingan/channel/actions/runs/49332346485)在写入前拒绝超出 1.5 MiB 的后台候选包。首页和站点地图正常，但质量分类页返回 503。[单独更新公开接口](https://github.com/vibelingan/channel/actions/runs/49333093616)后，该分类页恢复 200。[草稿导入](https://github.com/vibelingan/channel/actions/runs/49332513532)已更新，沿用原发布授权。浏览器逐类核对 2、2、1、3、2、1、1 篇，12 个正文地址和站点地图相符。真实库中质量分类搜索 supplier 命中两篇，未分类草稿 16 篇，按游标分页结果与逐条核对一致。
 - 核对 `scripts/blog/check-api-source.mjs`、`server-stage.mjs`、`configure-server.ts`、`deploy-test.yml` 后，把“先执行 apis、stage、switch”改成[已有服务从 test 更新](../blog/README.zh-CN.md#现有-blog-服务如何从-test-发布)，明确区分资源预载、程序上线和用户实际访问。保留旧分支的其他业务入口。版本检查覆盖可选的商品归档和普通部署。原隔离函数实测拒绝已过期窗口，不能算作线上通过。
+- [Deploy Test](https://github.com/vibelingan/channel/actions/runs/49333212119) 实际更新了后台、公开接口和阿里巴巴同步函数，三个服务均报告 `ef6b23eb`。静态页面已上传，最后的浏览器验收失败。目录和文章卡片指向同一个地址，旧测试要求全页只有一个匹配。核对 `seo-public-live.spec.ts` 和真实页面后，把断言限定到可见的文章卡片标题，正文标题、图片和站点地图仍逐项检查。保留失败记录，不手工修改发布状态。
+- [真实浏览器验收](https://github.com/vibelingan/channel/actions/runs/49347734277)通过整站检查和 4 项 Blog 检查。后台新建不选分类不能保存。选择品质类后验证图片上传、预览、重开、并发编辑冲突和匿名拒绝。专用导入稿改为 OEM 开发后仍是私稿，修订号 4。旧版测试在重开时可能读取上一页的响应，现已改为重开后单独读回保存结果。未分类由 16 篇减至 15 篇，按 4、4、4、3 条翻页与独立核对一致。公开验收仅读取既有文章，没有发布或撤回。首次私稿上传曾停在待确认，复测已通过，首次失败原因未证实。保留两次验收的私有记录。
+- [同一提交 21 项检查](https://github.com/vibelingan/channel/actions/runs/49347763871)通过后，从 `test` [更新页面服务](https://github.com/vibelingan/channel/actions/runs/49358103412)。回执仍显示旧构建号，云端部署历史中本次构建为 `2618878320`。核实 `blog-pages-033` 承接 100% 流量，官网和源站都返回 `069af03e`，文章格式为 2。重新核对七类、12 个正文地址和站点地图，旧文没有批量回写。已有私稿存下分类，禁止切回不支持格式 2 的版本。
+- 发布机已备份并更新交稿工具、固定命令 `channel-blog-category` 和 `channel-blog-drafts`。确认实际加载的工具列出七类、要求明确指令，额外命令参数会被拒绝。核对 `publication.mjs` 后，把重试时的“访客现在可见”改成说明上次结果，避免把旧回执当成当前公开状态。内容机 SSH 直连和经发布机连接均超时，`2026-12-15-content-6-categories` 已打包，尚未在内容机安装。业主群内三条操作仍待实际验证。
 
 ## 2026-12-14 Blog 按七大买家意图归类
 
