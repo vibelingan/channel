@@ -83,6 +83,15 @@ jobs:
           test "$E2E_API_URL" = https://diversity-123-d9grnqfux221323bb.service.tcloudbase.com
           ./apps/site/node_modules/.bin/tsx scripts/blog/article-version.mjs
 
+      - name: Verify the live catalog and Blog with the site release checks
+        if: ${{ github.ref == 'refs/heads/test' && inputs.suite == 'blog-categories' }}
+        env:
+          E2E_RECORD_ARTIFACTS: '0'
+          E2E_SEO_PUBLIC_LIVE: '1'
+          E2E_BLOG_DELIVERY_MODE: server
+          E2E_REQUIRE_CATALOG_PAGES: '1'
+        run: pnpm exec playwright test tests/e2e/seo-public-live.spec.ts --project=chromium --workers=1 --retries=0
+
       - name: Check the existing publication and exercise only private acceptance drafts
         if: ${{ github.ref == 'refs/heads/test' && inputs.suite == 'blog-categories' }}
         env:
