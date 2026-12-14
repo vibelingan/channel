@@ -1,7 +1,7 @@
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import type { ArticleClassification } from '@vibelingan-channel/articles';
 import { getUser } from '../../../lib/session.ts';
 import {
+  type ArticleListFilter,
   getArticleDraft,
   listArticleDrafts,
   previewArticleDraft,
@@ -12,11 +12,11 @@ import {
 function scope() {
   return ['article-drafts', getUser()?.id] as const;
 }
-export function useArticleList(query: string, intent?: ArticleClassification) {
+export function useArticleList(query: string, filter?: ArticleListFilter) {
   return useInfiniteQuery({
-    queryKey: [...scope(), 'list', query, intent],
+    queryKey: [...scope(), 'list', query, filter],
     initialPageParam: null as string | null,
-    queryFn: ({ pageParam, signal }) => listArticleDrafts(query, pageParam, signal, intent),
+    queryFn: ({ pageParam, signal }) => listArticleDrafts(query, pageParam, signal, filter),
     getNextPageParam: (page) => page.nextCursor,
     gcTime: 0,
     retry: false,

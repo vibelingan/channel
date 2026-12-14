@@ -1,11 +1,12 @@
 import {
-  type ArticleClassification,
-  ArticleClassificationSchema,
+  ArticleIntentSchema,
+  NO_ARTICLE_INTENT_LABEL,
   articleIntentLabels,
 } from '@vibelingan-channel/articles';
 import { useState } from 'react';
 import { Select } from '../../../components/form/Select.tsx';
 import { ArticleForm } from './ArticleForm.tsx';
+import type { ArticleListFilter } from './article-api.ts';
 import { articleLocationPath } from './draft-location.ts';
 import { intentOptions } from './intent-options.ts';
 import { useArticleDraft, useArticleList } from './useArticleDrafts.ts';
@@ -21,8 +22,8 @@ export function ArticlesPage({
 }) {
   const [selected, setSelected] = useState<string | 'new' | null>(initialArticleId);
   const [query, setQuery] = useState('');
-  const [intent, setIntent] = useState<ArticleClassification>();
-  const list = useArticleList(query, intent);
+  const [filter, setFilter] = useState<ArticleListFilter>();
+  const list = useArticleList(query, filter);
   const detail = useArticleDraft(selected === 'new' ? null : selected);
   const choose = (id: string | 'new' | null) => {
     if (!canLeave()) return false;
@@ -42,7 +43,7 @@ export function ArticlesPage({
       <ArticleForm
         key="new"
         initial={null}
-        initialIntent={intent}
+        initialIntent={filter === 'none' ? undefined : filter}
         onBack={back}
         onGuardChange={onGuardChange}
       />
@@ -82,7 +83,7 @@ export function ArticlesPage({
         <div>
           <h1 className="text-xl font-semibold text-slate-900">Articles</h1>
           <p className="mt-1 text-sm text-slate-500">
-            Filter drafts and published articles by the buyer’s main question.
+            Filter drafts and published articles by category.
           </p>
         </div>
         <button
@@ -105,13 +106,15 @@ export function ArticlesPage({
           />
         </label>
         <Select
-          label="Filter by buyer intent"
-          placeholder="All intents"
+          label="Filter by category"
+          placeholder="All categories"
           scrollActiveOptionIntoView
-          options={intentOptions}
-          value={intent ?? ''}
+          options={[...intentOptions, { value: 'none', label: NO_ARTICLE_INTENT_LABEL }]}
+          value={filter ?? ''}
           onChange={(value) =>
-            setIntent(value ? ArticleClassificationSchema.parse(value) : undefined)
+            setFilter(
+              value === 'none' ? 'none' : value ? ArticleIntentSchema.parse(value) : undefined,
+            )
           }
         />
       </div>
@@ -129,7 +132,7 @@ export function ArticlesPage({
           <thead className="border-b bg-slate-50 text-slate-600 max-md:sr-only">
             <tr>
               <th className="p-3">Title</th>
-              <th className="p-3">Buyer intent</th>
+              <th className="p-3">Category</th>
               <th className="p-3">Status</th>
               <th className="p-3">Updated</th>
               <th className="p-3">
@@ -148,7 +151,7 @@ export function ArticlesPage({
                   {row.title || 'Untitled article'}
                 </td>
                 <td className="text-slate-600 max-md:mt-1 md:p-3">
-                  {articleIntentLabels[row.intent ?? 'unclassified']}
+                  {row.intent ? articleIntentLabels[row.intent] : NO_ARTICLE_INTENT_LABEL}
                 </td>
                 <td className="text-slate-600 max-md:mt-2 md:p-3">
                   {!row.published
@@ -175,7 +178,7 @@ export function ArticlesPage({
         </table>
         {!rows.length && !list.isPending && !list.isError && (
           <p className="p-5 text-sm text-slate-500">
-            {query || intent ? 'No matching articles.' : 'No articles yet.'}
+            {query || filter ? 'No matching articles.' : 'No articles yet.'}
           </p>
         )}
       </div>

@@ -1,6 +1,6 @@
 import {
-  type ArticleClassification,
   type ArticleDocument,
+  type ArticleIntent,
   articleIntentLabels,
   renderArticle,
 } from '@vibelingan-channel/articles';
@@ -14,7 +14,7 @@ type Preview = {
   body: ArticleDocument;
   mediaIds: string[];
   title: string;
-  intent: ArticleClassification;
+  intent: ArticleIntent | undefined;
 };
 export function ArticlePreview({
   preview,
@@ -95,7 +95,7 @@ export function ArticlePreview({
           </button>
         </header>
         <div className="p-5">
-          {preview.intent !== 'unclassified' && (
+          {preview.intent && (
             <p className="mb-2 text-sm font-semibold text-brand-700">
               {articleIntentLabels[preview.intent]}
             </p>

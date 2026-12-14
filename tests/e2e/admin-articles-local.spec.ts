@@ -24,8 +24,15 @@ async function login(page: Page) {
   await signInAdminThroughUi(page, 'admin@channel.local', 'admin');
   await page.getByRole('button', { name: 'Articles', exact: true }).click();
 }
+// A new article has no category until the editor chooses one of the seven.
+async function chooseCategory(page: Page, name = 'Supplier Quality & Audits') {
+  await selectTrigger(page, 'Category').click();
+  await page.getByRole('option', { name, exact: true }).click();
+  await expect(selectTrigger(page, 'Category')).toHaveText(name);
+}
 async function create(page: Page, title: string) {
   await page.getByRole('button', { name: 'New article', exact: true }).click();
+  await chooseCategory(page);
   await page.getByLabel('Title', { exact: true }).fill(ownedLabel(title));
   await page.getByRole('textbox', { name: 'Article body' }).fill('Acceptance body');
   await page.getByRole('button', { name: 'Save draft', exact: true }).click();
@@ -36,6 +43,12 @@ async function create(page: Page, title: string) {
 // stays on the hidden <select> under the label. Address the trigger a user operates.
 function selectTrigger(page: Page, name: string) {
   return page.getByRole('combobox', { name, exact: true }).and(page.locator('button'));
+}
+// Option labels without the check mark the selected option carries.
+function optionLabels(page: Page) {
+  return page
+    .getByRole('option')
+    .evaluateAll((options) => options.map((option) => option.firstElementChild?.textContent));
 }
 async function open(page: Page, title: string) {
   await page
@@ -151,6 +164,7 @@ test('failed connection preserves the draft and retries the same creation withou
 }) => {
   await login(page);
   await page.getByRole('button', { name: 'New article', exact: true }).click();
+  await chooseCategory(page);
   await page.getByLabel('Title', { exact: true }).fill(ownedLabel('Blog offline retry'));
   await page.getByRole('textbox', { name: 'Article body' }).fill('Kept offline');
   await context.setOffline(true);
@@ -174,6 +188,7 @@ test('discard protection covers available navigation and narrow screens have no 
 }) => {
   await login(page);
   await page.getByRole('button', { name: 'New article', exact: true }).click();
+  await chooseCategory(page);
   await page.getByLabel('Title', { exact: true }).fill('Do not discard');
   page.once('dialog', (dialog) => dialog.dismiss());
   if (process.env.PUBLIC_BLOG_WORKSPACE === '1') {
@@ -195,6 +210,7 @@ test('a lost acknowledgement retries real create and save without duplicate revi
 }) => {
   await login(page);
   await page.getByRole('button', { name: 'New article', exact: true }).click();
+  await chooseCategory(page);
   await page.getByLabel('Title', { exact: true }).fill(ownedLabel('Blog lost acknowledgement'));
   await page.getByRole('textbox', { name: 'Article body' }).fill('Stored even if reply is lost');
   let dropped = false;
@@ -256,6 +272,7 @@ test('the real Tiptap schema round-trips every enabled node without losing saved
         content: {
           title: ownedLabel('Editor schema contract'),
           slug: '',
+          intent: 'quality',
           body: {
             ...editorContractDocument,
             document: {
@@ -285,7 +302,12 @@ test('the real Tiptap schema round-trips every enabled node without losing saved
         operation: 'save',
         articleId: record.data.id,
         expectedRevision: 1,
-        content: { title: ownedLabel('Editor schema contract'), slug: '', body: document },
+        content: {
+          title: ownedLabel('Editor schema contract'),
+          slug: '',
+          intent: 'quality',
+          body: document,
+        },
       },
     },
   });
@@ -319,6 +341,7 @@ test('common formatting controls, private preview and desktop/mobile layout rema
 }) => {
   await login(page);
   await page.getByRole('button', { name: 'New article', exact: true }).click();
+  await chooseCategory(page);
   await page.getByLabel('Title', { exact: true }).fill(ownedLabel('Editorial workspace'));
   const body = page.getByRole('textbox', { name: 'Article body' });
   await body.fill('A clear place to write, revise, and save private drafts.');
@@ -450,6 +473,7 @@ test('real private image upload locks save, preserves bytes, previews and reopen
 }) => {
   await login(page);
   await page.getByRole('button', { name: 'New article', exact: true }).click();
+  await chooseCategory(page);
   await page.getByLabel('Title', { exact: true }).fill(ownedLabel('Private image acceptance'));
   await page.getByRole('textbox', { name: 'Article body' }).fill('Image acceptance body');
   let release = () => {};
@@ -782,24 +806,52 @@ for (const viewport of [
   });
 }
 
-test('buyer intent survives preview, reopen and title filtering, including an explicit clear', async ({
+test('the category survives preview, reopen and filtering, and changes without ever clearing', async ({
   page,
 }) => {
   await login(page);
   const title = 'Selecting a supplier for inspection';
   const selected = ownedLabel(title);
-  const filter = selectTrigger(page, 'Filter by buyer intent');
+  const filter = selectTrigger(page, 'Filter by category');
   const filterBy = async (name: string) => {
     await filter.click();
     await page.getByRole('option', { name, exact: true }).click();
     await expect(filter).toHaveText(name);
   };
+  await filter.click();
+  await expect
+    .poll(() => optionLabels(page))
+    .toEqual([
+      'All categories',
+      'OEM Development',
+      'Private Label & Customization',
+      'Costs & Quotes',
+      'Supplier Quality & Audits',
+      'Supply Chain Strategy',
+      'Wholesale & Product Selection',
+      'Specifications & Certification',
+      'No category yet',
+    ]);
+  await filter.press('Escape');
   await filterBy('Supplier Quality & Audits');
   await page.getByRole('button', { name: 'New article', exact: true }).click();
-  const intent = selectTrigger(page, 'Buyer intent');
+  const intent = selectTrigger(page, 'Category');
   await expect(intent).toHaveText('Supplier Quality & Audits');
   await intent.click();
-  await expect(page.getByRole('option')).toHaveCount(8);
+  // The placeholder cannot be chosen; the seven are the only values.
+  await expect
+    .poll(() => optionLabels(page))
+    .toEqual([
+      'Choose a category',
+      'OEM Development',
+      'Private Label & Customization',
+      'Costs & Quotes',
+      'Supplier Quality & Audits',
+      'Supply Chain Strategy',
+      'Wholesale & Product Selection',
+      'Specifications & Certification',
+    ]);
+  await expect(page.getByRole('option', { name: 'Choose a category' })).toBeDisabled();
   await intent.press('Escape');
   await expect(intent).toHaveAttribute('aria-expanded', 'false');
   await page.getByLabel('Title', { exact: true }).fill(selected);
@@ -832,45 +884,188 @@ test('buyer intent survives preview, reopen and title filtering, including an ex
     await page.screenshot({ path: 'output/blog-intents/editor-mobile.png', fullPage: true });
   // Keep the pointer over the opening menu. Hover must not undo keyboard selection.
   const trigger = await intent.boundingBox();
-  if (!trigger) throw Error('Buyer intent must be visible');
+  if (!trigger) throw Error('Category must be visible');
   await page.mouse.move(trigger.x + 24, trigger.y + trigger.height + 32);
   await intent.press('End');
-  await expect(page.getByRole('option', { name: 'Unclassified' })).toBeInViewport();
+  await expect(
+    page.getByRole('option', { name: 'Specifications & Certification' }),
+  ).toBeInViewport();
   await expect(intent).toHaveAttribute('aria-activedescendant', /-option-7$/);
   await intent.press('Enter');
-  await expect(intent).toHaveText('Unclassified');
+  await expect(intent).toHaveText('Specifications & Certification');
   await page.getByRole('button', { name: 'Save draft', exact: true }).click();
   await expect(page.getByText('Saved · revision 2', { exact: true })).toBeVisible();
   await back.click();
   await expect(page.getByText('No matching articles.')).toBeVisible();
-  await filterBy('Unclassified');
+  await filterBy('Specifications & Certification');
   await expect(row).toBeVisible();
+  await filterBy('No category yet');
+  await expect(row).toHaveCount(0);
   const data = JSON.parse(await readFile(database ?? '', 'utf8'));
   const stored = data.articleDrafts.find(
     (x: { draft: { content: { title: string } } }) => x.draft.content.title === selected,
   ).draft;
-  expect(stored.content.intent).toBe('unclassified');
+  expect(stored.content.intent).toBe('specs-certifications');
   expect(stored.published).toBeNull();
 });
 
-test('choosing the buyer intent already shown for an unclassified article stores nothing', async ({
+test('a new article cannot be saved until a category is chosen, in the page or at the server', async ({
   page,
 }) => {
   await login(page);
-  await create(page, 'Intent left unset');
-  const intent = selectTrigger(page, 'Buyer intent');
-  await expect(intent).toHaveText('Unclassified');
-  await intent.click();
-  await page.getByRole('option', { name: 'Unclassified', exact: true }).click();
-  await expect(intent).toHaveText('Unclassified');
-  await expect(page.getByText('Saved · revision 1', { exact: true })).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Save draft', exact: true })).toBeDisabled();
-  await intent.click();
-  await page.getByRole('option', { name: 'Wholesale & Product Selection', exact: true }).click();
+  await page.getByRole('button', { name: 'New article', exact: true }).click();
+  const intent = selectTrigger(page, 'Category');
+  await expect(intent).toHaveText('Choose a category');
+  const title = ownedLabel('Category required before saving');
+  await page.getByLabel('Title', { exact: true }).fill(title);
+  await page.getByRole('textbox', { name: 'Article body' }).fill('No category yet.');
+  await page.getByRole('button', { name: 'Save draft', exact: true }).click();
+  await expect(page.getByRole('alert')).toHaveText('Choose a category before saving this article.');
   await expect(page.getByText('Unsaved changes', { exact: true })).toBeVisible();
+  const token = await page.evaluate(() => localStorage.getItem('channel.token'));
+  const api = process.env.E2E_API_URL;
+  if (!api || !token) throw Error('Owned loopback API and session required');
+  for (const content of [
+    {
+      title,
+      slug: 'category-required',
+      body: { schemaVersion: 1, document: { type: 'doc', content: [] } },
+    },
+    {
+      title,
+      slug: 'category-required',
+      intent: 'unclassified',
+      body: { schemaVersion: 1, document: { type: 'doc', content: [] } },
+    },
+  ]) {
+    const refused = await page.request.post(`${api}/api/admin`, {
+      data: {
+        action: 'articleDrafts',
+        token,
+        data: { operation: 'create', requestId: crypto.randomUUID(), content },
+      },
+    });
+    expect((await refused.json()).error.code).toBe('VALIDATION_ERROR');
+  }
+  let store = JSON.parse(await readFile(database ?? '', 'utf8'));
+  const rows = () =>
+    store.articleDrafts.filter(
+      (x: { draft: { content: { title: string } } }) => x.draft.content.title === title,
+    );
+  expect(rows()).toHaveLength(0);
+  await chooseCategory(page, 'Costs & Quotes');
+  await page.getByRole('button', { name: 'Save draft', exact: true }).click();
+  await expect(page.getByText('Saved · revision 1', { exact: true })).toBeVisible();
+  store = JSON.parse(await readFile(database ?? '', 'utf8'));
+  expect(rows()).toHaveLength(1);
+  expect(rows()[0].draft.content.intent).toBe('costs-quotes');
 });
 
-test('keys keep the highlighted intent on screen and leave a menu that fits where it is', async ({
+test('drafts stored before categories were required: slug default, no-op re-pick and "No category yet"', async ({
+  page,
+}) => {
+  await login(page);
+  const token = await page.evaluate(() => localStorage.getItem('channel.token'));
+  const api = process.env.E2E_API_URL;
+  if (!api || !token || !database) throw Error('Owned loopback API, session and database required');
+  const plain = ownedLabel('Pre-category draft');
+  const live = ownedLabel('Pre-category live guide');
+  const ids: string[] = [];
+  for (const [title, slug] of [
+    [plain, 'pre-category-draft'],
+    [live, 'one-month-from-invisible-to-google-one'],
+  ] as const) {
+    const created = await page.request.post(`${api}/api/admin`, {
+      data: {
+        action: 'articleDrafts',
+        token,
+        data: {
+          operation: 'create',
+          requestId: crypto.randomUUID(),
+          content: {
+            title,
+            slug,
+            intent: 'quality',
+            body: {
+              schemaVersion: 1,
+              document: {
+                type: 'doc',
+                content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Older text.' }] }],
+              },
+            },
+          },
+        },
+      },
+    });
+    ids.push((await created.json()).data.id);
+  }
+  // Recreate content as it was stored before categories existed. The local API reloads this
+  // whole-file store at the start of every transaction; this suite runs in one worker.
+  const { rename, writeFile } = await import('node:fs/promises');
+  const before = JSON.parse(await readFile(database, 'utf8'));
+  // JSON.stringify drops the key, as in content saved before the field existed.
+  for (const row of before.articleDrafts)
+    if (ids.includes(row._id)) row.draft.content.intent = undefined;
+  await writeFile(`${database}.pre-category`, JSON.stringify(before));
+  await rename(`${database}.pre-category`, database);
+  await page.reload();
+  await page.getByRole('button', { name: 'Articles', exact: true }).click();
+  const filter = selectTrigger(page, 'Filter by category');
+  const filterBy = async (name: string) => {
+    await filter.click();
+    await page.getByRole('option', { name, exact: true }).click();
+    await expect(filter).toHaveText(name);
+  };
+  const plainRow = page.getByRole('row').filter({ hasText: plain });
+  const liveRow = page.getByRole('row').filter({ hasText: live });
+  await page.getByLabel('Search titles').fill(ownedLabel('Pre-category'));
+  await filterBy('No category yet');
+  await expect(plainRow).toContainText('No category yet');
+  await expect(liveRow).toHaveCount(0);
+  await filterBy('Supply Chain Strategy');
+  await expect(liveRow).toContainText('Supply Chain Strategy');
+  await expect(plainRow).toHaveCount(0);
+
+  // The slug default is shown; picking it again stores nothing by itself.
+  await open(page, 'Pre-category live guide');
+  const intent = selectTrigger(page, 'Category');
+  const save = page.getByRole('button', { name: 'Save draft', exact: true });
+  await expect(intent).toHaveText('Supply Chain Strategy');
+  await expect(page.getByText('Saved · revision 1', { exact: true })).toBeVisible();
+  await intent.click();
+  await page.getByRole('option', { name: 'Supply Chain Strategy', exact: true }).click();
+  await expect(page.getByText('Saved · revision 1', { exact: true })).toBeVisible();
+  await expect(save).toBeDisabled();
+  const stored = async (id: string) =>
+    JSON.parse(await readFile(database, 'utf8')).articleDrafts.find(
+      (row: { _id: string }) => row._id === id,
+    ).draft;
+  expect(Object.hasOwn((await stored(ids[1] ?? '')).content, 'intent')).toBe(false);
+  // Any save writes the category shown.
+  await page.getByRole('textbox', { name: 'Article body' }).fill('Edited text.');
+  await save.click();
+  await expect(page.getByText('Saved · revision 2', { exact: true })).toBeVisible();
+  expect((await stored(ids[1] ?? '')).content.intent).toBe('supply-chain');
+
+  // With no category and no slug default the editor must choose before the next save.
+  await page.getByRole('button', { name: '← Articles', exact: true }).click();
+  await filterBy('No category yet');
+  await open(page, 'Pre-category draft');
+  await expect(intent).toHaveText('Choose a category');
+  await page.getByRole('textbox', { name: 'Article body' }).fill('Edited older text.');
+  await save.click();
+  await expect(page.getByRole('alert')).toHaveText('Choose a category before saving this article.');
+  expect((await stored(ids[0] ?? '')).revision).toBe(1);
+  await chooseCategory(page, 'Wholesale & Product Selection');
+  await save.click();
+  await expect(page.getByText('Saved · revision 2', { exact: true })).toBeVisible();
+  expect((await stored(ids[0] ?? '')).content.intent).toBe('wholesale');
+  await page.getByRole('button', { name: '← Articles', exact: true }).click();
+  await expect(filter).toHaveText('No category yet');
+  await expect(plainRow).toHaveCount(0);
+});
+
+test('keys keep the highlighted category on screen and leave a menu that fits where it is', async ({
   page,
 }) => {
   await login(page);
@@ -929,13 +1124,13 @@ test('keys keep the highlighted intent on screen and leave a menu that fits wher
     await trigger.press('Escape');
   };
   await page.setViewportSize({ width: 1280, height: 420 });
-  await revealsActiveOption(selectTrigger(page, 'Filter by buyer intent'));
+  await revealsActiveOption(selectTrigger(page, 'Filter by category'));
   await page.setViewportSize({ width: 390, height: 500 });
-  await revealsActiveOption(selectTrigger(page, 'Filter by buyer intent'));
+  await revealsActiveOption(selectTrigger(page, 'Filter by category'));
   await page.getByRole('button', { name: 'New article', exact: true }).click();
-  await revealsActiveOption(selectTrigger(page, 'Buyer intent'));
+  await revealsActiveOption(selectTrigger(page, 'Category'));
   await page.setViewportSize({ width: 1280, height: 1600 });
-  await keepsScroll(selectTrigger(page, 'Buyer intent'));
+  await keepsScroll(selectTrigger(page, 'Category'));
   await page.getByRole('button', { name: '← Articles', exact: true }).click();
-  await keepsScroll(selectTrigger(page, 'Filter by buyer intent'));
+  await keepsScroll(selectTrigger(page, 'Filter by category'));
 });

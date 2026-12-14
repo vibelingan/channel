@@ -1,8 +1,8 @@
 import {
-  type ArticleClassification,
-  ArticleClassificationSchema,
   type ArticleContent,
-  articleClassification,
+  type ArticleIntent,
+  ArticleIntentSchema,
+  effectiveArticleIntent,
   parseArticleContent,
 } from '@vibelingan-channel/articles';
 import type { ArticleDraft } from '@vibelingan-channel/articles/drafts';
@@ -37,7 +37,7 @@ export function ArticleForm({
   onGuardChange,
 }: {
   initial: ArticleDraft | null;
-  initialIntent?: ArticleClassification | undefined;
+  initialIntent?: ArticleIntent | undefined;
   onBack: () => void;
   onGuardChange: (guard: (() => boolean) | null) => void;
 }) {
@@ -46,7 +46,7 @@ export function ArticleForm({
     () =>
       initial?.content ?? {
         ...emptyArticle(),
-        ...(initialIntent && initialIntent !== 'unclassified' ? { intent: initialIntent } : {}),
+        ...(initialIntent ? { intent: initialIntent } : {}),
       },
   );
   const baseline = useRef(JSON.stringify(content));
@@ -76,6 +76,8 @@ export function ArticleForm({
   const previewing = previewRequest.isPending;
   const [valid, setValid] = useState(true);
   const dirty = JSON.stringify(content) !== baseline.current;
+  // The stored category, else the reviewed slug default. Every save writes it into the content.
+  const shownIntent = effectiveArticleIntent(content);
   const locked = write.isPending || previewing || uploading || pending !== null || publicationBusy;
   const dirtyRef = useRef(false);
   dirtyRef.current = dirty || locked;
@@ -107,11 +109,21 @@ export function ArticleForm({
   async function save(): Promise<ArticleDraft | null> {
     if (!valid || write.isPending || conflict) return null;
     if (!dirty && saved && !pending) return saved;
+    if (!pending && !shownIntent) {
+      setError('Choose a category before saving this article.');
+      return null;
+    }
+    const written = { ...content, intent: shownIntent };
     const input: DraftWrite =
       pending ??
       (saved
-        ? { operation: 'save', articleId: saved.id, expectedRevision: saved.revision, content }
-        : { operation: 'create', requestId: createId.current, content });
+        ? {
+            operation: 'save',
+            articleId: saved.id,
+            expectedRevision: saved.revision,
+            content: written,
+          }
+        : { operation: 'create', requestId: createId.current, content: written });
     setPending(input);
     setError('');
     setPreview(null);
@@ -167,7 +179,7 @@ export function ArticleForm({
       setPreview({
         ...result,
         title: draft.content.title,
-        intent: articleClassification(draft.content),
+        intent: effectiveArticleIntent(draft.content),
       });
     } catch (error) {
       setError(error instanceof Error ? error.message : 'Preview could not be loaded.');
@@ -308,17 +320,18 @@ export function ArticleForm({
             />
           </label>
           <Select
-            label="Buyer intent"
-            placeholder=""
+            label="Category"
+            placeholder="Choose a category"
+            required
             disabled={locked}
             scrollActiveOptionIntoView
             options={intentOptions}
-            value={articleClassification(content)}
+            value={shownIntent ?? ''}
             onChange={(value) => {
-              const intent = ArticleClassificationSchema.parse(value);
-              // With no stored intent the menu shows the derived value (slug default or
-              // Unclassified). Picking that same value changes nothing the reader sees.
-              if (content.intent === undefined && intent === articleClassification(content)) return;
+              const intent = ArticleIntentSchema.parse(value);
+              // With no stored category the menu shows the slug default. Picking the value
+              // already shown changes nothing by itself; the next save stores it.
+              if (intent === shownIntent) return;
               setContent((current) => ({ ...current, intent }));
               setPreview(null);
             }}

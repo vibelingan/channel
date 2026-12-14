@@ -1,8 +1,8 @@
 import {
-  type ArticleClassification,
-  ArticleClassificationSchema,
   type ArticleContent,
   ArticleContentSchema,
+  type ArticleIntent,
+  ArticleIntentSchema,
 } from '@vibelingan-channel/articles';
 import type { ArticleDraft, PublishedArticleReference } from '@vibelingan-channel/articles/drafts';
 import { z } from 'zod';
@@ -24,7 +24,8 @@ const summary = z
   .object({
     id,
     revision,
-    intent: ArticleClassificationSchema.optional(),
+    // Stored category or slug default; absent means "No category yet".
+    intent: ArticleIntentSchema.optional(),
     title: z.string(),
     excerpt: z.string(),
     authorName: z.string(),
@@ -56,11 +57,13 @@ export function readDraftResponse(value: unknown, articleId?: string): ArticleDr
     );
   return result.data;
 }
+/** A list filter: one of the seven, or `none` for articles with no category yet. Never stored. */
+export type ArticleListFilter = ArticleIntent | 'none';
 export async function listArticleDrafts(
   query: string,
   cursor: string | null,
   signal: AbortSignal,
-  intent?: ArticleClassification,
+  filter?: ArticleListFilter,
 ) {
   const response = ArticleListSchema.safeParse(
     await call(
@@ -70,13 +73,17 @@ export async function listArticleDrafts(
         includeIntent: true,
         query,
         limit: 20,
-        ...(intent ? { intent } : {}),
+        ...(filter === 'none' ? { uncategorized: true } : filter ? { intent: filter } : {}),
         ...(cursor ? { cursor } : {}),
       },
       signal,
     ),
   );
-  if (!response.success || (intent && response.data.items.some((item) => item.intent !== intent)))
+  if (
+    !response.success ||
+    (filter &&
+      response.data.items.some((item) => item.intent !== (filter === 'none' ? undefined : filter)))
+  )
     throw new AdminApiError('INVALID_RESPONSE', 'The article list could not be read.');
   return response.data;
 }
