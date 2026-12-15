@@ -29,6 +29,17 @@ export class BlogToolError extends Error {
     this.serverMessage = detail.serverMessage;
   }
 }
+function safeServerMessage(value) {
+  return typeof value === 'string' &&
+    value.length > 0 &&
+    value.length <= 240 &&
+    [...value].every((ch) => {
+      const code = ch.charCodeAt(0);
+      return code >= 0x20 && code <= 0x7e;
+    })
+    ? value
+    : undefined;
+}
 /** The `{ ok: false, error: { code, message } }` reply of the website, or nothing if it is not one. */
 function failureDetail(body) {
   try {
@@ -40,6 +51,21 @@ function failureDetail(body) {
   } catch {
     return {};
   }
+}
+export function formatBlogToolFailure(error) {
+  const isToolError = error instanceof BlogToolError;
+  const serverMessage = isToolError ? safeServerMessage(error.serverMessage) : undefined;
+  return {
+    ok: false,
+    state: 'operation-unconfirmed',
+    ...(isToolError && error.receipt ? error.receipt : {}),
+    ...(isToolError && error.status !== undefined ? { status: error.status } : {}),
+    ...(isToolError && typeof error.code === 'string' && /^[A-Z0-9_]{1,48}$/.test(error.code)
+      ? { code: error.code }
+      : {}),
+    ...(serverMessage ? { serverMessage } : {}),
+    message: isToolError ? error.message : '网站操作尚未确认，请保留原任务检查连接或凭证维护记录。',
+  };
 }
 export function readBlogToolConfig(env) {
   if (
@@ -117,12 +143,22 @@ export function createBlogToolClient(config, { request = fetchFully, pause = del
       if (attempt < 2) await pause(250 * (attempt + 1));
     }
     if (!response) throw new BlogToolError('保存结果尚未确认。请保留同一个请求号和正文后再重试。');
-    if (![200, 201].includes(response.status))
+    if (![200, 201].includes(response.status)) {
+      const detail = failureDetail(response.body);
+      const code =
+        typeof detail.code === 'string' && /^[A-Z0-9_]{1,48}$/.test(detail.code)
+          ? ` ${detail.code}`
+          : '';
+      const serverMessage = safeServerMessage(detail.serverMessage);
+      const explanation = serverMessage
+        ? `网站说明：${serverMessage}`
+        : '请检查凭证、内容或额度，不要换请求号重试。';
       throw new BlogToolError(
-        `网站拒绝了草稿请求（HTTP ${response.status}）。请检查凭证、内容或额度，不要换请求号重试。`,
+        `网站拒绝了草稿请求（HTTP ${response.status}${code}）。${explanation}`,
         response.status,
-        failureDetail(response.body),
+        detail,
       );
+    }
     try {
       const envelope = z
         .object({

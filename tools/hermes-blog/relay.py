@@ -168,7 +168,19 @@ def fetch_document(kb, value):
     return document
 
 
-def save_source(kb, value):
+def valid_draft_receipt(result):
+    return (isinstance(result, dict) and result.get("state") == "ready"
+            and bool(re.fullmatch(r"article-[a-f0-9]{64}", result.get("articleId", "")))
+            and result.get("editUrl") == "https://supplychainsai.com/admin/?section=articles&article=" + result["articleId"])
+
+
+class UnconfirmedLegacyCheck(Exception):
+    def __init__(self, document_id):
+        super().__init__("旧原稿是否已导入网站尚未确认")
+        self.document_id = document_id
+
+
+def save_source(kb, value, confirm_unimported=None):
     article = validate_article(value)
     digest = hashlib.sha256(json.dumps([SITE, WORKSPACE, article["slug"]], separators=(",", ":")).encode()).hexdigest()
     tag = "channel-blog-source:" + digest
@@ -186,6 +198,15 @@ def save_source(kb, value):
         stored = json.loads(document["content"].removeprefix(SOURCE_PREFIX))
         if stored != expected:
             if {**stored["article"], "intent": None} == {**article, "intent": None}:
+                if ("intent" not in stored["article"] and "intent" in article
+                        and confirm_unimported is not None and confirm_unimported(document["id"])):
+                    kb.call("update_document", {"document_id": document["id"], "title": article["title"],
+                                                "content": SOURCE_PREFIX + json.dumps(expected, ensure_ascii=False),
+                                                "workspace": str(WORKSPACE)})
+                    updated = fetch_document(kb, document["id"])
+                    if json.loads(updated["content"].removeprefix(SOURCE_PREFIX)) != expected:
+                        raise ValueError("知识库保存内容未确认，未提交网站")
+                    return document["id"]
                 raise ValueError("同一文章已保存过，只是分类不同；改分类请用 channel_blog_set_category，不另建文")
             raise ValueError("同一文章已有不同内容，请编辑原稿，不另建文")
         return document["id"]
@@ -305,7 +326,28 @@ def invoke(config, operation, payload, kb=None, execute=run_json):
     if set(payload) != ({"article"} if operation == "save" else {"documentId"}):
         raise ValueError("草稿任务字段不正确")
     kb = kb or connect_kb(config)
-    ident = save_source(kb, payload["article"]) if operation == "save" else document_id(payload["documentId"])
+    def confirm_unimported(existing_id):
+        try:
+            probe = execute(["/usr/bin/ssh", "-F", config["sshConfig"], "-o", "BatchMode=yes",
+                             "-o", "ConnectTimeout=12", config["sshHost"], "channel-blog-submit"],
+                            {"documentId": existing_id})
+        except (ValueError, OSError, subprocess.TimeoutExpired) as exc:
+            raise UnconfirmedLegacyCheck(existing_id) from exc
+        if valid_draft_receipt(probe):
+            return False
+        if (probe.get("ok") is False and probe.get("code") == "INVALID_REQUEST"
+                and "intent" in str(probe.get("serverMessage", ""))):
+            return True
+        raise UnconfirmedLegacyCheck(existing_id)
+    if operation == "save":
+        try:
+            ident = save_source(kb, payload["article"], confirm_unimported=confirm_unimported)
+        except UnconfirmedLegacyCheck as exc:
+            return {"ok": False, "documentId": exc.document_id, "workspaceId": WORKSPACE,
+                    "status": "stored-awaiting-handoff",
+                    "message": "旧原稿尚未确认是否已导入网站，暂未改写分类；连接恢复后请重试。"}
+    else:
+        ident = document_id(payload["documentId"])
     document = fetch_document(kb, ident)
     if config["role"] == "content":
         try:
@@ -320,8 +362,7 @@ def invoke(config, operation, payload, kb=None, execute=run_json):
                           "--bundle", config["invokeBundle"], "--credential", config["credentialFile"]],
                          {"documentId": ident, "workspaceId": str(WORKSPACE), "article": parse_document(document)})
     if result.get("ok") is False: return {**result, "documentId": ident, "workspaceId": WORKSPACE}
-    if (result.get("state") != "ready" or not re.fullmatch(r"article-[a-f0-9]{64}", result.get("articleId", ""))
-            or result.get("editUrl") != "https://supplychainsai.com/admin/?section=articles&article=" + result["articleId"]):
+    if not valid_draft_receipt(result):
         raise ValueError("网站草稿结果身份未确认")
     return {**result, "documentId": ident, "workspaceId": WORKSPACE}
 
