@@ -1025,11 +1025,42 @@ test('ledger rejects local artifacts outside site static scope, and known-failur
   assert.equal(faultRes.status, 'retry-current-data');
   assert.equal((await h.coordinator.status({ scopeKey: 'site' })).target.dirtyRunId, localId.runId);
 
-  // Native CI recoverStoppedCatalogDelivery recognizes the known-failure local run instead of deadlocking
+  // Both a local retry (using assertLocalSiteDeliveryInvocation's local policy) and native CI
+  // recognize the known-failure local run instead of deadlocking.
+  const localRetryPolicy = assertLocalSiteDeliveryInvocation({
+    LOCAL_SITE_RELEASE: '1',
+    SITE_DELIVERY_CONFIRM: 'FORMAL_SITE_ONLY',
+    BLOG_SERVER_ENABLED: '1',
+    TCB_ENV_ID: policy.envId,
+    CLOUDBASE_REGION: policy.region,
+    SITE_URL: policy.siteOrigin,
+    SITE_DELIVERY_MODE: 'publish',
+    SITE_PRODUCT_SOURCE: 'fresh',
+    LOCAL_SITE_SHA: LOCAL_SHA,
+    TENCENTCLOUD_SECRETID: 'id-fixture',
+    TENCENTCLOUD_SECRETKEY: 'key-fixture',
+  });
   const g2 = await h.coordinator.acquire({
     ownerRunId: 'site-50000000001-1',
     runnerRef: 'github:vibelingan/channel:50000000001:attempt-1',
   });
+  const localStoppedCheck = await recoverStoppedCatalogDelivery({
+    coordinator: h.coordinator,
+    regional: {},
+    github: { api: async () => assert.fail('must not call GitHub API for local known failure') },
+    policy: localRetryPolicy,
+    readSteps: async () => [],
+    readReceipt: async () => null,
+    loadCandidate: async () => assert.fail('must not load stopped batch candidate'),
+    loadEvidence: async () => assert.fail('must not load stopped batch evidence'),
+    verifyQuiescence: async () => assert.fail('must not verify quiescence'),
+    readControl: async () =>
+      idleCatalogSeoControl(policy.siteOrigin, new Date(now + 1500).toISOString()),
+    readTasks: async () => [],
+    now: () => now + 1500,
+  });
+  assert.equal(localStoppedCheck.status, 'not-required-known-failure');
+  assert.equal(localStoppedCheck.stoppedRunId, localId.runId);
   const stoppedCheck = await recoverStoppedCatalogDelivery({
     coordinator: h.coordinator,
     regional: {},

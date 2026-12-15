@@ -79,13 +79,18 @@ export async function recoverStoppedCatalogDelivery({
     const stoppedRunId = initial.target?.dirtyRunId;
     if (!stoppedRunId) return empty();
     const targetId = normalizePolicy(policy).targetId;
+    const isLocalExecutor = policy.workflowPath === LOCAL_SITE_WORKFLOW_PATH;
     if (
       !isAcceptedSiteRunId(stoppedRunId) ||
       policy.repository !== 'vibelingan/channel' ||
-      !['.github/workflows/seo-static-canary.yml', '.github/workflows/deploy-test.yml'].includes(
-        policy.workflowPath,
-      ) ||
-      !['refs/heads/feat/seo-foundation', 'refs/heads/test'].includes(policy.trustedRef) ||
+      ![
+        '.github/workflows/seo-static-canary.yml',
+        '.github/workflows/deploy-test.yml',
+        LOCAL_SITE_WORKFLOW_PATH,
+      ].includes(policy.workflowPath) ||
+      (isLocalExecutor
+        ? policy.trustedRef !== LOCAL_SITE_TRUSTED_REF || policy.event !== LOCAL_SITE_EVENT
+        : !['refs/heads/feat/seo-foundation', 'refs/heads/test'].includes(policy.trustedRef)) ||
       coordinator.targetId !== targetId
     )
       fail();
