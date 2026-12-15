@@ -95,7 +95,7 @@ const recoveryInputSchema = z
     stoppedRunId: siteRunIdSchema,
     stepId: id,
     beginRequestId: id,
-    endRequestId: id,
+    endRequestId: id.nullable(),
     originalWrites: counter,
     observedMembers: z
       .array(
@@ -879,11 +879,14 @@ function assertRecoveryControl(
   ticket: z.infer<typeof ticketSchema>,
   originalWrites: number,
   now: number,
+  allowWritingControl = false,
 ) {
   if (control.writes < originalWrites) throw new RegionalError('REGIONAL_RECOVERY_SOURCE_CHANGED');
   if (control.state === 'idle' && control.fence === ticket.fence + 1) return;
+  const validState =
+    control.state === 'needs-readback' || (allowWritingControl && control.state === 'writing');
   if (
-    control.state !== 'needs-readback' ||
+    !validState ||
     control.owner !== ticket.owner ||
     control.fence !== ticket.fence ||
     control.discovery ||
@@ -1117,15 +1120,15 @@ async function assertFailedRecoverySource(
     'catalogSeoBuilders',
     catalogRegionalReceiptId(run.runId, input.beginRequestId),
   );
-  const endRow = await store.get(
-    'catalogSeoBuilders',
-    catalogRegionalReceiptId(run.runId, input.endRequestId),
-  );
+  const allowBeginOnlyLocal = Boolean(localMatch) && input.endRequestId === null;
+  if (!allowBeginOnlyLocal && input.endRequestId === null) return reject();
+  const endRow = input.endRequestId
+    ? await store.get('catalogSeoBuilders', catalogRegionalReceiptId(run.runId, input.endRequestId))
+    : null;
   if (
     !beginRow ||
-    !endRow ||
     beginRow.action !== 'delivery.begin' ||
-    endRow.action !== 'delivery.end'
+    (!allowBeginOnlyLocal && (!endRow || endRow.action !== 'delivery.end'))
   )
     return reject();
   const parsedBegin = z
@@ -1166,21 +1169,28 @@ async function assertFailedRecoverySource(
     action: 'delivery.begin',
     input: { expectedWrites: input.originalWrites, products: ticket.products, discovery: false },
   };
-  const end = {
-    ...oldBase,
-    requestId: input.endRequestId,
-    action: 'delivery.end',
-    input: { expectedWrites: input.originalWrites, ticket, outcome: 'unknown' },
-  };
   readReceipt(beginRow, run.runId, input.beginRequestId, catalogRegionalRequestHash(begin));
-  const ended = readReceipt(endRow, run.runId, input.endRequestId, catalogRegionalRequestHash(end));
-  if (
-    !isDeepStrictEqual(ended, { ended: true }) ||
-    Date.parse(String(endRow.completedAt)) < Date.parse(String(beginRow.completedAt))
-  )
-    reject();
+  if (endRow && input.endRequestId) {
+    const end = {
+      ...oldBase,
+      requestId: input.endRequestId,
+      action: 'delivery.end',
+      input: { expectedWrites: input.originalWrites, ticket, outcome: 'unknown' },
+    };
+    const ended = readReceipt(
+      endRow,
+      run.runId,
+      input.endRequestId,
+      catalogRegionalRequestHash(end),
+    );
+    if (
+      !isDeepStrictEqual(ended, { ended: true }) ||
+      Date.parse(String(endRow.completedAt)) < Date.parse(String(beginRow.completedAt))
+    )
+      reject();
+  }
   await assertCurrentLease(store, request, config, now());
-  return { ticket };
+  return { ticket, allowWritingControl: allowBeginOnlyLocal };
 }
 async function assertRecoveryReceiptCurrent(
   store: Pick<CatalogSeoStore, 'get'>,
@@ -1232,7 +1242,13 @@ async function clearRegistrationStep(
       clock(),
     );
     if (request.action === 'recovery.clear' && recovery) {
-      assertRecoveryControl(control, recovery.ticket, request.input.originalWrites, now());
+      assertRecoveryControl(
+        control,
+        recovery.ticket,
+        request.input.originalWrites,
+        now(),
+        recovery.allowWritingControl,
+      );
       return control;
     }
     if (

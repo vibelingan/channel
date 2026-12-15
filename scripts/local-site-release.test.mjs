@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -14,6 +14,7 @@ import {
 import { memoryStore } from './release-state-fixtures.mjs';
 import {
   assertIsolatedV1SiteBuild,
+  assertRendererArticleCompatibility,
   resolveBlogArticleCompatibility,
 } from './release/blog-article-compat.mjs';
 import { activateCatalogRenderer } from './release/catalog-activation.mjs';
@@ -399,6 +400,49 @@ test('Blog v1/v2 compatibility check fails closed on errors and isolates site-on
       isolated,
     ),
   );
+
+  // Restored archived renderers must support the live admin article protocol.
+  const rendererRoot = mkdtempSync(join(tmpdir(), 'renderer-compat-'));
+  try {
+    const v1Root = join(rendererRoot, 'v1');
+    const v2Root = join(rendererRoot, 'v2');
+    mkdirSync(join(v1Root, 'packages/articles/src'), { recursive: true });
+    mkdirSync(join(v2Root, 'packages/articles/src'), { recursive: true });
+    writeFileSync(
+      join(v1Root, 'packages/articles/src/article.ts'),
+      'export const ARTICLE_CONTENT_VERSION = 1;\n',
+    );
+    writeFileSync(
+      join(v2Root, 'packages/articles/src/article.ts'),
+      'export const ARTICLE_CONTENT_VERSION = 2;\n',
+    );
+
+    assert.throws(
+      () =>
+        assertRendererArticleCompatibility({
+          rendererRoot: v1Root,
+          rendererSha: OLD_SHA,
+          compat: v2Ready,
+        }),
+      /only supports article content version 1.*incompatible with live admin version 2/,
+    );
+    assert.doesNotThrow(() =>
+      assertRendererArticleCompatibility({
+        rendererRoot: v2Root,
+        rendererSha: LOCAL_SHA,
+        compat: v2Ready,
+      }),
+    );
+    assert.doesNotThrow(() =>
+      assertRendererArticleCompatibility({
+        rendererRoot: v1Root,
+        rendererSha: OLD_SHA,
+        compat: isolated,
+      }),
+    );
+  } finally {
+    rmSync(rendererRoot, { recursive: true, force: true });
+  }
 });
 
 test('local source rejects un-retained payloads, cross-forged Actions IDs and GitHub API fallback', async (t) => {

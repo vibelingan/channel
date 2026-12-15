@@ -1,4 +1,6 @@
 import { execFileSync } from 'node:child_process';
+import { existsSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { checkBlogArticleVersion } from '../blog/article-version.mjs';
 import { fetchFully } from '../smoke-http.mjs';
 
@@ -127,6 +129,26 @@ export async function resolveBlogArticleCompatibility({
     blogCheckPassed: blog.ok,
     message: blog.message,
   });
+}
+
+/** Verifies an unpacked archived renderer supports the live admin article protocol. */
+export function assertRendererArticleCompatibility({ rendererRoot, rendererSha, compat }) {
+  if (!compat) return;
+  const articlePath = join(rendererRoot, 'packages/articles/src/article.ts');
+  const rendererVersion = existsSync(articlePath)
+    ? parseArticleContentVersion(readFileSync(articlePath, 'utf8'))
+    : 1;
+  if (!Number.isSafeInteger(rendererVersion) || rendererVersion < 1) {
+    throw new Error(
+      `Archived renderer ${rendererSha} article protocol version could not be determined.`,
+    );
+  }
+  const minimumRequired = Math.max(compat.liveAdmin ?? 1, compat.builtAdminUiVersion ?? 1);
+  if (rendererVersion < minimumRequired) {
+    throw new Error(
+      `Archived renderer ${rendererSha} only supports article content version ${rendererVersion}, which is incompatible with live admin version ${compat.liveAdmin}; restore a version-${minimumRequired}+ renderer instead.`,
+    );
+  }
 }
 
 /** Verifies an isolated v1 site build does not emit v2 category-request markers in static bundles. */

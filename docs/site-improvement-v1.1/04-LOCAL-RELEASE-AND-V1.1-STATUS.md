@@ -44,7 +44,7 @@
 - 选用附注标签 `site-release/YYYYMMDD-<n>`（仅在正式公网验收通过后打在精确 `origin/test` 提交上）：不触发任何 Actions 工作流，在附注正文中固化提交号、正式 `runId`、`artifactId`、`contentSha256`、`rendererSha`、商品快照摘要、上一已接受基线及兼容模式。并发防重与可回退仍由共享 CloudBase 租约锁与私有 COS Schema-2 归档保证，不依赖 tag 本身。
 
 ### 2.4 回退办法
-- 启用商品变更记录（`CATALOG_SEO_RECORDING=1`）时，禁止用旧静态内容直接回灌覆盖最新商品库；回退使用已接受的上一版渲染器程序（例如 `f83e0c2e980d4f6d6f6bc57c79635591629c8487` 或 `069af03e70b9230cda32be16ccf9a4b72cad25c2`）配合当前最新商品数据重建：
+- 启用商品变更记录（`CATALOG_SEO_RECORDING=1`）时，禁止用旧静态内容直接回灌覆盖最新商品库；回退使用已接受的同代或更高文章协议版本的渲染器程序（例如现网已升至 v2 后须选用 `069af03e70b9230cda32be16ccf9a4b72cad25c2` 等 v2+ 渲染器，禁止切回 `f83e0c2e` 等 v1 渲染器；脚本已在构建前通过 `assertRendererArticleCompatibility` 自动拦截不兼容旧渲染器）配合当前最新商品数据重建：
   - 本地回退：`LOCAL_SITE_RELEASE=1 SITE_DELIVERY_CONFIRM=FORMAL_SITE_ONLY BLOG_SERVER_ENABLED=1 SITE_DELIVERY_MODE=restore SITE_PRODUCT_SOURCE=refresh SITE_RENDERER_SHA=<approved_sha> ... ./apps/site/node_modules/.bin/tsx scripts/run-local-site-delivery.ts`
   - 原生 Actions 回退：`seo-static-canary.yml`（`mode=site-delivery`, `action=restore`, `product_source=refresh`, `renderer_sha=<approved_sha>`）。
   - 本地中断恢复：若本地发布进程在租约期内意外中断，待租约到期后执行 `LOCAL_SITE_RELEASE=1 SITE_RECONCILE_CONFIRM=STOPPED_LOCAL_OWNER_ONLY SITE_RECONCILE_RUN_ID=site-local-...-1 ... ./apps/site/node_modules/.bin/tsx scripts/run-local-site-reconcile.ts`（零网站写入，核对临时辅助云函数已清理并对未决写入页做三缓存模式公网回读），释放卡住的租约后再按常规流程重试。

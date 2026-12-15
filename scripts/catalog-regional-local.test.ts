@@ -4,8 +4,11 @@ import test from 'node:test';
 import { catalogSeoControlId } from '../packages/db/src/catalog-seo-control.ts';
 import {
   CatalogRegionalRequestSchema,
+  catalogRegionalReceiptId,
+  catalogRegionalRequestHash,
   createCatalogRegionalHandler,
 } from '../packages/db/src/catalog-seo-regional.ts';
+import { identity } from './release/input.mjs';
 import { normalizePolicy } from './release/ledger.mjs';
 import { createLocalSiteIdentity } from './release/local-site-source.mjs';
 import { SITE_DELIVERY_POLICY as policy } from './release/site-policy.mjs';
@@ -280,4 +283,241 @@ test('catalog regional worker accepts local site release activation and subseque
   });
   assert.equal(res2.ok, true);
   assert.equal(rows.get(key('catalogSeoBuilders', 'active'))?.acceptedRunId, nextRunId);
+});
+
+test('catalog regional recovery clears a stopped local upload with begin-only receipt (endRequestId: null) while refusing begin-only for GitHub runs', async () => {
+  const targetId = normalizePolicy(policy).targetId;
+  const now = Date.UTC(2026, 11, 15, 2, 0, 0);
+  const expiresAt = new Date(Date.UTC(2027, 2, 15, 1, 0, 0)).toISOString();
+  const stoppedLocal = createLocalSiteIdentity({ now: now - 30 * 60_000, nonce: 'dead1234' });
+  const retryRunId = 'site-50000000099-1';
+  const retryRunnerRef = 'github:vibelingan/channel:50000000099:attempt-1';
+  const token = 'b'.repeat(64);
+  const tokenDigest = sha(token);
+
+  const productId = 'prod-alpha-1';
+  const productPath = `products/p-${productId}/index.html`;
+  const beforeHash = '1'.repeat(64);
+  const afterFileHash = '2'.repeat(64);
+  const members = [{ path: productPath, bytes: 1200, sha256: afterFileHash, beforeHash }];
+  const batchBeforeHash = identity(
+    members.map(({ path, beforeHash: b }) => ({ path, beforeHash: b })),
+  );
+  const batchAfterHash = identity(
+    members.map(({ path, bytes, sha256: s }) => ({ path, bytes, sha256: s })),
+  );
+  const planSha256 = '3'.repeat(64);
+  const operationId = 'op-local-1';
+  const stepId = 'step-001';
+  const beginRequestId = 'req-begin-local-1';
+  const ticketOwner = `${stoppedLocal.runId}:ticket-1`;
+  const controlUntil = new Date(now - 60_000).toISOString();
+  const ticket = {
+    owner: ticketOwner,
+    fence: 1861,
+    products: [productId],
+  };
+
+  const rows = new Map<string, Record<string, unknown>>();
+  const key = (col: string, id: string) => `${col}/${id}`;
+  const runDocId = (runId: string) => identity({ targetId, runId });
+  const stepDocId = (runId: string, sid: string) => identity({ targetId, runId, stepId: sid });
+
+  const localArtifact = {
+    repository: policy.repository,
+    workflowPath: stoppedLocal.workflowPath,
+    runId: stoppedLocal.releaseToken,
+    artifactId: stoppedLocal.releaseToken,
+    manifestSha256: '4'.repeat(64),
+    expiresAt,
+  };
+  const reconciliation = {
+    runnerRef: stoppedLocal.runnerRef,
+    checkedAt: now - 10_000,
+    job: {
+      status: 'completed',
+      evidenceRef: `local:${stoppedLocal.stamp}-${stoppedLocal.nonce}:attempt-1:operator-confirmed-stopped:source-${LOCAL_SHA}`,
+    },
+    cloud: {
+      status: 'quiescent',
+      kind: 'stopped-local-site-html-batch',
+      operationId,
+      observedHash: batchAfterHash,
+      evidenceRef: `candidate:${stoppedLocal.releaseToken}:batch:${batchAfterHash}:three-cache-modes:absent:seo-catalog-region-${stoppedLocal.releaseToken}-1`,
+    },
+  };
+  const stepBase = {
+    schemaVersion: 1,
+    targetId,
+    runId: stoppedLocal.runId,
+    stepId,
+    operationId,
+    component: 'static',
+    kind: 'write',
+    beforeHash: batchBeforeHash,
+    afterHash: batchAfterHash,
+    subject: `upload-batch:${batchAfterHash}`,
+    verifySubject: `read-batch:${batchAfterHash}`,
+    executionId: 'exec-1',
+    planSha256,
+    sequence: 0,
+    fence: 245,
+    members,
+  };
+  const intentHash = identity(stepBase);
+
+  rows.set(key('siteReleaseTargets', targetId), {
+    _id: targetId,
+    schemaVersion: 1,
+    targetId,
+    target: { envId: policy.envId, siteOrigin: policy.siteOrigin },
+    currentRunId: null,
+    dirtyRunId: stoppedLocal.runId,
+    unresolvedOperation: null,
+    lease: {
+      ownerRunId: retryRunId,
+      runnerRef: retryRunnerRef,
+      fence: 246,
+      acquiredVersion: 16430,
+      expiresAt: now + 120_000,
+    },
+  });
+  rows.set(key('siteReleaseScopes', `${targetId}-site`), {
+    _id: `${targetId}-site`,
+    schemaVersion: 1,
+    targetId,
+    scopeKey: 'site',
+    scope: { kind: 'site' },
+    version: 113,
+    active: { activationId: 'act-prev', sourceRunId: 'site-46622677824-1' },
+    baseline: { activationId: 'act-prev', sourceRunId: 'site-46622677824-1' },
+  });
+  rows.set(key('siteReleaseRuns', runDocId(stoppedLocal.runId)), {
+    _id: runDocId(stoppedLocal.runId),
+    schemaVersion: 1,
+    targetId,
+    runId: stoppedLocal.runId,
+    ownerRunId: stoppedLocal.runId,
+    scopeKey: 'site',
+    state: 'FAILED',
+    kind: 'publish',
+    accepted: null,
+    fence: 245,
+    acquiredVersion: 16421,
+    baseScopeVersion: 113,
+    verifiedSteps: 0,
+    verifiedWrites: 0,
+    deliveredComponents: ['static'],
+    plan: { planSha256, stepCount: 2 },
+    composition: { static: { codeSha: LOCAL_SHA, artifact: localArtifact } },
+    reconciliation,
+  });
+  rows.set(key('siteReleaseSteps', stepDocId(stoppedLocal.runId, stepId)), {
+    _id: stepDocId(stoppedLocal.runId, stepId),
+    ...stepBase,
+    intentHash,
+    state: 'reconciled',
+    resolution: reconciliation,
+  });
+
+  const beginRequest = {
+    schemaVersion: 1,
+    token,
+    runId: stoppedLocal.runId,
+    targetId,
+    siteOrigin: policy.siteOrigin,
+    executorCodeSha: LOCAL_SHA,
+    requestId: beginRequestId,
+    guard: { targetId, ownerRunId: stoppedLocal.runId, fence: 245, acquiredVersion: 16421 },
+    action: 'delivery.begin',
+    input: { expectedWrites: 1, products: [productId], discovery: false },
+  };
+  const beginReceiptId = catalogRegionalReceiptId(stoppedLocal.runId, beginRequestId);
+  rows.set(key('catalogSeoBuilders', beginReceiptId), {
+    _id: beginReceiptId,
+    schemaVersion: 1,
+    purpose: 'catalog-seo-regional-receipt',
+    runId: stoppedLocal.runId,
+    requestId: beginRequestId,
+    action: 'delivery.begin',
+    inputHash: catalogRegionalRequestHash(beginRequest),
+    result: { ticket, expectedHeads: [] },
+    completedAt: new Date(now - 20 * 60_000).toISOString(),
+  });
+  rows.set(key('catalogSeoControl', catalogSeoControlId(policy.siteOrigin)), {
+    _id: catalogSeoControlId(policy.siteOrigin),
+    schemaVersion: 1,
+    siteOrigin: policy.siteOrigin,
+    state: 'writing',
+    owner: ticketOwner,
+    until: controlUntil,
+    writes: 1,
+    fence: 1861,
+    products: [productId],
+    families: ['headphones', 'ai-gadgets', 'toys', 'misc'],
+    discovery: false,
+    updatedAt: new Date(now - 20 * 60_000).toISOString(),
+  });
+
+  const store = {
+    get: async (col: string, id: string) => structuredClone(rows.get(key(col, id)) ?? null),
+    list: async () => [],
+    set: async (col: string, doc: Record<string, unknown>) => {
+      rows.set(key(col, String(doc._id)), structuredClone(doc));
+    },
+    transaction: async <T>(fn: (tx: unknown) => Promise<T>) => fn(store),
+  };
+  const handler = createCatalogRegionalHandler(
+    {
+      envId: policy.envId,
+      runId: retryRunId,
+      targetId,
+      siteOrigin: policy.siteOrigin,
+      codeSha: NEXT_SHA,
+      tokenDigest,
+      runnerRef: retryRunnerRef,
+    },
+    { createStore: () => store as never, createDelivery: () => ({}) as never, now: () => now },
+  );
+
+  // Step through leased -> writing -> needs-readback -> control with endRequestId: null
+  let cursorState: 'leased' | 'writing' | 'needs-readback' | 'control' = 'leased';
+  let seq = 0;
+  for (;;) {
+    const res = await handler({
+      schemaVersion: 1,
+      token,
+      runId: retryRunId,
+      targetId,
+      siteOrigin: policy.siteOrigin,
+      executorCodeSha: NEXT_SHA,
+      requestId: `req-recover-${++seq}`,
+      guard: { targetId, ownerRunId: retryRunId, fence: 246, acquiredVersion: 16430 },
+      action: 'recovery.clear',
+      input: {
+        stoppedRunId: stoppedLocal.runId,
+        stepId,
+        beginRequestId,
+        endRequestId: null,
+        originalWrites: 1,
+        state: cursorState,
+        cursor: null,
+      },
+    });
+    assert.equal(res.ok, true, JSON.stringify(res));
+    const result = res.result as {
+      done: boolean;
+      controlReleased: boolean;
+      next: { state: typeof cursorState } | null;
+    };
+    if (result.done) {
+      assert.equal(result.controlReleased, true);
+      break;
+    }
+    assert.ok(result.next);
+    cursorState = result.next.state;
+  }
+  const controlAfter = rows.get(key('catalogSeoControl', catalogSeoControlId(policy.siteOrigin)));
+  assert.equal(controlAfter?.state, 'idle');
+  assert.equal(controlAfter?.owner, null);
 });

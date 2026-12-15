@@ -227,6 +227,7 @@ export async function recoverStoppedCatalogDelivery({
           attempt: match[3],
           pendingOperationId: step.operationId,
           functionName: `seo-catalog-region-local-${match[1]}-${match[2]}-${match[3]}`,
+          stoppedAt: proof.checkedAt,
           regionalPath: 'regional/result.json',
         }
       : {
@@ -248,7 +249,15 @@ export async function recoverStoppedCatalogDelivery({
     stage = 'receipts';
     const evidence = await loadEvidence(context);
     if (!isLocalStopped) assertStoppedCatalogReceipt(evidence, context);
-    const pair = await lookupPair({ evidence, run, products, originalWrites, policy, readReceipt });
+    const pair = await lookupPair({
+      evidence,
+      run,
+      products,
+      originalWrites,
+      policy,
+      readReceipt,
+      allowBeginOnly: isLocalStopped,
+    });
     stage = 'quiescence';
     await quiet(verifyQuiescence, context, now);
     stage = 'http';
@@ -447,7 +456,15 @@ async function quiet(verify, context, now) {
   )
     fail();
 }
-async function lookupPair({ evidence, run, products, originalWrites, policy, readReceipt }) {
+async function lookupPair({
+  evidence,
+  run,
+  products,
+  originalWrites,
+  policy,
+  readReceipt,
+  allowBeginOnly = false,
+}) {
   const calls = evidence.calls.filter((call) =>
     ['delivery.begin', 'delivery.end'].includes(call.action),
   );
@@ -525,8 +542,12 @@ async function lookupPair({ evidence, run, products, originalWrites, policy, rea
             outcome: 'unknown',
           }),
     );
-    for (const end of ended)
-      pairs.push({ beginRequestId: call.requestId, endRequestId: end.call.requestId });
+    if (ended.length) {
+      for (const end of ended)
+        pairs.push({ beginRequestId: call.requestId, endRequestId: end.call.requestId });
+    } else if (allowBeginOnly) {
+      pairs.push({ beginRequestId: call.requestId, endRequestId: null });
+    }
   }
   if (pairs.length !== 1) fail();
   return pairs[0];

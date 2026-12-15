@@ -40,6 +40,7 @@ import { auditHostingContract } from './hosting-contract.mjs';
 import { createReleaseRegionalClient } from './release-regional-client.mjs';
 import {
   assertIsolatedV1SiteBuild,
+  assertRendererArticleCompatibility,
   resolveBlogArticleCompatibility,
 } from './release/blog-article-compat.mjs';
 import { createCanaryProvider } from './release/canary-provider.mjs';
@@ -261,6 +262,13 @@ if (env.SITE_RENDERER_SHA || env.SITE_PRODUCT_SOURCE === 'refresh') {
     directory: rendererRoot,
   });
   renderer = { root: rendererRoot, proof };
+  if (blogArticleCompat) {
+    assertRendererArticleCompatibility({
+      rendererRoot: renderer.root,
+      rendererSha: renderer.proof.codeSha,
+      compat: blogArticleCompat,
+    });
+  }
 }
 let catalog: Awaited<ReturnType<typeof prepareCatalogRefresh>> | undefined;
 const worker = createCloudBaseArticleReleaseWorker(db);
