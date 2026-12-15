@@ -1,5 +1,11 @@
 # SEO / Blog：当前进度与执行入口
 
+## 2026-12-15 常规发布恢复，官网已复核
+
+- 18:21 至 19:19（日本时间）手动运行 [Deploy Test #259](https://github.com/vibelingan/channel/actions/runs/49506828695)，目标是 `test` 的 `069af03e`，一次成功。23 个任务通过，独立 Blog 打包和单独目录验收按条件跳过。上次成功的常规发布是 [11 月 18 日](https://github.com/vibelingan/channel/actions/runs/44241826949) 的 `2adb5d7a`。期间新增的 315 条提交含合并与历史记录。对照凌晨已验收的网站，代码没有新增。核对 `deploy-test.yml`、`deploy-cloudbase-test.mjs` 和实际日志后，把“三个函数换了新版代码”改为“三个函数复用已核对的相同代码”。后台、公开接口、阿里巴巴同步的代码号为 `ef6b23eb`，本次部署号为 `069af03e`。三个打包产物在 Linux 的 Node 20.19 上通过检查。
+- 官网和源站的 Blog 页面保持 `069af03e`，文章格式 2。读取 528 款实时商品，CloudBase 记录 `site-49506828695-1` 为 `SUCCEEDED`，49 批网站写入和一次验收均通过。网站和商品自动重建指向本次发布，未完成标记及占用已清除。核对 `seo-public-live.spec.ts`、实际浏览器回执、18 项网址检查、后台登录和文章队列权限检查，均通过。未回退或另行部署导入、Blog 页面和助手。
+- 独立打开七类和 12 篇正文，分类与两份网站地图均符合预期。核对 `HeadphonesProductCard.tsx` 与 `CatalogFamilyGrid.tsx`，桌面和手机宽度下各检查四个目录第一页共 41 张卡片，均无单列长描述，8 次打开详情后标题匹配且主图解码成功。耳机蓝牙单选为 263 款，清空后为 0，全选恢复 460 款。两端耳机和 AI 数码第二页都与第一页无重复。本轮未重跑四项 Blog 写入用例、扩展上传和真实询盘。#95 的商品文案留待审核，#96 的 GA4 未合入，内容机和业主群验收沿用下方待办。
+
 ## 2026-12-15 Blog 分类发布复核
 
 - PR #94 合入 `test` 的 `ef6b23eb` 和 `86b14ecd` 目录树相同。后者的 CI、浏览器和 HTTP 检查通过。先确认旧服务没有文章版本头，手动检查拒绝版本 1，再执行[资源预载](https://github.com/vibelingan/channel/actions/runs/49330446374)和[页面更新](https://github.com/vibelingan/channel/actions/runs/49331401877)。实际响应为 `86b14ecd`、文章版本 2。
