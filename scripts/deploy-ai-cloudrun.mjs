@@ -540,6 +540,8 @@ async function main() {
       startup: envVariables.AI_CHAT_START_MODE ?? 'serve',
       environment: envVariables.TCB_ENV,
       collection: envVariables.AI_DOCSTORE_NAMESPACE,
+      workerConcurrency:
+        name === 'ai-worker' ? Number(envVariables.AI_WORKER_CONCURRENCY ?? 1) : undefined,
       keys: Object.keys(envVariables).sort(),
     }));
     log(JSON.stringify({ planOnly: true, services }));

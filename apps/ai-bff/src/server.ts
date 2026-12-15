@@ -1,6 +1,7 @@
 import { createHash, createHmac, randomBytes, randomUUID } from 'node:crypto';
 import { type IncomingMessage, type Server, type ServerResponse, createServer } from 'node:http';
 import {
+  CHAT_WINDOW_END_COMMENT,
   PRODUCT_KINDS,
   isAnswerSuggestions,
   isInquirySuggestion,
@@ -623,6 +624,7 @@ async function streamEvents(
     }
     await delay(config.ssePollMs, request);
   }
+  if (turn && !request.destroyed) response.write(`${CHAT_WINDOW_END_COMMENT}\n\n`);
   response.end();
 }
 

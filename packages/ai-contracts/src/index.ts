@@ -94,6 +94,10 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
+// End of a normal v2 SSE time window. Older clients ignore comment frames.
+// Never include this marker on a terminal event, auth failure or transport fault.
+export const CHAT_WINDOW_END_COMMENT = ': channel-v2-window-end';
+
 export {
   type AnswerExtrasV2,
   type ChatTurnV2,

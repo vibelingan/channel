@@ -171,6 +171,8 @@ function settingsTheDeployReads() {
         AI_VPC_ID: 'vpc-a',
         AI_CLOUDRUN_SUBNET_ID: 'subnet-a',
         AI_ENGINE_ID: engine,
+        AI_WORKER_CONCURRENCY: '4',
+        AI_DOCSTORE_MODEL_PROFILE: '',
         AI_ENGINE_PROVENANCE_KIND: kind,
         AI_INQUIRY_ENABLED: '1',
         AI_INQUIRY_AUTH_MODE: 'scf-cam',
@@ -215,8 +217,16 @@ test('the deploy step is given every setting the deploy reads, from the right st
     given.DATABASE_URL,
     "${{ steps.storage.outputs.backend == 'postgres' && secrets.DATABASE_URL || '' }}",
   );
+  assert.equal(
+    given.AI_DOCSTORE_GLM_API_KEY,
+    "${{ steps.storage.outputs.backend == 'docstore' && vars.AI_DOCSTORE_MODEL_PROFILE == 'glm-5.3-cn-verified' && secrets.AI_DOCSTORE_GLM_API_KEY || '' }}",
+  );
+  assert.equal(
+    given.AI_MODEL_API_KEY,
+    "${{ vars.AI_DOCSTORE_MODEL_PROFILE == '' && secrets.AI_MODEL_API_KEY || '' }}",
+  );
   for (const name of settingsTheDeployReads()) {
-    if (name === 'DATABASE_URL') continue;
+    if (name === 'DATABASE_URL' || name === 'AI_MODEL_API_KEY') continue;
     assert.ok(given[name], `the workflow does not pass ${name} to the deploy`);
     const store = GITHUB_SECRETS.has(name) ? 'secrets' : 'vars';
     assert.match(
@@ -388,6 +398,9 @@ test('plan uses the real offline planner with presence flags only, no cloud acce
   const preview = stepRunning(plan, command);
   assert.equal(plan.services, undefined);
   assert.equal(plan.needs, undefined);
+  for (const job of [plan, deploy]) {
+    assert.equal(job.env.AI_WORKER_CONCURRENCY, '${{ vars.AI_WORKER_CONCURRENCY }}');
+  }
   assert.equal(plan.env.AI_STORE_BACKEND, 'docstore');
   assert.equal(plan.env.AI_DOCSTORE_ENV, '${{ vars.TCB_ENV_ID }}');
   assert.equal(plan.env.AI_DOCSTORE_NAMESPACE, '${{ vars.AI_DOCSTORE_NAMESPACE }}');
@@ -412,6 +425,8 @@ test('plan uses the real offline planner with presence flags only, no cloud acce
     TCB_ENV_ID: 'env-fixture',
     AI_DOCSTORE_ENV: 'env-fixture',
     AI_DOCSTORE_NAMESPACE: 'chat_fixture',
+    AI_WORKER_CONCURRENCY: '4',
+    AI_DOCSTORE_MODEL_PROFILE: '',
     AI_VPC_ID: 'vpc-fixture',
     AI_CLOUDRUN_SUBNET_ID: 'subnet-fixture',
     AI_ENGINE_ID: 'vibekb',
@@ -433,6 +448,22 @@ test('plan uses the real offline planner with presence flags only, no cloud acce
   assert.equal(result.status, 0, result.stderr);
   const payload = JSON.parse(result.stdout);
   assert.equal(payload.planOnly, true);
+  assert.equal(payload.services.find((s) => s.name === 'ai-worker').workerConcurrency, 4);
+  assert.notEqual(run({ AI_WORKER_CONCURRENCY: '9' }).status, 0);
+  const selected = {
+    AI_DOCSTORE_MODEL_PROFILE: 'glm-5.3-cn-verified',
+    AI_MODEL_API_KEY: '',
+    AI_MODEL_THINKING_MODE: 'disabled',
+  };
+  const glm = run(selected);
+  assert.equal(glm.status, 0, glm.stderr);
+  assert.equal(JSON.parse(glm.stdout).services[1].modelEndpointApproved, true);
+  assert.ok(!glm.stdout.includes('alayanew'));
+  assert.notEqual(
+    run({ ...selected, AI_DOCSTORE_GLM_API_KEY: '', AI_MODEL_API_KEY: env.AI_MODEL_API_KEY })
+      .status,
+    0,
+  );
   const globalPlan = run({ AI_MODEL_BASE_URL: 'https://tokenhub-intl.tencentmaas.com/plan/v3' });
   assert.equal(globalPlan.status, 0);
   assert.equal(
