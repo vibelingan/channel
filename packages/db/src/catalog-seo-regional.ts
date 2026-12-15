@@ -1210,7 +1210,13 @@ async function assertRecoveryReceiptCurrent(
     config.siteOrigin,
     new Date(now()).toISOString(),
   );
-  assertRecoveryControl(control, source.ticket, original.input.originalWrites, now());
+  assertRecoveryControl(
+    control,
+    source.ticket,
+    original.input.originalWrites,
+    now(),
+    source.allowWritingControl,
+  );
   await assertCurrentLease(store, request, config, now());
 }
 

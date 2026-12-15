@@ -19,6 +19,11 @@ import {
 } from './release/blog-article-compat.mjs';
 import { activateCatalogRenderer } from './release/catalog-activation.mjs';
 import { recoverStoppedCatalogDelivery } from './release/catalog-stopped-recovery.mjs';
+import {
+  hostingBatchBeforeHash,
+  hostingBatchHash,
+  hostingRemovalHash,
+} from './release/hosting-batches.mjs';
 import { sha256 } from './release/input.mjs';
 import { normalizePolicy, validateComposition } from './release/ledger.mjs';
 import {
@@ -1392,4 +1397,281 @@ test('stopped local delivery owners can be reconciled both before and during an 
   assert.equal(afterReconcile.state, 'recovery-required');
   assert.equal(afterReconcile.target.lease, null);
   assert.equal(afterReconcile.target.dirtyRunId, crashedLocal.runId);
+
+  // 4. Abrupt SIGKILL during non-HTML JS upload batch (step stays in 'intent' state) AND removal batch
+  const store2 = memoryStore();
+  store2.envId = policy.envId;
+  let clock2 = Date.UTC(2026, 11, 15, 3, 0, 0);
+  const coord2 = createReleaseCoordinator({ store: store2, policy, clock: () => clock2 });
+  const baseFiles2 = siteFileMap({ 'old-page/index.html': '<html><body>old-page</body></html>' });
+  for (const [path, body] of baseFiles2) await h.provider.upload(path, body);
+  const gBase2 = await coord2.acquire({
+    ownerRunId: 'site-46622677824-1',
+    runnerRef: 'github:vibelingan/channel:46622677824:attempt-1',
+  });
+  const baseDir2 = join(h.root, 'stopped-base-2');
+  createSitePayload({
+    directory: baseDir2,
+    blogDelivery: 'server',
+    policy,
+    configuration: h.config,
+    codeSha: OLD_SHA,
+    releaseId: 'site-46622677824-1',
+    files: baseFiles2,
+    snapshot: { siteOrigin: policy.siteOrigin, products: [] },
+    now: clock2,
+  });
+  const baseInput2 = siteArtifact({
+    directory: baseDir2,
+    policy,
+    run: {
+      repository: policy.repository,
+      workflowPath: '.github/workflows/deploy-test.yml',
+      event: 'push',
+      ref: 'refs/heads/test',
+      headSha: OLD_SHA,
+      runId: '46622677824',
+      artifact: {
+        id: '15474112135',
+        runId: '46622677824',
+        expired: false,
+        expiresAt: new Date(clock2 + 86_400_000).toISOString(),
+      },
+    },
+    now: clock2,
+  });
+  await deliverStaticContent(
+    {
+      coordinator: coord2,
+      provider: h.provider,
+      guard: gBase2,
+      runId: 'site-46622677824-1',
+      input: baseInput2,
+      mode: 'adopt',
+      request: h.http.request,
+      postCheck: async () => {},
+    },
+    { policy, scopeKey: 'site' },
+  );
+
+  const intentLocal = createLocalSiteIdentity({ now: clock2, nonce: '3333cccc' });
+  const intentDir = join(h.root, 'intent-local');
+  const assetBytes = Buffer.from('console.log("asset-chunk");');
+  const intentFiles = siteFileMap({ '_astro/chunk.js': assetBytes.toString() });
+  createSitePayload({
+    directory: intentDir,
+    blogDelivery: 'server',
+    policy,
+    configuration: h.config,
+    codeSha: LOCAL_SHA,
+    releaseId: intentLocal.runId,
+    files: intentFiles,
+    snapshot: { siteOrigin: policy.siteOrigin, products: [] },
+    now: clock2,
+  });
+  const intentManifest = readFileSync(join(intentDir, 'payload-manifest.json'));
+  const intentExp = new Date(clock2 + 86_400_000).toISOString();
+  await h.retention.save({
+    envelope: {
+      ...JSON.parse(intentManifest.toString('utf8')),
+      artifact: {
+        repository: policy.repository,
+        workflowPath: LOCAL_SITE_WORKFLOW_PATH,
+        runId: intentLocal.releaseToken,
+        artifactId: intentLocal.releaseToken,
+        expiresAt: intentExp,
+        manifestSha256: sha256(intentManifest),
+      },
+    },
+    run: {
+      repository: policy.repository,
+      workflowPath: LOCAL_SITE_WORKFLOW_PATH,
+      event: LOCAL_SITE_EVENT,
+      ref: LOCAL_SITE_TRUSTED_REF,
+      headSha: LOCAL_SHA,
+      runId: intentLocal.releaseToken,
+      artifact: {
+        id: intentLocal.releaseToken,
+        runId: intentLocal.releaseToken,
+        expired: false,
+        expiresAt: intentExp,
+      },
+    },
+    directory: intentDir,
+  });
+  const intentRbDir = join(h.root, 'intent-local-rb');
+  const intentSaved = await h.retention.download(intentLocal.releaseToken, intentRbDir);
+  const intentInput = siteArtifact({
+    directory: intentRbDir,
+    policy,
+    run: intentSaved,
+    retainedProof: intentSaved.retainedProof,
+    now: clock2,
+  });
+
+  // 4a. Journal an intent-state non-HTML asset upload batch (simulating SIGKILL before recordSubmitted)
+  const gIntent = await coord2.acquire({
+    ownerRunId: intentLocal.runId,
+    runnerRef: intentLocal.runnerRef,
+  });
+  await coord2.startRun({
+    guard: gIntent,
+    runId: intentLocal.runId,
+    scopeKey: 'site',
+    kind: 'publish',
+    deliveredComponents: ['static'],
+    plan: {
+      planSha256: 'a'.repeat(64),
+      acceptanceHash: 'b'.repeat(64),
+      stepCount: 3,
+    },
+    composition: {
+      static: {
+        releaseId: intentLocal.runId,
+        codeSha: LOCAL_SHA,
+        contentSha256: 'e'.repeat(64),
+        artifact: intentInput.envelope.artifact,
+      },
+    },
+  });
+  const assetEntry = intentInput.staticManifest.entries.find((e) => e.path === '_astro/chunk.js');
+  const assetMembers = [{ ...assetEntry, beforeHash: 'absent' }];
+  const assetAfterHash = hostingBatchHash(assetMembers);
+  await coord2.beginStep({
+    guard: gIntent,
+    runId: intentLocal.runId,
+    stepId: 'step-asset-intent',
+    component: 'static',
+    kind: 'write',
+    beforeHash: hostingBatchBeforeHash(assetMembers),
+    afterHash: assetAfterHash,
+    subject: `upload-batch:${assetAfterHash}`,
+    verifySubject: `read-batch:${assetAfterHash}`,
+    executionId: 'exec-asset-1',
+    members: assetMembers,
+  });
+  assert.equal((await coord2.status({ scopeKey: 'site' })).pendingStep.state, 'intent');
+  clock2 += 15 * 60 * 1000;
+  const assetRecovered = await recoverStoppedLocalSiteDelivery({
+    coordinator: coord2,
+    policy,
+    runId: intentLocal.runId,
+    loadCandidate: async () => intentInput,
+    verifyQuiescence: async (ctx) => ({ ...ctx, functionsAbsent: true, checkedAt: clock2 }),
+    request: h.http.request,
+    now: () => clock2,
+  });
+  assert.equal(assetRecovered.status, 'reconciled');
+  assert.equal(assetRecovered.kind, 'stopped-local-site-asset-batch');
+  // Since the file was still 404 (beforeHash: 'absent') and verifiedWrites === 0, dirtyRunId stays clean!
+  assert.equal((await coord2.status({ scopeKey: 'site' })).target.dirtyRunId, null);
+
+  // 4b. Journal an intent-state removal batch (simulating SIGKILL mid-delete of old-page/index.html)
+  const rmLocal = createLocalSiteIdentity({ now: clock2, nonce: '4444dddd' });
+  const rmDir = join(h.root, 'rm-local');
+  createSitePayload({
+    directory: rmDir,
+    blogDelivery: 'server',
+    policy,
+    configuration: h.config,
+    codeSha: LOCAL_SHA,
+    releaseId: rmLocal.runId,
+    files: siteFileMap(),
+    snapshot: { siteOrigin: policy.siteOrigin, products: [] },
+    now: clock2,
+  });
+  const rmManifest = readFileSync(join(rmDir, 'payload-manifest.json'));
+  const rmExp = new Date(clock2 + 86_400_000).toISOString();
+  await h.retention.save({
+    envelope: {
+      ...JSON.parse(rmManifest.toString('utf8')),
+      artifact: {
+        repository: policy.repository,
+        workflowPath: LOCAL_SITE_WORKFLOW_PATH,
+        runId: rmLocal.releaseToken,
+        artifactId: rmLocal.releaseToken,
+        expiresAt: rmExp,
+        manifestSha256: sha256(rmManifest),
+      },
+    },
+    run: {
+      repository: policy.repository,
+      workflowPath: LOCAL_SITE_WORKFLOW_PATH,
+      event: LOCAL_SITE_EVENT,
+      ref: LOCAL_SITE_TRUSTED_REF,
+      headSha: LOCAL_SHA,
+      runId: rmLocal.releaseToken,
+      artifact: {
+        id: rmLocal.releaseToken,
+        runId: rmLocal.releaseToken,
+        expired: false,
+        expiresAt: rmExp,
+      },
+    },
+    directory: rmDir,
+  });
+  const rmRbDir = join(h.root, 'rm-local-rb');
+  const rmSaved = await h.retention.download(rmLocal.releaseToken, rmRbDir);
+  const rmInput = siteArtifact({
+    directory: rmRbDir,
+    policy,
+    run: rmSaved,
+    retainedProof: rmSaved.retainedProof,
+    now: clock2,
+  });
+  const gRm = await coord2.acquire({
+    ownerRunId: rmLocal.runId,
+    runnerRef: rmLocal.runnerRef,
+  });
+  await coord2.startRun({
+    guard: gRm,
+    runId: rmLocal.runId,
+    scopeKey: 'site',
+    kind: 'publish',
+    deliveredComponents: ['static'],
+    plan: { planSha256: 'c'.repeat(64), acceptanceHash: 'd'.repeat(64), stepCount: 3 },
+    composition: {
+      static: {
+        releaseId: rmLocal.runId,
+        codeSha: LOCAL_SHA,
+        contentSha256: 'f'.repeat(64),
+        artifact: rmInput.envelope.artifact,
+      },
+    },
+  });
+  await h.provider.remove('old-page/index.html');
+  const rmMembers = [
+    {
+      path: 'old-page/index.html',
+      beforeHash: sha256(Buffer.from('<html><body>old-page</body></html>')),
+    },
+  ];
+  const rmAfterHash = hostingRemovalHash(['old-page/index.html']);
+  await coord2.beginStep({
+    guard: gRm,
+    runId: rmLocal.runId,
+    stepId: 'step-remove-intent',
+    component: 'static',
+    kind: 'write',
+    beforeHash: hostingBatchBeforeHash(rmMembers),
+    afterHash: rmAfterHash,
+    subject: `remove-batch:${rmAfterHash}`,
+    verifySubject: `remove-batch:${rmAfterHash}`,
+    executionId: 'exec-rm-1',
+    removals: rmMembers,
+  });
+  clock2 += 15 * 60 * 1000;
+  const rmRecovered = await recoverStoppedLocalSiteDelivery({
+    coordinator: coord2,
+    policy,
+    runId: rmLocal.runId,
+    loadCandidate: async () => rmInput,
+    verifyQuiescence: async (ctx) => ({ ...ctx, functionsAbsent: true, checkedAt: clock2 }),
+    request: h.http.request,
+    now: () => clock2,
+  });
+  assert.equal(rmRecovered.status, 'reconciled');
+  assert.equal(rmRecovered.kind, 'stopped-local-site-removal-batch');
+  assert.equal(rmRecovered.recoveryRequired, true);
+  assert.equal((await coord2.status({ scopeKey: 'site' })).target.dirtyRunId, rmLocal.runId);
 });

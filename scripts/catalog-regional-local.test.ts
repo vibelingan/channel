@@ -505,6 +505,45 @@ test('catalog regional recovery clears a stopped local upload with begin-only re
       },
     });
     assert.equal(res.ok, true, JSON.stringify(res));
+    // Verify operation.get receipt readback & replay succeed while control is still in expired writing state
+    if (seq === 1) {
+      const lookup = await handler({
+        schemaVersion: 1,
+        token,
+        runId: retryRunId,
+        targetId,
+        siteOrigin: policy.siteOrigin,
+        executorCodeSha: NEXT_SHA,
+        requestId: 'req-lookup-recover-1',
+        guard: { targetId, ownerRunId: retryRunId, fence: 246, acquiredVersion: 16430 },
+        action: 'operation.get',
+        input: {
+          requestId: 'req-recover-1',
+          inputHash: catalogRegionalRequestHash({
+            schemaVersion: 1,
+            token,
+            runId: retryRunId,
+            targetId,
+            siteOrigin: policy.siteOrigin,
+            executorCodeSha: NEXT_SHA,
+            requestId: 'req-recover-1',
+            guard: { targetId, ownerRunId: retryRunId, fence: 246, acquiredVersion: 16430 },
+            action: 'recovery.clear',
+            input: {
+              stoppedRunId: stoppedLocal.runId,
+              stepId,
+              beginRequestId,
+              endRequestId: null,
+              originalWrites: 1,
+              state: 'leased',
+              cursor: null,
+            },
+          }),
+        },
+      });
+      assert.equal(lookup.ok, true, JSON.stringify(lookup));
+      assert.equal((lookup.result as { state: string }).state, 'completed');
+    }
     const result = res.result as {
       done: boolean;
       controlReleased: boolean;

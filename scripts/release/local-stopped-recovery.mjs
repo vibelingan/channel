@@ -1,3 +1,4 @@
+import { readHttpWithRetry } from '../read-http-retry.mjs';
 import { fetchFully } from '../smoke-http.mjs';
 import { verifyReleaseArtifact } from './artifact.mjs';
 import {
@@ -5,8 +6,8 @@ import {
   hostingBatchHash,
   mapHostingBounded,
 } from './hosting-batches.mjs';
-import { verifyStoppedHostingObject } from './hosting-readback.mjs';
-import { identity, isHash } from './input.mjs';
+import { verifyHostingObject, verifyStoppedHostingObject } from './hosting-readback.mjs';
+import { assertHostingPath, identity, isHash, limits, sha256 } from './input.mjs';
 import { normalizePolicy } from './ledger.mjs';
 import {
   LOCAL_SITE_EVENT,
@@ -22,14 +23,86 @@ const fail = (code = unproven) => {
   throw Object.assign(Error(code), { code });
 };
 
+function publicUrl(siteOrigin, path) {
+  assertHostingPath(path);
+  const publicPath = path === 'index.html' ? '/' : `/${path.replace(/\/index\.html$/, '/')}`;
+  return new URL(publicPath, siteOrigin).href;
+}
+
+/** Observe a stopped non-HTML or single-object write against its exact journaled before/after state. */
+async function verifyStoppedAnyHostingObject({ target, entry, request }) {
+  if (entry.path.endsWith('.html') && entry.beforeHash !== 'absent') {
+    return verifyStoppedHostingObject({ target, entry, request });
+  }
+  if (!isHash(entry.beforeHash) && entry.beforeHash !== 'absent')
+    throw Error('Exact old hash or absent required');
+  const url = publicUrl(target.site, entry.path);
+  const first = await readHttpWithRetry(
+    'GET',
+    url,
+    {
+      timeoutMs: 15_000,
+      maxBytes: limits.fileBytes,
+      redirect: 'error',
+      headers: { 'accept-encoding': 'identity' },
+    },
+    request,
+  );
+  if (first.status === 404 && entry.beforeHash === 'absent') {
+    return { bytes: 0, sha256: 'absent' };
+  }
+  const hash = sha256(first.body);
+  if (
+    first.status !== 200 ||
+    ![entry.beforeHash, entry.sha256].includes(hash) ||
+    (hash === entry.sha256 && first.body.length !== entry.bytes)
+  )
+    throw Error('Stopped hosting object differs from both journaled versions');
+  let initial = true;
+  return verifyHostingObject({
+    target,
+    entry: { ...entry, sha256: hash, bytes: first.body.length },
+    request: async (...args) => {
+      if (initial) {
+        initial = false;
+        return first;
+      }
+      return request(...args);
+    },
+  });
+}
+
+/** Observe a stopped removal member as either absent (404) or still at its exact beforeHash. */
+async function verifyStoppedRemovedObject({ target, removal, request }) {
+  if (!isHash(removal.beforeHash) && removal.beforeHash !== 'absent')
+    throw Error('Exact removal beforeHash required');
+  const url = publicUrl(target.site, removal.path);
+  const first = await readHttpWithRetry(
+    'GET',
+    url,
+    {
+      timeoutMs: 15_000,
+      maxBytes: limits.fileBytes,
+      redirect: 'error',
+      headers: { 'accept-encoding': 'identity' },
+    },
+    request,
+  );
+  if (first.status === 404) return 'absent';
+  const hash = sha256(first.body);
+  if (first.status === 200 && hash === removal.beforeHash) return hash;
+  throw Error('Stopped removed object differs from both absent and beforeHash');
+}
+
 /**
  * Reconcile a stopped local formal-site owner whose lease has expired.
  *
  * - Never uploads, deletes, or activates website content.
  * - Requires the lease to be expired (`now >= lease.expiresAt`) and temporary regional helper
  *   functions (`seo-catalog-region-local-...` and `seo-release-region-local-...`) to be absent.
- * - When an unresolved write step exists, verifies the retained private COS candidate and reads
- *   the live public URLs across three cache modes before releasing the lease and marking the run FAILED.
+ * - Supports idle leases and all hosting-adapter write journal formats (`intent`, `submitted`, or
+ *   `unknown` states): HTML upload batches, non-HTML upload batches, removal batches, and single
+ *   object uploads (`subject: "upload:<path>"`).
  */
 export async function recoverStoppedLocalSiteDelivery({
   coordinator,
@@ -164,7 +237,7 @@ export async function recoverStoppedLocalSiteDelivery({
       step.runId !== runId ||
       step.fence !== run.fence ||
       step.component !== 'static' ||
-      !['submitted', 'unknown'].includes(step.state) ||
+      !['intent', 'submitted', 'unknown'].includes(step.state) ||
       !isHash(step.intentHash) ||
       step.planSha256 !== run.plan.planSha256 ||
       unresolved.runId !== runId ||
@@ -196,21 +269,45 @@ export async function recoverStoppedLocalSiteDelivery({
       fail();
 
     const entries = new Map(candidate.staticManifest.entries.map((entry) => [entry.path, entry]));
-    const isHtmlBatch =
+    const isUploadBatch =
       step.kind === 'write' &&
       !step.removals &&
       Array.isArray(step.members) &&
-      step.members.length > 0 &&
-      step.members.every((entry) => entry.path.endsWith('.html'));
+      step.members.length > 0;
+    const isHtmlBatch =
+      isUploadBatch && step.members.every((entry) => entry.path.endsWith('.html'));
+    const isRemovalBatch =
+      step.kind === 'write' &&
+      !step.members &&
+      Array.isArray(step.removals) &&
+      step.removals.length > 0;
+    const singleUploadPath =
+      step.kind === 'write' &&
+      !step.members &&
+      !step.removals &&
+      typeof step.subject === 'string' &&
+      step.subject.startsWith('upload:')
+        ? step.subject.slice('upload:'.length)
+        : null;
 
-    if (isHtmlBatch) {
+    if (isUploadBatch) {
       assertHostingBatchMembers(step.members);
       for (const member of step.members) {
         const entry = entries.get(member.path);
         if (!entry || entry.bytes !== member.bytes || entry.sha256 !== member.sha256) fail();
       }
-    } else if (step.kind === 'write' && typeof step.path === 'string') {
-      const entry = entries.get(step.path);
+    } else if (isRemovalBatch) {
+      for (const removal of step.removals) {
+        if (
+          !removal ||
+          typeof removal.path !== 'string' ||
+          (!isHash(removal.beforeHash) && removal.beforeHash !== 'absent')
+        )
+          fail();
+        assertHostingPath(removal.path);
+      }
+    } else if (singleUploadPath) {
+      const entry = entries.get(singleUploadPath);
       if (!entry) fail();
     } else {
       fail();
@@ -222,28 +319,82 @@ export async function recoverStoppedLocalSiteDelivery({
     stage = 'http-readback';
     let observedHash;
     let verifiedUrls = 0;
+    let kind;
+    let evidenceKind;
     if (isHtmlBatch) {
       const observed = await mapHostingBounded(step.members, 4, (entry) =>
-        verifyStoppedHostingObject({
+        verifyStoppedAnyHostingObject({
           target: { envId: policy.envId, site: policy.siteOrigin },
           entry,
           request,
         }),
       );
       verifiedUrls = observed.length;
-      observedHash = hostingBatchHash(
-        step.members.map((member, index) => ({
-          path: member.path,
-          bytes: observed[index].bytes,
-          sha256: observed[index].sha256,
-        })),
+      const allUnchanged = step.members.every(
+        (member, index) => observed[index].sha256 === member.beforeHash,
       );
+      observedHash = allUnchanged
+        ? step.beforeHash
+        : hostingBatchHash(
+            step.members.map((member, index) => ({
+              path: member.path,
+              bytes: observed[index].bytes,
+              sha256: observed[index].sha256,
+            })),
+          );
+      kind = 'stopped-local-site-html-batch';
+      evidenceKind = 'batch';
+    } else if (isUploadBatch) {
+      const observed = await mapHostingBounded(step.members, 4, (entry) =>
+        verifyStoppedAnyHostingObject({
+          target: { envId: policy.envId, site: policy.siteOrigin },
+          entry,
+          request,
+        }),
+      );
+      verifiedUrls = observed.length;
+      const allUnchanged = step.members.every(
+        (member, index) => observed[index].sha256 === member.beforeHash,
+      );
+      observedHash = allUnchanged
+        ? step.beforeHash
+        : hostingBatchHash(
+            step.members.map((member, index) => ({
+              path: member.path,
+              bytes: observed[index].bytes,
+              sha256: observed[index].sha256,
+            })),
+          );
+      kind = 'stopped-local-site-asset-batch';
+      evidenceKind = 'asset-batch';
+    } else if (isRemovalBatch) {
+      const observed = await mapHostingBounded(step.removals, 4, (removal) =>
+        verifyStoppedRemovedObject({
+          target: { envId: policy.envId, site: policy.siteOrigin },
+          removal,
+          request,
+        }),
+      );
+      verifiedUrls = observed.length;
+      const allUnchanged = step.removals.every(
+        (removal, index) => observed[index] === removal.beforeHash,
+      );
+      observedHash = allUnchanged
+        ? step.beforeHash
+        : identity(
+            step.removals.map((removal, index) => ({
+              path: removal.path,
+              sha256: observed[index],
+            })),
+          );
+      kind = 'stopped-local-site-removal-batch';
+      evidenceKind = 'removal-batch';
     } else {
-      const entry = entries.get(step.path);
-      const observed = await verifyStoppedHostingObject({
+      const entry = entries.get(singleUploadPath);
+      const observed = await verifyStoppedAnyHostingObject({
         target: { envId: policy.envId, site: policy.siteOrigin },
         entry: {
-          path: step.path,
+          path: singleUploadPath,
           bytes: entry.bytes,
           sha256: entry.sha256,
           beforeHash: step.beforeHash,
@@ -252,6 +403,8 @@ export async function recoverStoppedLocalSiteDelivery({
       });
       verifiedUrls = 1;
       observedHash = observed.sha256;
+      kind = 'stopped-local-site-object';
+      evidenceKind = 'object';
     }
 
     stage = 'quiescence-after';
@@ -271,7 +424,6 @@ export async function recoverStoppedLocalSiteDelivery({
     const checkedAt = now();
     if (checkedAt < lease.expiresAt) fail();
 
-    const kind = isHtmlBatch ? 'stopped-local-site-html-batch' : 'stopped-local-site-step';
     stage = 'reconcile';
     reconciling = true;
     await coordinator.reconcile({
@@ -289,7 +441,7 @@ export async function recoverStoppedLocalSiteDelivery({
           kind,
           operationId: step.operationId,
           observedHash,
-          evidenceRef: `candidate:${candidate.envelope.artifact.artifactId}:${isHtmlBatch ? 'batch' : 'object'}:${observedHash}:three-cache-modes:absent:${catalogFn}`,
+          evidenceRef: `candidate:${candidate.envelope.artifact.artifactId}:${evidenceKind}:${observedHash}:three-cache-modes:absent:${catalogFn}`,
         },
       },
     });
