@@ -42,6 +42,8 @@ if (serverBlogBuild(env)) {
     required: ARTICLE_CONTENT_VERSION,
     liveAdminVersion: adminRuntime.articleContentVersion,
     liveAdminReleaseId: adminRuntime.releaseId,
+    repository: policy.repository,
+    githubToken: env.GITHUB_TOKEN ?? null,
     allowSiteOnlyIsolation: true,
   });
   console.log(JSON.stringify({ event: 'blog-article-compatibility', ...compat }));

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -27,6 +28,7 @@ import {
   createLocalSiteIdentity,
   verifyLocalTestSource,
 } from './release/local-site-source.mjs';
+import { recoverStoppedLocalSiteDelivery } from './release/local-stopped-recovery.mjs';
 import { validateReleaseRegionalConfig } from './release/regional-coordinator.mjs';
 import { ownedSitePaths, retainSiteAssets } from './release/site-files.mjs';
 import { createSiteGithubSource } from './release/site-github-source.mjs';
@@ -35,6 +37,14 @@ import { SITE_DELIVERY_POLICY } from './release/site-policy.mjs';
 import { createSiteRetention } from './release/site-retention.mjs';
 import { createReleaseCoordinator } from './release/state.mjs';
 import { deliverStaticContent } from './release/static-delivery.mjs';
+
+const { require: tsxRequire } = createRequire(
+  new URL('../apps/site/package.json', import.meta.url),
+)('tsx/cjs/api');
+const { idleCatalogSeoControl } = tsxRequire(
+  '../packages/db/src/catalog-seo-control.ts',
+  import.meta.url,
+);
 
 const policy = SITE_DELIVERY_POLICY;
 const OLD_SHA = 'f83e0c2e980d4f6d6f6bc57c79635591629c8487';
@@ -185,10 +195,11 @@ async function hostingHarness(t) {
   };
 }
 
-test('local site invocation guard refuses GitHub Actions, wrong target, article tasks and unconfirmed drills', () => {
+test('local site invocation guard refuses GitHub Actions, wrong target, static Blog, article tasks and unconfirmed drills', () => {
   const valid = {
     LOCAL_SITE_RELEASE: '1',
     SITE_DELIVERY_CONFIRM: 'FORMAL_SITE_ONLY',
+    BLOG_SERVER_ENABLED: '1',
     TCB_ENV_ID: policy.envId,
     CLOUDBASE_REGION: policy.region,
     SITE_URL: policy.siteOrigin,
@@ -205,6 +216,10 @@ test('local site invocation guard refuses GitHub Actions, wrong target, article 
 
   assert.throws(() => assertLocalSiteDeliveryInvocation({ ...valid, GITHUB_ACTIONS: 'true' }));
   assert.throws(() => assertLocalSiteDeliveryInvocation({ ...valid, LOCAL_SITE_RELEASE: '0' }));
+  assert.throws(() => assertLocalSiteDeliveryInvocation({ ...valid, BLOG_SERVER_ENABLED: '0' }));
+  assert.throws(() =>
+    assertLocalSiteDeliveryInvocation({ ...valid, BLOG_SERVER_ENABLED: undefined }),
+  );
   assert.throws(() =>
     assertLocalSiteDeliveryInvocation({ ...valid, SITE_ARTICLE_TASK_ID: 'auto' }),
   );
@@ -329,18 +344,46 @@ test('Blog v1/v2 compatibility check fails closed on errors and isolates site-on
   assert.equal(inferredV2.isolated, false);
   assert.equal(inferredV2.builtAdminUiVersion, 2);
 
-  // When live admin runs an older v1 commit (or its commit version cannot be read), fail closed to v1.
-  const inferredV1 = await resolveBlogArticleCompatibility({
+  // When live admin runs a v2 commit not present in a shallow local clone, fetch from GitHub API.
+  const fetchedV2 = await resolveBlogArticleCompatibility({
     siteOrigin: policy.siteOrigin,
     required: 2,
     liveAdminVersion: null,
-    liveAdminReleaseId: OLD_SHA,
+    liveAdminReleaseId: LOCAL_SHA,
+    githubToken: 'gh-token-fixture',
     allowSiteOnlyIsolation: true,
     checkLiveBlog: async () => ({ ok: true, live: 2, message: 'reads version 2' }),
     readCommitVersion: () => null,
+    fetchCommitVersion: async ({ sha }) => (sha === LOCAL_SHA ? 2 : null),
   });
-  assert.equal(inferredV1.isolated, true);
-  assert.equal(inferredV1.builtAdminUiVersion, 1);
+  assert.equal(fetchedV2.isolated, false);
+  assert.equal(fetchedV2.builtAdminUiVersion, 2);
+
+  // When live admin version cannot be verified from health, local git, or GitHub API, fail closed instead of guessing v1.
+  await assert.rejects(
+    resolveBlogArticleCompatibility({
+      siteOrigin: policy.siteOrigin,
+      required: 2,
+      liveAdminVersion: null,
+      liveAdminReleaseId: OLD_SHA,
+      allowSiteOnlyIsolation: true,
+      checkLiveBlog: async () => ({ ok: true, live: 2, message: 'reads version 2' }),
+      readCommitVersion: () => null,
+    }),
+    /could not be confirmed/,
+  );
+
+  // When live admin is already v2 while live Blog still reads v1, refuse to ship an incompatible v1 UI.
+  await assert.rejects(
+    resolveBlogArticleCompatibility({
+      siteOrigin: policy.siteOrigin,
+      required: 2,
+      liveAdminVersion: 2,
+      allowSiteOnlyIsolation: true,
+      checkLiveBlog: v1Live,
+    }),
+    /expects article content version 2/,
+  );
 
   assert.throws(
     () =>
@@ -997,18 +1040,8 @@ test('ledger rejects local artifacts outside site static scope, and known-failur
     loadCandidate: async () => assert.fail('must not load stopped batch candidate'),
     loadEvidence: async () => assert.fail('must not load stopped batch evidence'),
     verifyQuiescence: async () => assert.fail('must not verify quiescence'),
-    readControl: async () => ({
-      _id: 'supplychainsai-com',
-      schemaVersion: 1,
-      siteOrigin: policy.siteOrigin,
-      state: 'idle',
-      owner: null,
-      until: null,
-      writes: 0,
-      products: [],
-      discovery: false,
-      updatedAt: new Date(now + 2000).toISOString(),
-    }),
+    readControl: async () =>
+      idleCatalogSeoControl(policy.siteOrigin, new Date(now + 2000).toISOString()),
     readTasks: async () => [],
     now: () => now + 2000,
   });
@@ -1065,4 +1098,223 @@ test('ledger rejects local artifacts outside site static scope, and known-failur
   assert.equal(reconcileRes.status, 'accepted');
   assert.equal((await h.coordinator.status({ scopeKey: 'site' })).target.dirtyRunId, null);
   assert.equal(h.files.get('index.html').toString(), '<html><body>reconciled-ok</body></html>');
+});
+
+test('stopped local delivery owners can be reconciled both before and during an unresolved HTML write', async (t) => {
+  const h = await hostingHarness(t);
+  let clockMs = Date.UTC(2026, 11, 15, 1, 0, 0);
+  const store = memoryStore();
+  store.envId = policy.envId;
+  const coordinator = createReleaseCoordinator({
+    store,
+    policy,
+    clock: () => clockMs,
+  });
+  const expiresAt = new Date(clockMs + 86_400_000).toISOString();
+
+  // 1. Establish accepted baseline
+  const baseFiles = siteFileMap({ 'index.html': '<html><body>base-live</body></html>' });
+  for (const [path, body] of baseFiles) await h.provider.upload(path, body);
+  const baseDir = join(h.root, 'stopped-base');
+  createSitePayload({
+    directory: baseDir,
+    blogDelivery: 'server',
+    policy,
+    configuration: h.config,
+    codeSha: OLD_SHA,
+    releaseId: 'site-46622677824-1',
+    files: baseFiles,
+    snapshot: { siteOrigin: policy.siteOrigin, products: [] },
+    now: clockMs,
+  });
+  const baseInput = siteArtifact({
+    directory: baseDir,
+    policy,
+    run: {
+      repository: policy.repository,
+      workflowPath: '.github/workflows/deploy-test.yml',
+      event: 'push',
+      ref: 'refs/heads/test',
+      headSha: OLD_SHA,
+      runId: '46622677824',
+      artifact: { id: '15474112134', runId: '46622677824', expired: false, expiresAt },
+    },
+    now: clockMs,
+  });
+  await h.retention.save(baseInput);
+  const g0 = await coordinator.acquire({
+    ownerRunId: 'site-46622677824-1',
+    runnerRef: 'github:vibelingan/channel:46622677824:attempt-1',
+  });
+  assert.equal(
+    (
+      await deliverStaticContent(
+        {
+          coordinator,
+          provider: h.provider,
+          guard: g0,
+          runId: 'site-46622677824-1',
+          input: baseInput,
+          mode: 'adopt',
+          request: h.http.request,
+          postCheck: async () => {},
+        },
+        { policy, scopeKey: 'site' },
+      )
+    ).status,
+    'accepted',
+  );
+
+  // 2. Stalled local owner with NO unresolved operation (killed during preflight/build)
+  const idleLocal = createLocalSiteIdentity({ now: clockMs, nonce: '1111aaaa' });
+  await coordinator.acquire({
+    ownerRunId: idleLocal.runId,
+    runnerRef: idleLocal.runnerRef,
+  });
+  // Before lease expiry, reconcile must fail closed
+  await assert.rejects(
+    recoverStoppedLocalSiteDelivery({
+      coordinator,
+      policy,
+      runId: idleLocal.runId,
+      loadCandidate: async () => assert.fail('must not load candidate for idle lease'),
+      verifyQuiescence: async (ctx) => ({ ...ctx, functionsAbsent: true, checkedAt: clockMs }),
+      now: () => clockMs,
+    }),
+    { code: 'LOCAL_SITE_STOPPED_RECONCILE_UNPROVEN' },
+  );
+  // Advance past lease expiry
+  clockMs += 15 * 60 * 1000;
+  const idleRecovered = await recoverStoppedLocalSiteDelivery({
+    coordinator,
+    policy,
+    runId: idleLocal.runId,
+    loadCandidate: async () => assert.fail('must not load candidate for idle lease'),
+    verifyQuiescence: async (ctx) => ({ ...ctx, functionsAbsent: true, checkedAt: clockMs }),
+    now: () => clockMs,
+  });
+  assert.equal(idleRecovered.status, 'reconciled');
+  assert.equal(idleRecovered.kind, 'stopped-local-site-idle');
+  assert.equal((await coordinator.status({ scopeKey: 'site' })).target.lease, null);
+
+  // 3. Stalled local owner DURING an unresolved HTML batch write (process killed mid-upload)
+  const crashedLocal = createLocalSiteIdentity({ now: clockMs, nonce: '2222bbbb' });
+  const crashedDir = join(h.root, 'crashed-local');
+  const crashedFiles = siteFileMap({
+    'index.html': '<html><body>partial-local-write</body></html>',
+  });
+  createSitePayload({
+    directory: crashedDir,
+    blogDelivery: 'server',
+    policy,
+    configuration: h.config,
+    codeSha: LOCAL_SHA,
+    releaseId: crashedLocal.runId,
+    files: crashedFiles,
+    snapshot: { siteOrigin: policy.siteOrigin, products: [] },
+    now: clockMs,
+  });
+  const crashedManifest = readFileSync(join(crashedDir, 'payload-manifest.json'));
+  const crashedRunMeta = {
+    repository: policy.repository,
+    workflowPath: LOCAL_SITE_WORKFLOW_PATH,
+    event: LOCAL_SITE_EVENT,
+    ref: LOCAL_SITE_TRUSTED_REF,
+    headSha: LOCAL_SHA,
+    runId: crashedLocal.releaseToken,
+    artifact: {
+      id: crashedLocal.releaseToken,
+      runId: crashedLocal.releaseToken,
+      expired: false,
+      expiresAt,
+    },
+  };
+  await h.retention.save({
+    envelope: {
+      ...JSON.parse(crashedManifest.toString('utf8')),
+      artifact: {
+        repository: policy.repository,
+        workflowPath: LOCAL_SITE_WORKFLOW_PATH,
+        runId: crashedLocal.releaseToken,
+        artifactId: crashedLocal.releaseToken,
+        expiresAt,
+        manifestSha256: sha256(crashedManifest),
+      },
+    },
+    run: crashedRunMeta,
+    directory: crashedDir,
+  });
+  const crashedRbDir = join(h.root, 'crashed-local-rb');
+  const crashedSaved = await h.retention.download(crashedLocal.releaseToken, crashedRbDir);
+  const crashedInput = siteArtifact({
+    directory: crashedRbDir,
+    policy,
+    run: crashedSaved,
+    retainedProof: crashedSaved.retainedProof,
+    now: clockMs,
+  });
+  crashedInput.ownedPaths = ownedSitePaths(crashedInput, baseInput);
+  const gCrash = await coordinator.acquire({
+    ownerRunId: crashedLocal.runId,
+    runnerRef: crashedLocal.runnerRef,
+  });
+  // Simulate abrupt crash inside upload/uploadBatch after writing to hosting, leaving lease & pendingStep unresolved
+  const crashingProvider = {
+    ...h.provider,
+    upload: async (path, bytes) => {
+      await h.provider.upload(path, bytes);
+      throw Error('SIGKILL simulated mid-HTML-upload');
+    },
+    uploadBatch: async (members) => {
+      await h.provider.uploadBatch(members);
+      throw Error('SIGKILL simulated mid-HTML-batch');
+    },
+  };
+  const crashRes = await deliverStaticContent(
+    {
+      coordinator,
+      provider: crashingProvider,
+      guard: gCrash,
+      runId: crashedLocal.runId,
+      input: crashedInput,
+      loadAccepted: async (run) => ({ ...baseInput, acceptedSeal: run.accepted.seals.static }),
+      request: h.http.request,
+      postCheck: async () => {},
+    },
+    { policy, scopeKey: 'site' },
+  );
+  assert.equal(crashRes.status, 'unknown');
+  const stalledStatus = await coordinator.status({ scopeKey: 'site' });
+  assert.equal(stalledStatus.target.lease.ownerRunId, crashedLocal.runId);
+  assert.ok(stalledStatus.pendingStep);
+
+  // Advance past lease expiry and reconcile via recoverStoppedLocalSiteDelivery
+  clockMs += 15 * 60 * 1000;
+  const batchRecovered = await recoverStoppedLocalSiteDelivery({
+    coordinator,
+    policy,
+    runId: crashedLocal.runId,
+    loadCandidate: async ({ artifact }) => {
+      const dir = join(h.root, 'reconcile-cand');
+      const saved = await h.retention.download(artifact.artifactId, dir);
+      return siteArtifact({
+        directory: dir,
+        policy,
+        run: saved,
+        retainedProof: saved.retainedProof,
+        now: clockMs,
+      });
+    },
+    verifyQuiescence: async (ctx) => ({ ...ctx, functionsAbsent: true, checkedAt: clockMs }),
+    request: h.http.request,
+    now: () => clockMs,
+  });
+  assert.equal(batchRecovered.status, 'reconciled');
+  assert.equal(batchRecovered.kind, 'stopped-local-site-html-batch');
+  assert.equal(batchRecovered.recoveryRequired, true);
+  assert.equal(batchRecovered.verifiedUrls, 1);
+  const afterReconcile = await coordinator.status({ scopeKey: 'site' });
+  assert.equal(afterReconcile.state, 'recovery-required');
+  assert.equal(afterReconcile.target.lease, null);
+  assert.equal(afterReconcile.target.dirtyRunId, crashedLocal.runId);
 });

@@ -92,7 +92,7 @@ const activationInputSchema = z
   .strict();
 const recoveryInputSchema = z
   .object({
-    stoppedRunId: z.string().regex(/^site-[1-9][0-9]*-[1-9][0-9]*$/),
+    stoppedRunId: siteRunIdSchema,
     stepId: id,
     beginRequestId: id,
     endRequestId: id,
@@ -945,10 +945,16 @@ async function assertFailedRecoverySource(
     .safeParse(await store.get('siteReleaseRuns', runKey));
   if (!parsedRun.success) return reject();
   const run = parsedRun.data;
-  const match = /^site-([1-9][0-9]*)-([1-9][0-9]*)$/.exec(run.runId);
+  const ghMatch = /^site-([1-9][0-9]*)-([1-9][0-9]*)$/.exec(run.runId);
+  const localMatch = /^site-local-([0-9]{14})-([a-f0-9]{8})-([1-9][0-9]*)$/.exec(run.runId);
+  const expectedArtifactRunId = ghMatch
+    ? ghMatch[1]
+    : localMatch
+      ? `local-${localMatch[1]}-${localMatch[2]}`
+      : null;
   if (
-    !match ||
-    run.composition.static.artifact.runId !== match[1] ||
+    !expectedArtifactRunId ||
+    run.composition.static.artifact.runId !== expectedArtifactRunId ||
     request.guard.fence <= run.fence ||
     request.guard.acquiredVersion <= run.acquiredVersion
   )
@@ -1064,9 +1070,26 @@ async function assertFailedRecoverySource(
       return reject();
     observedHash = ledgerIdentity(input.observedMembers);
   }
+  const localStamp = localMatch?.[1] ?? '';
+  const localNonce = localMatch?.[2] ?? '';
+  const localAttempt = localMatch?.[3] ?? '';
+  const expectedRunnerRef = ghMatch
+    ? `github:vibelingan/channel:${ghMatch[1]}:attempt-${ghMatch[2]}`
+    : `local:vibelingan/channel:${localStamp}-${localNonce}:attempt-${localAttempt}`;
+  const expectedCloudKind = ghMatch ? 'stopped-site-html-batch' : 'stopped-local-site-html-batch';
+  const expectedJobEvidenceRe = ghMatch
+    ? new RegExp(
+        `^github:${ghMatch[1]}:attempt-${ghMatch[2]}:job-[1-9][0-9]*:(success|failure|cancelled|timed_out):source-${run.composition.static.codeSha}$`,
+      )
+    : new RegExp(
+        `^local:${localStamp}-${localNonce}:attempt-${localAttempt}:operator-confirmed-stopped:source-${run.composition.static.codeSha}$`,
+      );
+  const expectedCloudEvidenceRef = ghMatch
+    ? `candidate:${run.composition.static.artifact.artifactId}:batch:${observedHash}:three-cache-modes:absent:seo-catalog-region-${ghMatch[1]}-${ghMatch[2]}`
+    : `candidate:${run.composition.static.artifact.artifactId}:batch:${observedHash}:three-cache-modes:absent:seo-catalog-region-local-${localStamp}-${localNonce}-${localAttempt}`;
   const proof = z
     .object({
-      runnerRef: z.literal(`github:vibelingan/channel:${match[1]}:attempt-${match[2]}`),
+      runnerRef: z.literal(expectedRunnerRef),
       checkedAt: counter,
       job: z
         .object({ status: z.literal('completed'), evidenceRef: z.string().min(1) })
@@ -1074,7 +1097,7 @@ async function assertFailedRecoverySource(
       cloud: z
         .object({
           status: z.literal('quiescent'),
-          kind: z.literal('stopped-site-html-batch'),
+          kind: z.literal(expectedCloudKind),
           operationId: z.literal(step.operationId),
           observedHash: z.literal(observedHash),
           evidenceRef: z.string().min(1),
@@ -1086,11 +1109,8 @@ async function assertFailedRecoverySource(
   if (
     !proof.success ||
     proof.data.checkedAt > now() ||
-    !new RegExp(
-      `^github:${match[1]}:attempt-${match[2]}:job-[1-9][0-9]*:(success|failure|cancelled|timed_out):source-${run.composition.static.codeSha}$`,
-    ).test(proof.data.job.evidenceRef) ||
-    proof.data.cloud.evidenceRef !==
-      `candidate:${run.composition.static.artifact.artifactId}:batch:${observedHash}:three-cache-modes:absent:seo-catalog-region-${match[1]}-${match[2]}`
+    !expectedJobEvidenceRe.test(proof.data.job.evidenceRef) ||
+    proof.data.cloud.evidenceRef !== expectedCloudEvidenceRef
   )
     return reject();
   const beginRow = await store.get(

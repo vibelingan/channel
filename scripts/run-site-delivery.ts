@@ -130,6 +130,8 @@ const blogArticleCompat =
         required: ARTICLE_CONTENT_VERSION,
         liveAdminVersion: adminRuntime.articleContentVersion,
         liveAdminReleaseId: adminRuntime.releaseId,
+        repository: policy.repository,
+        githubToken: env.GITHUB_TOKEN ?? null,
         allowSiteOnlyIsolation: true,
       })
     : null;

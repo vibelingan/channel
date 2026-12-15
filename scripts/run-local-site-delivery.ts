@@ -13,6 +13,7 @@ import {
 } from '../apps/site/src/lib/seo/product-snapshot-images.ts';
 import { ARTICLE_CONTENT_VERSION } from '../packages/articles/src/article.ts';
 import { createCatalogSeoStore } from '../packages/db/src/catalog-seo-cloud.ts';
+import { catalogSeoControlId } from '../packages/db/src/catalog-seo-control.ts';
 import { catalogRegionalRequestHash } from '../packages/db/src/catalog-seo-regional.ts';
 import { readCatalogSeoRecordingConfig } from '../packages/db/src/catalog-seo-requests.ts';
 import { readFunctionRuntimeState } from './blog/runtime-health.mjs';
@@ -41,6 +42,8 @@ import {
   assertCatalogTrackingContinuity,
   checkCatalogRuntimeFlags,
 } from './release/catalog-runtime-flags.mjs';
+import { assertStoppedFunctionsAbsent } from './release/catalog-stopped-evidence.mjs';
+import { recoverStoppedCatalogDelivery } from './release/catalog-stopped-recovery.mjs';
 import {
   PARALLEL_ARCHIVE_COS_OPTIONS,
   createCosArchiveTransfer,
@@ -111,6 +114,8 @@ const blogArticleCompat = blogServer
       required: ARTICLE_CONTENT_VERSION,
       liveAdminVersion: adminRuntime.articleContentVersion,
       liveAdminReleaseId: adminRuntime.releaseId,
+      repository: policy.repository,
+      githubToken: env.GITHUB_TOKEN ?? null,
       allowSiteOnlyIsolation: true,
     })
   : null;
@@ -368,7 +373,7 @@ async function loadFailedCandidate(run: {
   if (cached) return cached;
   if (run.reconciliation?.cloud?.kind === 'stopped-site-html-batch')
     throw Error(
-      `Dirty run ${run.runId} stopped during HTML batch write; recover via native CI before retrying locally`,
+      `Dirty GitHub run ${run.runId} stopped during HTML batch write; recover via native CI before retrying locally`,
     );
   const artifact = run.composition.static.artifact;
   const destination = join(directory, `failed-${failedInputs.size + 1}-${artifact.artifactId}`);
@@ -548,7 +553,75 @@ try {
       return file;
     };
 
-    if (catalogConfig) catalog = await (await regionalCatalog()).prepare(catalogConfig);
+    if (catalogConfig) {
+      if (status.target.dirtyRunId) {
+        await recoverStoppedCatalogDelivery({
+          coordinator,
+          regional: await regionalCatalog(),
+          github: {
+            api: async () => {
+              throw Error(
+                'Stopped GitHub HTML batch requires native CI recovery before local publication',
+              );
+            },
+          },
+          policy,
+          readSteps: async (stoppedRunId: string) => {
+            const response = await db
+              .collection('siteReleaseSteps')
+              .where({ runId: stoppedRunId })
+              .limit(1000)
+              .get();
+            if (response?.code || !Array.isArray(response?.data))
+              throw Error('Stopped release steps unreadable');
+            return response.data;
+          },
+          readReceipt: (id: string) => createCatalogSeoStore(db).get('catalogSeoBuilders', id),
+          readControl: () =>
+            createCatalogSeoStore(db).get(
+              'catalogSeoControl',
+              catalogSeoControlId(policy.siteOrigin),
+            ),
+          readTasks: (state: string, cursor: string | null, limit: number) =>
+            createCatalogSeoStore(db).list(
+              'catalogSeoTasks',
+              { siteOrigin: policy.siteOrigin, state },
+              cursor,
+              limit,
+            ),
+          loadCandidate: loadFailedCandidate,
+          loadEvidence: async (context: { releaseToken?: string; regionalPath: string }) => {
+            if (!context.releaseToken)
+              throw Error('Stopped local evidence requires local release token');
+            const evidencePath = resolve(
+              `output/local-site-delivery/${context.releaseToken}/${context.regionalPath}`,
+            );
+            return JSON.parse(await readFile(evidencePath, 'utf8'));
+          },
+          verifyQuiescence: async (context: {
+            functionName: string;
+            releaseToken?: string;
+            attempt?: string;
+          }) => {
+            const names =
+              context.releaseToken && context.attempt
+                ? [
+                    `seo-catalog-region-${context.releaseToken}-${context.attempt}`,
+                    `seo-release-region-${context.releaseToken}-${context.attempt}`,
+                  ]
+                : [context.functionName];
+            await assertStoppedFunctionsAbsent(manager.functions, names);
+            return {
+              ...context,
+              functionsAbsent: true,
+              oldJobCompleted: true,
+              checkedAt: Date.now(),
+            };
+          },
+        });
+      }
+      catalog = await (await regionalCatalog()).prepare(catalogConfig);
+    }
     if (policy.productSource === 'refresh') {
       if (!catalog || !renderer)
         throw Error('Program restore/refresh requires catalog tracking and an approved renderer');

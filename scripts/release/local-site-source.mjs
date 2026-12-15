@@ -110,6 +110,7 @@ export function assertLocalSiteDeliveryInvocation(env) {
     env.GITHUB_ACTIONS === 'true' ||
     env.LOCAL_SITE_RELEASE !== '1' ||
     env.SITE_DELIVERY_CONFIRM !== 'FORMAL_SITE_ONLY' ||
+    env.BLOG_SERVER_ENABLED !== '1' ||
     env.TCB_ENV_ID !== p.envId ||
     env.CLOUDBASE_REGION !== p.region ||
     env.SITE_URL !== p.siteOrigin ||

@@ -1,5 +1,12 @@
 import { execFileSync } from 'node:child_process';
 import { checkBlogArticleVersion } from '../blog/article-version.mjs';
+import { fetchFully } from '../smoke-http.mjs';
+
+function parseArticleContentVersion(source) {
+  if (typeof source !== 'string') return null;
+  const match = /\bARTICLE_CONTENT_VERSION\s*=\s*([1-9][0-9]*)\b/.exec(source);
+  return match ? Number(match[1]) : 1;
+}
 
 export function readCommitArticleContentVersion(
   sha,
@@ -7,9 +14,35 @@ export function readCommitArticleContentVersion(
 ) {
   if (!/^[a-f0-9]{40}$/.test(sha ?? '')) return null;
   try {
-    const source = git(['show', `${sha}:packages/articles/src/article.ts`]);
-    const match = /\bARTICLE_CONTENT_VERSION\s*=\s*([1-9][0-9]*)\b/.exec(source);
-    return match ? Number(match[1]) : 1;
+    return parseArticleContentVersion(git(['show', `${sha}:packages/articles/src/article.ts`]));
+  } catch {
+    return null;
+  }
+}
+
+export async function fetchCommitArticleContentVersion({
+  repository,
+  sha,
+  token,
+  request = fetchFully,
+}) {
+  if (!repository || !/^[a-f0-9]{40}$/.test(sha ?? '') || !token) return null;
+  try {
+    const response = await request(
+      'GET',
+      `https://api.github.com/repos/${repository}/contents/packages/articles/src/article.ts?ref=${sha}`,
+      {
+        headers: {
+          accept: 'application/vnd.github.raw+json',
+          authorization: `Bearer ${token}`,
+          'user-agent': 'channel-release-compat',
+          'x-github-api-version': '2022-11-28',
+        },
+        redirect: 'error',
+      },
+    );
+    if (response.status !== 200) return null;
+    return parseArticleContentVersion(response.body.toString('utf8'));
   } catch {
     return null;
   }
@@ -22,18 +55,22 @@ export function readCommitArticleContentVersion(
  * - Full deploys (which update the admin function) require `allowSiteOnlyIsolation: false` and stop
  *   whenever live `/blog/` is below `required`.
  * - Site-only deliveries (local release or catalog refresh, which never deploy functions or
- *   `blog-pages`) isolate the static `/admin/` UI to `Math.min(liveBlog, liveAdmin, required)`
- *   so an older live `admin` or `blog-pages` service is never sent unsupported v2 fields, while
- *   never downgrading an already-v2 live `admin` whose health endpoint predates `articleContentVersion`.
+ *   `blog-pages`) verify BOTH live `/blog/` and live `admin`. If live `admin/health` predates
+ *   `articleContentVersion`, the exact deployed `liveAdminReleaseId` commit is inspected via local
+ *   Git or GitHub API; if its version still cannot be verified, or if live `admin` is newer than
+ *   live `/blog/`, this check fails closed instead of guessing v1 and shipping an incompatible UI.
  */
 export async function resolveBlogArticleCompatibility({
   siteOrigin,
   required,
   liveAdminVersion,
   liveAdminReleaseId = null,
+  repository = 'vibelingan/channel',
+  githubToken = null,
   allowSiteOnlyIsolation = false,
   checkLiveBlog = checkBlogArticleVersion,
   readCommitVersion = readCommitArticleContentVersion,
+  fetchCommitVersion = fetchCommitArticleContentVersion,
 }) {
   if (!Number.isSafeInteger(required) || required < 1)
     throw new TypeError('The required article content version must be a positive integer');
@@ -49,9 +86,28 @@ export async function resolveBlogArticleCompatibility({
     throw new Error(blog?.message || 'Live Blog article version could not be confirmed');
   }
   const liveBlog = blog.live;
-  const inferredAdmin =
-    liveAdminVersion ?? (liveAdminReleaseId ? readCommitVersion(liveAdminReleaseId) : null) ?? 1;
-  const liveAdmin = Number.isSafeInteger(inferredAdmin) && inferredAdmin >= 1 ? inferredAdmin : 1;
+
+  let liveAdmin = liveAdminVersion ?? null;
+  if (liveAdmin === null && liveAdminReleaseId) {
+    liveAdmin = readCommitVersion(liveAdminReleaseId);
+    if (liveAdmin === null && githubToken) {
+      liveAdmin = await fetchCommitVersion({
+        repository,
+        sha: liveAdminReleaseId,
+        token: githubToken,
+      });
+    }
+  }
+  if (!Number.isSafeInteger(liveAdmin) || liveAdmin < 1) {
+    throw new Error(
+      `Live admin article content version could not be confirmed${liveAdminReleaseId ? ` for commit ${liveAdminReleaseId}` : ''}; refusing to guess v1 compatibility.`,
+    );
+  }
+  if (liveAdmin > liveBlog) {
+    throw new Error(
+      `Live admin function expects article content version ${liveAdmin}, but live Blog pages only read version ${liveBlog}; update Blog pages before publishing static admin UI.`,
+    );
+  }
   const builtAdminUiVersion = Math.min(liveBlog, liveAdmin, required);
 
   if (builtAdminUiVersion < required && !allowSiteOnlyIsolation) {

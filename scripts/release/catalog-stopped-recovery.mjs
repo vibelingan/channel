@@ -12,7 +12,13 @@ import {
 import { verifyStoppedHostingObject } from './hosting-readback.mjs';
 import { identity, isHash, readJson, readObject } from './input.mjs';
 import { normalizePolicy } from './ledger.mjs';
-import { isAcceptedSiteRunId } from './local-site-source.mjs';
+import {
+  LOCAL_SITE_EVENT,
+  LOCAL_SITE_RUN_ID_RE,
+  LOCAL_SITE_TRUSTED_REF,
+  LOCAL_SITE_WORKFLOW_PATH,
+  isAcceptedSiteRunId,
+} from './local-site-source.mjs';
 import { siteProducerPolicy } from './site-producers.mjs';
 import { assertJournaledSiteCandidate } from './site-recovery.mjs';
 import { stoppedJobs, trustedWorkflow } from './site-stopped-reconcile.mjs';
@@ -109,7 +115,10 @@ export async function recoverStoppedCatalogDelivery({
       if (identity(await coordinator.runStatus(stoppedRunId)) !== immutable) fail(changed);
     };
     const proof = run.reconciliation;
-    if (proof?.cloud?.kind !== 'stopped-site-html-batch') {
+    if (
+      proof?.cloud?.kind !== 'stopped-site-html-batch' &&
+      proof?.cloud?.kind !== 'stopped-local-site-html-batch'
+    ) {
       stage = 'known-failure-check';
       await assertKnownFailureIdle({
         readControl,
@@ -121,37 +130,55 @@ export async function recoverStoppedCatalogDelivery({
       await check();
       return { ...empty(), status: 'not-required-known-failure', stoppedRunId };
     }
-    const match = /^site-([1-9][0-9]*)-([1-9][0-9]*)$/.exec(stoppedRunId);
+    const isLocalStopped = proof.cloud.kind === 'stopped-local-site-html-batch';
+    const match = isLocalStopped
+      ? LOCAL_SITE_RUN_ID_RE.exec(stoppedRunId)
+      : /^site-([1-9][0-9]*)-([1-9][0-9]*)$/.exec(stoppedRunId);
+    const expectedRunnerRef = !match
+      ? null
+      : isLocalStopped
+        ? `local:${policy.repository}:${match[1]}-${match[2]}:attempt-${match[3]}`
+        : `github:${policy.repository}:${match[1]}:attempt-${match[2]}`;
     if (
       !match ||
-      proof.runnerRef !== `github:${policy.repository}:${match[1]}:attempt-${match[2]}` ||
+      proof.runnerRef !== expectedRunnerRef ||
       proof.job?.status !== 'completed' ||
       proof.cloud.status !== 'quiescent' ||
       !isHash(proof.cloud.observedHash)
     )
       fail();
-    stage = 'github';
-    const githubRun = await github.api(`/actions/runs/${match[1]}/attempts/${match[2]}`);
-    const producer = siteProducerPolicy(policy, githubRun);
-    if (
-      String(githubRun.id) !== match[1] ||
-      String(githubRun.run_attempt) !== match[2] ||
-      !Number.isSafeInteger(githubRun.repository?.id) ||
-      githubRun.repository.id < 1 ||
-      githubRun.repository.id !== githubRun.head_repository?.id ||
-      githubRun.repository.full_name !== policy.repository ||
-      githubRun.head_repository.full_name !== policy.repository ||
-      githubRun.path !== producer.workflowPath ||
-      githubRun.head_branch !== producer.trustedRef.slice(11) ||
-      !producer.events.includes(githubRun.event) ||
-      githubRun.status !== 'completed' ||
-      !['success', 'failure', 'cancelled', 'timed_out'].includes(githubRun.conclusion) ||
-      githubRun.head_sha !== run.composition.static.codeSha ||
-      run.composition.static.artifact.runId !== match[1]
-    )
+    let githubRun = null;
+    let job = null;
+    let stoppedAt = null;
+    let producer = null;
+    if (!isLocalStopped) {
+      stage = 'github';
+      githubRun = await github.api(`/actions/runs/${match[1]}/attempts/${match[2]}`);
+      producer = siteProducerPolicy(policy, githubRun);
+      if (
+        String(githubRun.id) !== match[1] ||
+        String(githubRun.run_attempt) !== match[2] ||
+        !Number.isSafeInteger(githubRun.repository?.id) ||
+        githubRun.repository.id < 1 ||
+        githubRun.repository.id !== githubRun.head_repository?.id ||
+        githubRun.repository.full_name !== policy.repository ||
+        githubRun.head_repository.full_name !== policy.repository ||
+        githubRun.path !== producer.workflowPath ||
+        githubRun.head_branch !== producer.trustedRef.slice(11) ||
+        !producer.events.includes(githubRun.event) ||
+        githubRun.status !== 'completed' ||
+        !['success', 'failure', 'cancelled', 'timed_out'].includes(githubRun.conclusion) ||
+        githubRun.head_sha !== run.composition.static.codeSha ||
+        run.composition.static.artifact.runId !== match[1]
+      )
+        fail();
+      const stopped = await stoppedJobs(github, match[1], match[2], githubRun, now());
+      job = stopped.job;
+      stoppedAt = stopped.stoppedAt;
+      await trustedWorkflow(github, githubRun.head_sha, producer);
+    } else if (run.composition.static.artifact.runId !== `local-${match[1]}-${match[2]}`) {
       fail();
-    const { job, stoppedAt } = await stoppedJobs(github, match[1], match[2], githubRun, now());
-    await trustedWorkflow(github, githubRun.head_sha, producer);
+    }
     stage = 'step';
     const step = selectStep(await readSteps(stoppedRunId), run, targetId);
     stage = 'candidate';
@@ -161,8 +188,10 @@ export async function recoverStoppedCatalogDelivery({
     if (
       verified.mode !== 'candidate' ||
       input.policy.repository !== policy.repository ||
-      input.policy.ref !== producer.trustedRef ||
-      input.policy.workflowPath !== producer.workflowPath ||
+      input.policy.ref !== (isLocalStopped ? LOCAL_SITE_TRUSTED_REF : producer.trustedRef) ||
+      input.policy.workflowPath !==
+        (isLocalStopped ? LOCAL_SITE_WORKFLOW_PATH : producer.workflowPath) ||
+      (isLocalStopped && input.policy.event !== LOCAL_SITE_EVENT) ||
       verified.envelope.releaseId !== stoppedRunId ||
       verified.envelope.target.envId !== policy.envId ||
       verified.envelope.target.siteOrigin !== policy.siteOrigin ||
@@ -183,25 +212,37 @@ export async function recoverStoppedCatalogDelivery({
       siteOrigin: policy.siteOrigin,
       snapshot: readObject(input.directory, input.envelope.snapshotPath),
     }).writes;
-    const context = {
-      runId: stoppedRunId,
-      targetId,
-      runnerRef: proof.runnerRef,
-      codeSha: githubRun.head_sha,
-      githubRunId: match[1],
-      attempt: match[2],
-      jobId: job.id,
-      pendingOperationId: step.operationId,
-      functionName: `seo-catalog-region-${match[1]}-${match[2]}`,
-      stoppedAt,
-      githubRun,
-      job,
-      artifactName: `site-delivery-evidence-${match[1]}-${match[2]}`,
-      regionalPath: 'regional/result.json',
-    };
+    const context = isLocalStopped
+      ? {
+          runId: stoppedRunId,
+          targetId,
+          runnerRef: proof.runnerRef,
+          codeSha: run.composition.static.codeSha,
+          releaseToken: `local-${match[1]}-${match[2]}`,
+          attempt: match[3],
+          pendingOperationId: step.operationId,
+          functionName: `seo-catalog-region-local-${match[1]}-${match[2]}-${match[3]}`,
+          regionalPath: 'regional/result.json',
+        }
+      : {
+          runId: stoppedRunId,
+          targetId,
+          runnerRef: proof.runnerRef,
+          codeSha: githubRun.head_sha,
+          githubRunId: match[1],
+          attempt: match[2],
+          jobId: job.id,
+          pendingOperationId: step.operationId,
+          functionName: `seo-catalog-region-${match[1]}-${match[2]}`,
+          stoppedAt,
+          githubRun,
+          job,
+          artifactName: `site-delivery-evidence-${match[1]}-${match[2]}`,
+          regionalPath: 'regional/result.json',
+        };
     stage = 'receipts';
     const evidence = await loadEvidence(context);
-    assertStoppedCatalogReceipt(evidence, context);
+    if (!isLocalStopped) assertStoppedCatalogReceipt(evidence, context);
     const pair = await lookupPair({ evidence, run, products, originalWrites, policy, readReceipt });
     stage = 'quiescence';
     await quiet(verifyQuiescence, context, now);
