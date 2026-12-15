@@ -28,6 +28,7 @@ export const CLOUDRUN_SERVICE_NAMES = ['ai-bff', 'ai-worker'];
  */
 export const SECRET_ENV_KEYS = [
   'DATABASE_URL',
+  'CLOUDBASE_APIKEY',
   'KB_API_KEY',
   'AI_IP_HASH_SECRET',
   'AI_MODEL_API_KEY',
@@ -168,6 +169,35 @@ function inquiryEnv(ctx) {
   };
 }
 
+/** Both services must start on the same collection, in the deployment environment.
+ * Only an explicitly supplied runtime credential may override managed identity. */
+function storeEnv(ctx) {
+  const backend = ctx.storeBackend ?? ctx.optionalEnv('AI_STORE_BACKEND') ?? 'postgres';
+  if (backend === 'postgres') {
+    return { AI_STORE_BACKEND: 'postgres', DATABASE_URL: ctx.requireEnv('DATABASE_URL') };
+  }
+  if (backend !== 'docstore') throw new Error('Invalid AI_STORE_BACKEND');
+  const environment = ctx.requireEnv('AI_DOCSTORE_ENV');
+  const namespace = ctx.requireEnv('AI_DOCSTORE_NAMESPACE');
+  const mode = ctx.requireEnv('AI_CHAT_START_MODE');
+  if (environment !== ctx.envId || !/^[a-z0-9][a-z0-9-]{1,63}$/.test(environment)) {
+    throw new Error('AI_DOCSTORE_ENV must match the selected TCB_ENV_ID');
+  }
+  if (!/^[a-z][a-z0-9_]{1,31}$/.test(namespace)) {
+    throw new Error('Invalid AI_DOCSTORE_NAMESPACE');
+  }
+  if (mode !== 'candidate' && mode !== 'serve') {
+    throw new Error('AI_CHAT_START_MODE must be candidate or serve');
+  }
+  return {
+    AI_STORE_BACKEND: 'docstore',
+    AI_DOCSTORE_ENV: environment,
+    AI_DOCSTORE_NAMESPACE: namespace,
+    AI_CHAT_START_MODE: mode,
+    CLOUDBASE_APIKEY: ctx.optionalEnv('AI_DOCSTORE_APIKEY'),
+  };
+}
+
 /**
  * The private network both services join. PostgreSQL has no public address:
  * it accepts connections only from inside its VPC, and its security group
@@ -198,6 +228,7 @@ function databaseVpc(vpc) {
  */
 export function buildCloudRunServiceDefs(ctx) {
   const vpc = databaseVpc(ctx.vpc);
+  const storage = storeEnv(ctx);
 
   return [
     {
@@ -210,7 +241,7 @@ export function buildCloudRunServiceDefs(ctx) {
       readyPath: '/api/ai/readyz',
       // Public: the widget in the visitor's browser calls this directly, on
       // this service's own hostname.
-      publicAccess: true,
+      publicAccess: storage.AI_CHAT_START_MODE !== 'candidate',
       vpc,
       cpu: 0.5,
       mem: 1,
@@ -223,7 +254,7 @@ export function buildCloudRunServiceDefs(ctx) {
         APP_ENV: ctx.appEnv,
         PORT: '8080',
         TCB_ENV: ctx.envId,
-        DATABASE_URL: ctx.requireEnv('DATABASE_URL'),
+        ...storage,
         CORS_ALLOWED_ORIGINS: ctx.siteOrigins,
         AI_ENGINE_ID: ctx.engineId,
         AI_ENGINE_VERSION: ctx.requireEnv('AI_ENGINE_VERSION'),
@@ -262,7 +293,7 @@ export function buildCloudRunServiceDefs(ctx) {
         APP_ENV: ctx.appEnv,
         PORT: '8080',
         TCB_ENV: ctx.envId,
-        DATABASE_URL: ctx.requireEnv('DATABASE_URL'),
+        ...storage,
         AI_ENGINE_ID: ctx.engineId,
         AI_ENGINE_VERSION: ctx.requireEnv('AI_ENGINE_VERSION'),
         ...provenanceEnv(ctx),

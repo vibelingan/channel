@@ -1,3 +1,7 @@
+// Never accept an accidental switch to the other backend as a passing smoke.
+const backend = process.env.AI_STORE_BACKEND ?? 'postgres';
+if (!['postgres', 'docstore'].includes(backend)) throw new Error('Unknown AI_STORE_BACKEND');
+const expectedIsolation = backend === 'docstore' ? 'snapshot' : 'read committed';
 const baseUrl = (process.argv[2] ?? process.env.AI_BFF_URL ?? 'http://localhost:58080').replace(
   /\/$/,
   '',
@@ -26,7 +30,7 @@ const readyPayload = await readyResponse.json();
 if (
   readyPayload?.status !== 'ready' ||
   readyPayload?.service !== 'channel-ai-bff' ||
-  readyPayload?.database?.isolation !== 'read committed'
+  readyPayload?.database?.isolation !== expectedIsolation
 ) {
   throw new Error('AI BFF readiness contract mismatch');
 }

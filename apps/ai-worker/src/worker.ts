@@ -1,5 +1,6 @@
 import { readFile } from 'node:fs/promises';
 import { type Server, createServer } from 'node:http';
+import { setTimeout as pause } from 'node:timers/promises';
 import { isCatalogAction } from '@vibelingan-channel/ai-contracts';
 import { AnythingLlmEngine, assertNoToolSurface } from '@vibelingan-channel/ai-engine-anythingllm';
 import { VibeKbEngine } from '@vibelingan-channel/ai-engine-vibekb';
@@ -32,11 +33,12 @@ import {
   publicSuggestions,
 } from '@vibelingan-channel/ai-policy';
 import {
-  AiStore,
+  type AiStorePort,
+  createDocumentStore,
+  selectAiStore,
   type OutboxItem,
   type RunExecutionContext,
   isDatabaseUnavailable,
-  waitForDatabase,
 } from '@vibelingan-channel/ai-store';
 import { GroundedAnswerStream } from './answer-stream.ts';
 import { explainCatalog } from './catalog-answer.ts';
@@ -297,7 +299,7 @@ export async function verifyKnowledgeAttestation(
 }
 
 export async function processOne(
-  store: AiStore,
+  store: AiStorePort,
   engine: ConversationEngine,
   config: WorkerConfig,
 ): Promise<'idle' | 'processed' | 'retried' | 'dead_letter'> {
@@ -345,14 +347,17 @@ export async function processOne(
 }
 
 async function startRun(
-  store: AiStore,
+  store: AiStorePort,
   engine: ConversationEngine,
   item: OutboxItem,
   config: WorkerConfig,
 ): Promise<void> {
   const runId = item.runId;
   if (!runId) throw new WorkerFailure('invalid_request', 'start_run_without_run');
-  const claim = await workerStage('claim_run', () => store.claimRun(runId));
+  // A paused worker may resume after another worker acquired the same outbox item.
+  const claim = await workerStage('claim_run', () =>
+    store.claimRun(runId, { id: item.id, claimEpoch: item.claimEpoch }),
+  );
   if (!claim) return;
   if (claim.reclaimed) {
     // The previous owner lost its outbox lease. Incrementing claim_epoch above
@@ -815,7 +820,7 @@ function shownProducts(turns: RunExecutionContext['turns']): Map<string, string>
 
 /** Check cancellation even when a provider is not sending any frames. */
 function watchRunFence(
-  store: AiStore,
+  store: AiStorePort,
   context: RunExecutionContext,
   controller: AbortController,
   onReadFailure: () => void,
@@ -904,7 +909,7 @@ function storeEvent(event: EngineEvent): {
 }
 
 async function cancelRun(
-  store: AiStore,
+  store: AiStorePort,
   engine: ConversationEngine,
   item: OutboxItem,
 ): Promise<void> {
@@ -925,7 +930,7 @@ export interface WorkerHealthServerOptions {
 }
 
 export function createWorkerHealthServer(
-  store: AiStore,
+  store: AiStorePort,
   engine: ConversationEngine,
   options: WorkerHealthServerOptions = {},
 ): Server {
@@ -1001,8 +1006,12 @@ function envNonNegativeNumber(name: string, fallback: number): number {
   return value;
 }
 
-async function delay(ms: number): Promise<void> {
-  await new Promise((resolve) => setTimeout(resolve, ms));
+async function delay(ms: number, signal?: AbortSignal): Promise<void> {
+  try {
+    await pause(ms, undefined, { signal });
+  } catch (error) {
+    if (!signal?.aborted) throw error;
+  }
 }
 
 /**
@@ -1043,16 +1052,16 @@ function logFailure(event: string, error: unknown, extra: Record<string, unknown
 async function retryStartupStep(
   event: string,
   step: () => Promise<void>,
-  shouldStop: () => boolean,
+  signal: AbortSignal,
 ): Promise<void> {
-  for (let attempt = 1; !shouldStop(); attempt += 1) {
+  for (let attempt = 1; !signal.aborted; attempt += 1) {
     try {
       await step();
       return;
     } catch (error) {
       if (!isRetryableStartupError(error)) throw error;
       logFailure(event, error, { attempt });
-      await delay(Math.min(MAX_BACKOFF_MS, 1_000 * 2 ** Math.min(attempt - 1, 5)));
+      await delay(Math.min(MAX_BACKOFF_MS, 1_000 * 2 ** Math.min(attempt - 1, 5)), signal);
     }
   }
 }
@@ -1093,9 +1102,20 @@ export async function runWorkerLoop(options: WorkerLoopOptions): Promise<void> {
   }
 }
 
+// Keep headroom in the shared ten-connection store pool. This is a per-process cap.
+function checkConcurrency(value: number): number {
+  if (!Number.isSafeInteger(value) || value < 1 || value > 8) {
+    throw new Error('invalid_AI_WORKER_CONCURRENCY');
+  }
+  return value;
+}
+
+export async function runWorkerPool(options: WorkerLoopOptions, concurrency = 1): Promise<void> {
+  const count = checkConcurrency(concurrency);
+  await Promise.all(Array.from({ length: count }, () => runWorkerLoop(options)));
+}
+
 if (import.meta.url === `file://${process.argv[1]}`) {
-  const databaseUrl = process.env.DATABASE_URL;
-  if (!databaseUrl) throw new Error('DATABASE_URL is required');
   const engine = engineFromEnvironment();
   assertEngineUsable(engine.capabilities, {
     // The worker persists the run before any provider call. A reclaimed
@@ -1171,20 +1191,20 @@ if (import.meta.url === `file://${process.argv[1]}`) {
       DEFAULT_INPUT_BUDGET.perQuestion,
     ),
   });
-  const store = new AiStore(databaseUrl);
+  const concurrency = checkConcurrency(envNumber('AI_WORKER_CONCURRENCY', 1));
+  const runtime = selectAiStore(process.env, createDocumentStore);
+  const { store } = runtime;
 
   // Answer health checks before anything that can wait on an outage, so the
   // platform sees a live process that is not ready yet, not a container that
   // never opened its port.
   let started = false;
-  let shuttingDown = false;
   const stopping = new AbortController();
   const healthServer = createWorkerHealthServer(store, engine, { isStarted: () => started });
   healthServer.listen(envNumber('PORT', 8080), '0.0.0.0');
   const shutdown = (): void => {
-    shuttingDown = true;
+    started = false;
     stopping.abort();
-    healthServer.close(() => void store.close());
   };
   process.once('SIGTERM', shutdown);
   process.once('SIGINT', shutdown);
@@ -1207,7 +1227,7 @@ if (import.meta.url === `file://${process.argv[1]}`) {
         // An enabled agent surface is a mistake, and this throws for it.
         await assertNoToolSurface(async () => surface);
       },
-      () => shuttingDown,
+      stopping.signal,
     );
   }
   if (engine instanceof VibeKbEngine) {
@@ -1216,30 +1236,45 @@ if (import.meta.url === `file://${process.argv[1]}`) {
       async () => {
         await engine.verifyKnowledge();
       },
-      () => shuttingDown,
+      stopping.signal,
     );
   }
 
   let databaseReady = false;
   try {
-    await waitForDatabase(store, {
+    await runtime.ready({
       signal: stopping.signal,
       onRetry: (attempt, error) => logFailure('database_unavailable', error, { attempt }),
     });
     databaseReady = true;
   } catch (error) {
-    if (!shuttingDown) throw error;
+    if (!stopping.signal.aborted) throw error;
   }
 
-  if (databaseReady) {
-    started = true;
-    console.log(JSON.stringify({ level: 'info', event: 'worker_started' }));
-    await runWorkerLoop({
-      step: () => processOne(store, engine, config),
-      pollMs: config.pollMs,
-      shouldStop: () => shuttingDown,
+  if (databaseReady && runtime.candidate && !stopping.signal.aborted) {
+    // Even with zero HTTP traffic a running pool would claim jobs immediately.
+    console.log(JSON.stringify({ level: 'info', event: 'worker_candidate_checked' }));
+    await new Promise<void>((resolve) => {
+      if (stopping.signal.aborted) resolve();
+      else stopping.signal.addEventListener('abort', () => resolve(), { once: true });
     });
+  } else if (databaseReady && !runtime.candidate && !stopping.signal.aborted) {
+    started = true;
+    console.log(JSON.stringify({ level: 'info', event: 'worker_started', concurrency }));
+    await runWorkerPool(
+      {
+        step: () => processOne(store, engine, config),
+        pollMs: config.pollMs,
+        shouldStop: () => stopping.signal.aborted,
+        sleep: (ms) => delay(ms, stopping.signal),
+      },
+      concurrency,
+    );
   }
+
+  // Finish outstanding work and health requests before retiring the shared pool.
+  await new Promise<void>((resolve) => healthServer.close(() => resolve()));
+  await store.close();
 }
 
 export function engineFromEnvironment(): ConversationEngine {

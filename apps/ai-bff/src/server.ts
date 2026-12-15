@@ -27,11 +27,12 @@ import {
   provenanceFromEnv,
 } from '@vibelingan-channel/ai-engine/capabilities';
 import {
-  AiStore,
+  type AiStorePort,
+  createDocumentStore,
+  selectAiStore,
   type EventRow,
   type SnapshotRow,
   isDatabaseUnavailable,
-  waitForDatabase,
 } from '@vibelingan-channel/ai-store';
 import {
   type InquiryClient,
@@ -91,7 +92,7 @@ export interface AiBffServerOptions {
 }
 
 export function createAiBffServer(
-  store: AiStore,
+  store: AiStorePort,
   config: AiBffConfig,
   options: AiBffServerOptions = {},
 ): Server {
@@ -428,7 +429,7 @@ export function createAiBffServer(
  * by itself, so a visitor who was refused earlier is never blocked for good.
  */
 export async function questionWait(
-  store: Pick<AiStore, 'reserveRateLimit' | 'rateLimitHits' | 'idleAnswerStreak'>,
+  store: Pick<AiStorePort, 'reserveRateLimit' | 'rateLimitHits' | 'idleAnswerStreak'>,
   limits: QuestionLimits,
   conversationId: string,
   sourceKey: string,
@@ -503,7 +504,7 @@ function applyCors(
 
 async function authorizeConversation(
   request: IncomingMessage,
-  store: AiStore,
+  store: AiStorePort,
   conversationId: string,
 ): Promise<boolean> {
   const authorization = request.headers.authorization;
@@ -560,7 +561,7 @@ async function readJson(request: IncomingMessage, maxBytes = 16384): Promise<unk
 async function streamEvents(
   request: IncomingMessage,
   response: ServerResponse,
-  store: AiStore,
+  store: AiStorePort,
   conversationId: string,
   config: AiBffConfig,
   turn?: ChatTurnV2,
@@ -768,10 +769,9 @@ function numberEnv(name: string, fallback: number): number {
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {
-  const databaseUrl = process.env.DATABASE_URL;
-  if (!databaseUrl) throw new Error('DATABASE_URL is required');
   const config = configFromEnvironment();
-  const store = new AiStore(databaseUrl);
+  const runtime = selectAiStore(process.env, createDocumentStore);
+  const { store } = runtime;
   // Listen before waiting on the database. The platform then sees a live
   // process that is not ready yet, and visitors get "try again shortly"
   // instead of a refused connection, for as long as the outage lasts.
@@ -796,7 +796,7 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   process.once('SIGTERM', shutdown);
   process.once('SIGINT', shutdown);
   try {
-    await waitForDatabase(store, {
+    await runtime.ready({
       signal: stopping.signal,
       onRetry: (attempt, error) => {
         const code = error instanceof Error && 'code' in error ? String(error.code) : null;
@@ -805,8 +805,12 @@ if (import.meta.url === `file://${process.argv[1]}`) {
         );
       },
     });
-    ready = true;
-    console.log(JSON.stringify({ level: 'info', event: 'ready' }));
+    if (!stopping.signal.aborted) {
+      // Successful checks on a candidate do not authorize serving visitors.
+      ready = !runtime.candidate;
+      const event = runtime.candidate ? 'bff_candidate_checked' : 'ready';
+      console.log(JSON.stringify({ level: 'info', event }));
+    }
   } catch (error) {
     if (!stopping.signal.aborted) throw error;
   }
