@@ -24,6 +24,11 @@ export const SITE_DELIVERY_POLICY = Object.freeze({
       trustedRef: 'refs/heads/test',
       events: ['push', 'workflow_dispatch'],
     },
+    {
+      workflowPath: 'local/scripts/run-local-site-delivery.ts',
+      trustedRef: 'refs/heads/test',
+      events: ['local_manual'],
+    },
   ],
 });
 

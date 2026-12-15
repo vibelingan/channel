@@ -1,4 +1,5 @@
 import { identity } from './input.mjs';
+import { isAcceptedSiteRunId } from './local-site-source.mjs';
 
 /** The clock may use a program only after website and product-page acceptance have both finished. */
 export async function activateCatalogRenderer({
@@ -15,7 +16,7 @@ export async function activateCatalogRenderer({
     !/^[a-f0-9]{64}$/.test(proof?.manifestSha256 ?? '') ||
     !/^[a-f0-9]{40}$/.test(executorSha) ||
     !['feat/seo-foundation', 'test'].includes(executorRef) ||
-    !/^site-[1-9][0-9]*-[1-9][0-9]*$/.test(runId)
+    !isAcceptedSiteRunId(runId)
   )
     throw Error('Invalid accepted catalog program');
   if (finishCatalog && typeof writeActive !== 'function')

@@ -12,6 +12,7 @@ import {
   galleryOnlyProductSnapshotImages,
   readProductSnapshotImages,
 } from '../apps/site/src/lib/seo/product-snapshot-images.ts';
+import { ARTICLE_CONTENT_VERSION } from '../packages/articles/src/article.ts';
 import { prepareArticleBuild } from '../packages/articles/src/build.ts';
 import { articleReleaseBuildInput } from '../packages/articles/src/release-build.ts';
 import type { ClaimedArticleRelease } from '../packages/articles/src/release-store.ts';
@@ -37,6 +38,12 @@ import { guardCatalogHostingAdapters, type prepareCatalogRefresh } from './catal
 import { createCatalogRegionalClient } from './catalog-regional-client.mjs';
 import { auditHostingContract } from './hosting-contract.mjs';
 import { createReleaseRegionalClient } from './release-regional-client.mjs';
+import {
+  assertIsolatedV1SiteBuild,
+  assertRendererArticleCompatibility,
+  assertRestoredArtifactArticleCompatibility,
+  resolveBlogArticleCompatibility,
+} from './release/blog-article-compat.mjs';
 import { createCanaryProvider } from './release/canary-provider.mjs';
 import {
   activateAcceptedCatalogRegistration,
@@ -116,10 +123,20 @@ await createSiteGithubSource({ token: env.GITHUB_TOKEN }).requireCI(codeSha, {
   runId: env.GITHUB_RUN_ID,
   workflowRef: env.GITHUB_WORKFLOW_REF,
 });
-assertBlogDeliveryOwnership(
-  blogServer,
-  (await readFunctionRuntimeState(policy.envId, 'admin')).articleDeliveryMode,
-);
+const adminRuntime = await readFunctionRuntimeState(policy.envId, 'admin');
+assertBlogDeliveryOwnership(blogServer, adminRuntime.articleDeliveryMode);
+const blogArticleCompat =
+  blogServer && env.SITE_DELIVERY_BUILT_INPUT !== '1' && env.SITE_DELIVERY_MODE !== 'initialize'
+    ? await resolveBlogArticleCompatibility({
+        siteOrigin: policy.siteOrigin,
+        required: ARTICLE_CONTENT_VERSION,
+        liveAdminVersion: adminRuntime.articleContentVersion,
+        liveAdminReleaseId: adminRuntime.releaseId,
+        repository: policy.repository,
+        githubToken: env.GITHUB_TOKEN ?? null,
+        allowSiteOnlyIsolation: true,
+      })
+    : null;
 const manager = new CloudBase({
   envId: policy.envId,
   region: policy.region,
@@ -246,6 +263,13 @@ if (env.SITE_RENDERER_SHA || env.SITE_PRODUCT_SOURCE === 'refresh') {
     directory: rendererRoot,
   });
   renderer = { root: rendererRoot, proof };
+  if (blogArticleCompat) {
+    assertRendererArticleCompatibility({
+      rendererRoot: renderer.root,
+      rendererSha: renderer.proof.codeSha,
+      compat: blogArticleCompat,
+    });
+  }
 }
 let catalog: Awaited<ReturnType<typeof prepareCatalogRefresh>> | undefined;
 const worker = createCloudBaseArticleReleaseWorker(db);
@@ -726,6 +750,9 @@ try {
     if (!/^[A-Za-z0-9:_-]{1,200}$/.test(sourceRunId))
       throw Error('Exact accepted site run required');
     const target = await loadAccepted(await coordinator.runStatus(sourceRunId));
+    if (blogArticleCompat) {
+      assertRestoredArtifactArticleCompatibility({ artifact: target, compat: blogArticleCompat });
+    }
     if (!blogServer) assertSameAcceptedBlog(target, baseline);
     const failedCandidates = [];
     let failedRunId = status.target.dirtyRunId;
@@ -1083,11 +1110,15 @@ try {
           SEO_BLOG_RELEASE_INPUT: claim ? blogFile : '',
           SEO_BLOG_TASK_ID: claim?.task.id ?? '',
           BLOG_SERVER_ENABLED: blogServer ? '1' : '0',
+          ...(blogArticleCompat
+            ? { PUBLIC_ARTICLE_CONTENT_VERSION: String(blogArticleCompat.builtAdminUiVersion) }
+            : {}),
           // The articles-only workspace is for local development, never the deployed admin.
           PUBLIC_BLOG_WORKSPACE: '0',
         },
       );
       files = filesFromSiteBuild(dist);
+      if (blogArticleCompat) assertIsolatedV1SiteBuild(files, blogArticleCompat);
     }
     files = retainSiteAssets(files, baseline);
     assertPublicSiteDeliveryFiles(files, env.PUBLIC_AI_API_BASE_URL);

@@ -17,6 +17,7 @@
 import { Buffer } from 'node:buffer';
 import { createHash, randomUUID, timingSafeEqual } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
+import { ARTICLE_CONTENT_VERSION } from '@vibelingan-channel/articles';
 import {
   type ArticleRepository,
   isArticleDraftError,
@@ -646,6 +647,7 @@ export async function handleAdminRequest(
         return ok({
           ...releaseInfo('admin'),
           articleDeliveryMode: config.articleDeliveryMode ?? 'static',
+          articleContentVersion: ARTICLE_CONTENT_VERSION,
           catalogSeoRecording: config.catalogSeoRecording === true,
           articlePublishingEnabled: config.enableArticleReleases === true,
         });

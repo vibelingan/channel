@@ -2,6 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { identity, sha256 } from './input.mjs';
+import { isAcceptedArtifactId } from './local-site-source.mjs';
 import { SITE_PACK_LAYOUT, checkSitePackLayout, planSitePacks } from './site-packs.mjs';
 const proofs = new WeakSet();
 const script = (name) => new URL(`./${name}`, import.meta.url).pathname;
@@ -100,7 +101,7 @@ export function createSiteRetention({
     return Array.isArray(response.data) ? response.data[0] : response.data;
   };
   const exact = (id) => {
-    if (!/^[1-9][0-9]*$/.test(id)) throw Error('Exact retained artifact ID required');
+    if (!isAcceptedArtifactId(id)) throw Error('Exact retained artifact ID required');
     return id;
   };
   const row = (id) => at(exact(id));

@@ -9,6 +9,7 @@ import {
   deleteFunctionUntilAbsent,
   readCompleteFunctionInventory,
 } from './release/function-inventory.mjs';
+import { isAcceptedSiteRunId, parseSiteRunnerIdentity } from './release/local-site-source.mjs';
 
 const purpose = 'catalog-seo-regional-v1';
 const description = 'channel-catalog-regional-v1';
@@ -35,18 +36,16 @@ export async function createCatalogRegionalClient({
   assert.equal(policy.envId, 'diversity-123-d9grnqfux221323bb');
   assert.equal(policy.region, 'ap-shanghai');
   assert.equal(policy.siteOrigin, 'https://supplychainsai.com');
-  assert.match(runId, /^site-([1-9][0-9]{7,19})-([1-9][0-9]*)$/);
+  assert.ok(isAcceptedSiteRunId(runId), 'Exact accepted site run ID required');
   assert.match(codeSha, /^[a-f0-9]{40}$/);
   assert.equal(typeof requestHash, 'function');
   assert.equal(typeof withLease, 'function');
   const target = manager.getManagerConfig();
   assert.equal(target.envId, policy.envId);
   assert.equal(target.region, policy.region);
-  const runner = /^github:vibelingan\/channel:([1-9][0-9]{7,19}):attempt-([1-9][0-9]*)$/.exec(
-    runnerRef,
-  );
-  assert.ok(runner, 'Exact current GitHub runner required');
-  const operatorId = `${runner[1]}-${runner[2]}`;
+  const runner = parseSiteRunnerIdentity(runnerRef, ownerRunId);
+  assert.ok(runner, 'Exact current release runner required');
+  const operatorId = runner.operatorId;
   assert.ok(
     (ownerRunId === runId && runId === `site-${operatorId}`) ||
       ownerRunId === `readback-${operatorId}`,

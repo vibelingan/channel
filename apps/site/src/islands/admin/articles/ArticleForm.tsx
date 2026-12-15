@@ -18,6 +18,11 @@ import { ArticleEditor } from './ArticleEditor.tsx';
 import { ArticlePreview } from './ArticlePreview.tsx';
 import { ArticlePublication } from './ArticlePublication.tsx';
 import { type DraftWrite, getArticleDraft } from './article-api.ts';
+import {
+  ARTICLE_INTENT_UI_ENABLED,
+  buildV1ArticleWriteContent,
+  buildV2ArticleWriteContent,
+} from './article-compat.ts';
 import { intentOptions } from './intent-options.ts';
 import { useArticlePreview, useWriteArticle } from './useArticleDrafts.ts';
 import { useUploadArticleImage } from './useArticleMedia.ts';
@@ -46,7 +51,7 @@ export function ArticleForm({
     () =>
       initial?.content ?? {
         ...emptyArticle(),
-        ...(initialIntent ? { intent: initialIntent } : {}),
+        ...(ARTICLE_INTENT_UI_ENABLED && initialIntent ? { intent: initialIntent } : {}),
       },
   );
   const baseline = useRef(JSON.stringify(content));
@@ -77,7 +82,7 @@ export function ArticleForm({
   const [valid, setValid] = useState(true);
   const dirty = JSON.stringify(content) !== baseline.current;
   // The stored category, else the reviewed slug default. Every save writes it into the content.
-  const shownIntent = effectiveArticleIntent(content);
+  const shownIntent = ARTICLE_INTENT_UI_ENABLED ? effectiveArticleIntent(content) : undefined;
   const locked = write.isPending || previewing || uploading || pending !== null || publicationBusy;
   const dirtyRef = useRef(false);
   dirtyRef.current = dirty || locked;
@@ -109,11 +114,13 @@ export function ArticleForm({
   async function save(): Promise<ArticleDraft | null> {
     if (!valid || write.isPending || conflict) return null;
     if (!dirty && saved && !pending) return saved;
-    if (!pending && !shownIntent) {
+    if (ARTICLE_INTENT_UI_ENABLED && !pending && !shownIntent) {
       setError('Choose a category before saving this article.');
       return null;
     }
-    const written = { ...content, intent: shownIntent };
+    const written = ARTICLE_INTENT_UI_ENABLED
+      ? buildV2ArticleWriteContent(content, shownIntent)
+      : buildV1ArticleWriteContent(content);
     const input: DraftWrite =
       pending ??
       (saved
@@ -179,7 +186,7 @@ export function ArticleForm({
       setPreview({
         ...result,
         title: draft.content.title,
-        intent: effectiveArticleIntent(draft.content),
+        intent: ARTICLE_INTENT_UI_ENABLED ? effectiveArticleIntent(draft.content) : undefined,
       });
     } catch (error) {
       setError(error instanceof Error ? error.message : 'Preview could not be loaded.');
@@ -305,7 +312,13 @@ export function ArticleForm({
         onBusy={setPublicationBusy}
       />
       <fieldset disabled={locked} className="space-y-5 disabled:opacity-70">
-        <div className="grid gap-4 md:grid-cols-[minmax(0,1fr)_17rem]">
+        <div
+          className={
+            ARTICLE_INTENT_UI_ENABLED
+              ? 'grid gap-4 md:grid-cols-[minmax(0,1fr)_17rem]'
+              : 'grid gap-4'
+          }
+        >
           <label className="block text-sm font-medium text-slate-700">
             Title
             <input
@@ -319,23 +332,25 @@ export function ArticleForm({
               className={fieldClass}
             />
           </label>
-          <Select
-            label="Category"
-            placeholder="Choose a category"
-            required
-            disabled={locked}
-            scrollActiveOptionIntoView
-            options={intentOptions}
-            value={shownIntent ?? ''}
-            onChange={(value) => {
-              const intent = ArticleIntentSchema.parse(value);
-              // With no stored category the menu shows the slug default. Picking the value
-              // already shown changes nothing by itself; the next save stores it.
-              if (intent === shownIntent) return;
-              setContent((current) => ({ ...current, intent }));
-              setPreview(null);
-            }}
-          />
+          {ARTICLE_INTENT_UI_ENABLED && (
+            <Select
+              label="Category"
+              placeholder="Choose a category"
+              required
+              disabled={locked}
+              scrollActiveOptionIntoView
+              options={intentOptions}
+              value={shownIntent ?? ''}
+              onChange={(value) => {
+                const intent = ArticleIntentSchema.parse(value);
+                // With no stored category the menu shows the slug default. Picking the value
+                // already shown changes nothing by itself; the next save stores it.
+                if (intent === shownIntent) return;
+                setContent((current) => ({ ...current, intent }));
+                setPreview(null);
+              }}
+            />
+          )}
         </div>
         <ArticleEditor
           articleId={saved?.id ?? null}

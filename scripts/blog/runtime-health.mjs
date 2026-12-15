@@ -38,6 +38,11 @@ export async function readFunctionRuntimeState(envId, name, request = fetchFully
       typeof health.data.articlePublicReadEnabled === 'boolean'
         ? health.data.articlePublicReadEnabled
         : undefined,
+    articleContentVersion:
+      Number.isSafeInteger(health.data.articleContentVersion) &&
+      health.data.articleContentVersion >= 1
+        ? health.data.articleContentVersion
+        : null,
   };
 }
 

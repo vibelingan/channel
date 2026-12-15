@@ -281,7 +281,9 @@ export async function createReleaseRegionalClient({
     // Earlier runs whose cleanup stayed unconfirmed leave their helper behind; record the
     // names only (read-only) so an operator can remove them deliberately.
     receipt.leftoverHelpers = existing.filter(
-      (other) => other !== name && /^seo-release-region-\d+-\d+$/.test(other),
+      (other) =>
+        other !== name &&
+        /^seo-release-region-(?:\d+-\d+|local-[0-9]{14}-[a-f0-9]{8}-\d+)$/.test(other),
     );
     if (receipt.leftoverHelpers.length)
       notify({ method: 'inventory', state: 'leftover-helpers', names: receipt.leftoverHelpers });

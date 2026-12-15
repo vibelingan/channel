@@ -17,6 +17,7 @@ import {
 } from './release/catalog-recheck-fence.mjs';
 import { identity } from './release/input.mjs';
 import { normalizePolicy, tables } from './release/ledger.mjs';
+import { isAcceptedSiteRunId } from './release/local-site-source.mjs';
 import { SITE_DELIVERY_POLICY as policy } from './release/site-policy.mjs';
 import { createReleaseCoordinator } from './release/state.mjs';
 import { createCloudbaseReleaseStore } from './release/store-cloudbase.mjs';
@@ -45,7 +46,7 @@ export async function runCatalogRuntimeRecheck(input: RecheckInput) {
   const { config, expectedAcceptedRunId, expectedExecutorSha } = input;
   if (
     process.env.CATALOG_RECHECK_CONFIRM !== 'QUEUE_ONLY_NO_CONTENT_WRITES' ||
-    !/^site-[1-9][0-9]*-[1-9][0-9]*$/.test(expectedAcceptedRunId) ||
+    !isAcceptedSiteRunId(expectedAcceptedRunId) ||
     !/^[a-f0-9]{40}$/.test(expectedExecutorSha) ||
     typeof input.outputDirectory !== 'string' ||
     !input.outputDirectory.trim() ||

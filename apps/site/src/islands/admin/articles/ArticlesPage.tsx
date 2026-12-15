@@ -7,6 +7,7 @@ import { useState } from 'react';
 import { Select } from '../../../components/form/Select.tsx';
 import { ArticleForm } from './ArticleForm.tsx';
 import type { ArticleListFilter } from './article-api.ts';
+import { ARTICLE_INTENT_UI_ENABLED } from './article-compat.ts';
 import { articleLocationPath } from './draft-location.ts';
 import { intentOptions } from './intent-options.ts';
 import { useArticleDraft, useArticleList } from './useArticleDrafts.ts';
@@ -23,7 +24,8 @@ export function ArticlesPage({
   const [selected, setSelected] = useState<string | 'new' | null>(initialArticleId);
   const [query, setQuery] = useState('');
   const [filter, setFilter] = useState<ArticleListFilter>();
-  const list = useArticleList(query, filter);
+  const activeFilter = ARTICLE_INTENT_UI_ENABLED ? filter : undefined;
+  const list = useArticleList(query, activeFilter);
   const detail = useArticleDraft(selected === 'new' ? null : selected);
   const choose = (id: string | 'new' | null) => {
     if (!canLeave()) return false;
@@ -43,7 +45,9 @@ export function ArticlesPage({
       <ArticleForm
         key="new"
         initial={null}
-        initialIntent={filter === 'none' ? undefined : filter}
+        initialIntent={
+          ARTICLE_INTENT_UI_ENABLED && activeFilter !== 'none' ? activeFilter : undefined
+        }
         onBack={back}
         onGuardChange={onGuardChange}
       />
@@ -82,9 +86,11 @@ export function ArticlesPage({
       <div className="mb-5 flex flex-wrap justify-between gap-3">
         <div>
           <h1 className="text-xl font-semibold text-slate-900">Articles</h1>
-          <p className="mt-1 text-sm text-slate-500">
-            Filter drafts and published articles by category.
-          </p>
+          {ARTICLE_INTENT_UI_ENABLED && (
+            <p className="mt-1 text-sm text-slate-500">
+              Filter drafts and published articles by category.
+            </p>
+          )}
         </div>
         <button
           type="button"
@@ -94,7 +100,13 @@ export function ArticlesPage({
           New article
         </button>
       </div>
-      <div className="mb-5 grid gap-3 sm:grid-cols-[minmax(0,22rem)_minmax(0,17rem)]">
+      <div
+        className={
+          ARTICLE_INTENT_UI_ENABLED
+            ? 'mb-5 grid gap-3 sm:grid-cols-[minmax(0,22rem)_minmax(0,17rem)]'
+            : 'mb-5 grid gap-3 sm:grid-cols-[minmax(0,22rem)]'
+        }
+      >
         <label className="block text-sm text-slate-700">
           Search titles
           <input
@@ -105,18 +117,20 @@ export function ArticlesPage({
             className="mt-1 block min-h-11 w-full rounded-lg border border-slate-300 px-3 py-2"
           />
         </label>
-        <Select
-          label="Filter by category"
-          placeholder="All categories"
-          scrollActiveOptionIntoView
-          options={[...intentOptions, { value: 'none', label: NO_ARTICLE_INTENT_LABEL }]}
-          value={filter ?? ''}
-          onChange={(value) =>
-            setFilter(
-              value === 'none' ? 'none' : value ? ArticleIntentSchema.parse(value) : undefined,
-            )
-          }
-        />
+        {ARTICLE_INTENT_UI_ENABLED && (
+          <Select
+            label="Filter by category"
+            placeholder="All categories"
+            scrollActiveOptionIntoView
+            options={[...intentOptions, { value: 'none', label: NO_ARTICLE_INTENT_LABEL }]}
+            value={filter ?? ''}
+            onChange={(value) =>
+              setFilter(
+                value === 'none' ? 'none' : value ? ArticleIntentSchema.parse(value) : undefined,
+              )
+            }
+          />
+        )}
       </div>
       {list.isPending && <output>Loading articles…</output>}
       {list.isError && (
@@ -132,7 +146,7 @@ export function ArticlesPage({
           <thead className="border-b bg-slate-50 text-slate-600 max-md:sr-only">
             <tr>
               <th className="p-3">Title</th>
-              <th className="p-3">Category</th>
+              {ARTICLE_INTENT_UI_ENABLED && <th className="p-3">Category</th>}
               <th className="p-3">Status</th>
               <th className="p-3">Updated</th>
               <th className="p-3">
@@ -150,9 +164,11 @@ export function ArticlesPage({
                 <td className="max-w-xs break-words max-md:font-semibold md:p-3">
                   {row.title || 'Untitled article'}
                 </td>
-                <td className="text-slate-600 max-md:mt-1 md:p-3">
-                  {row.intent ? articleIntentLabels[row.intent] : NO_ARTICLE_INTENT_LABEL}
-                </td>
+                {ARTICLE_INTENT_UI_ENABLED && (
+                  <td className="text-slate-600 max-md:mt-1 md:p-3">
+                    {row.intent ? articleIntentLabels[row.intent] : NO_ARTICLE_INTENT_LABEL}
+                  </td>
+                )}
                 <td className="text-slate-600 max-md:mt-2 md:p-3">
                   {!row.published
                     ? 'Draft'
@@ -178,7 +194,7 @@ export function ArticlesPage({
         </table>
         {!rows.length && !list.isPending && !list.isError && (
           <p className="p-5 text-sm text-slate-500">
-            {query || filter ? 'No matching articles.' : 'No articles yet.'}
+            {query || activeFilter ? 'No matching articles.' : 'No articles yet.'}
           </p>
         )}
       </div>

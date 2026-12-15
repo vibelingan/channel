@@ -1,4 +1,4 @@
-import { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
+import { type ReactNode, Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
 import type {
   CatalogContent,
   CatalogFamilyContent,
@@ -47,7 +47,22 @@ interface Props {
   cardImageApiOrigin?: string;
 }
 
-const SharedCatalogPreview = lazy(() => import('./SharedCatalogPreview.tsx'));
+/** If the preview chunk fails to load (e.g. transient mobile network abort), keep plain card links working. */
+export function FallbackCatalogPreview({
+  renderList,
+}: {
+  renderList: (open?: (productId: string) => void, locationSearch?: string) => ReactNode;
+}) {
+  return <>{renderList(undefined)}</>;
+}
+
+const SharedCatalogPreview = lazy(async () => {
+  try {
+    return await import('./SharedCatalogPreview.tsx');
+  } catch {
+    return { default: FallbackCatalogPreview };
+  }
+});
 
 function StaticCatalogPage({
   content,

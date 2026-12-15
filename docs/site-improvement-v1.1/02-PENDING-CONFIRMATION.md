@@ -100,7 +100,7 @@ and global delivery`)及该家族 SEO 描述(`i18n/content/catalog/en-US.md:183`
 
 ## A-1-3 文案包写入路径与阿里同步覆盖风险
 
-文案包(528 款)需写入 CloudBase 数据库。**需确认**:由甲方用管理后台应用,或提供受控写入凭证。写入路径需先核验:阿里目录同步为镜像 upsert 合并语义,需确认人工修改的 name/description 字段不会被下一次同步覆盖(执行方可在代码侧核验同步契约后给出结论)。
+文案包(528 款)需写入 CloudBase 数据库。**代码侧同步契约已核实(2026-12-15)**:`apps/functions/alibaba-catalog-sync/src/linking.ts` 仅在首次创建未发布草稿(`createLinkedDraft`)时写入来源标题与描述;后续同步只更新 `alibabaSourceReview` 并置 `alibabaReviewPending: true`,**不会覆盖**人工已修改的 `name`/`description`(见 `ingest.test.ts` 与 `promotion.test.ts` 回归测试)。**仍需甲方确认**:文案包逐款内容获批后,由甲方通过管理后台应用或提供受控写入授权。
 
 ## C-2 统计数据访问
 

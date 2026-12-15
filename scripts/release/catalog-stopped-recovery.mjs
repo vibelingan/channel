@@ -7,11 +7,20 @@ import {
   assertHostingBatchMembers,
   hostingBatchBeforeHash,
   hostingBatchHash,
+  hostingRemovalHash,
   mapHostingBounded,
 } from './hosting-batches.mjs';
 import { verifyStoppedHostingObject } from './hosting-readback.mjs';
 import { identity, isHash, readJson, readObject } from './input.mjs';
 import { normalizePolicy } from './ledger.mjs';
+import {
+  LOCAL_SITE_EVENT,
+  LOCAL_SITE_RUN_ID_RE,
+  LOCAL_SITE_TRUSTED_REF,
+  LOCAL_SITE_WORKFLOW_PATH,
+  isAcceptedSiteRunId,
+} from './local-site-source.mjs';
+import { verifyStoppedAnyHostingObject } from './local-stopped-recovery.mjs';
 import { siteProducerPolicy } from './site-producers.mjs';
 import { assertJournaledSiteCandidate } from './site-recovery.mjs';
 import { stoppedJobs, trustedWorkflow } from './site-stopped-reconcile.mjs';
@@ -72,14 +81,18 @@ export async function recoverStoppedCatalogDelivery({
     const stoppedRunId = initial.target?.dirtyRunId;
     if (!stoppedRunId) return empty();
     const targetId = normalizePolicy(policy).targetId;
-    const match = /^site-([1-9][0-9]*)-([1-9][0-9]*)$/.exec(stoppedRunId);
+    const isLocalExecutor = policy.workflowPath === LOCAL_SITE_WORKFLOW_PATH;
     if (
-      !match ||
+      !isAcceptedSiteRunId(stoppedRunId) ||
       policy.repository !== 'vibelingan/channel' ||
-      !['.github/workflows/seo-static-canary.yml', '.github/workflows/deploy-test.yml'].includes(
-        policy.workflowPath,
-      ) ||
-      !['refs/heads/feat/seo-foundation', 'refs/heads/test'].includes(policy.trustedRef) ||
+      ![
+        '.github/workflows/seo-static-canary.yml',
+        '.github/workflows/deploy-test.yml',
+        LOCAL_SITE_WORKFLOW_PATH,
+      ].includes(policy.workflowPath) ||
+      (isLocalExecutor
+        ? policy.trustedRef !== LOCAL_SITE_TRUSTED_REF || policy.event !== LOCAL_SITE_EVENT
+        : !['refs/heads/feat/seo-foundation', 'refs/heads/test'].includes(policy.trustedRef)) ||
       coordinator.targetId !== targetId
     )
       fail();
@@ -109,7 +122,13 @@ export async function recoverStoppedCatalogDelivery({
       if (identity(await coordinator.runStatus(stoppedRunId)) !== immutable) fail(changed);
     };
     const proof = run.reconciliation;
-    if (proof?.cloud?.kind !== 'stopped-site-html-batch') {
+    const localStoppedKinds = [
+      'stopped-local-site-html-batch',
+      'stopped-local-site-asset-batch',
+      'stopped-local-site-removal-batch',
+    ];
+    const isLocalStopped = localStoppedKinds.includes(proof?.cloud?.kind ?? '');
+    if (proof?.cloud?.kind !== 'stopped-site-html-batch' && !isLocalStopped) {
       stage = 'known-failure-check';
       await assertKnownFailureIdle({
         readControl,
@@ -121,37 +140,56 @@ export async function recoverStoppedCatalogDelivery({
       await check();
       return { ...empty(), status: 'not-required-known-failure', stoppedRunId };
     }
+    const match = isLocalStopped
+      ? LOCAL_SITE_RUN_ID_RE.exec(stoppedRunId)
+      : /^site-([1-9][0-9]*)-([1-9][0-9]*)$/.exec(stoppedRunId);
+    const expectedRunnerRef = !match
+      ? null
+      : isLocalStopped
+        ? `local:${policy.repository}:${match[1]}-${match[2]}:attempt-${match[3]}`
+        : `github:${policy.repository}:${match[1]}:attempt-${match[2]}`;
     if (
-      proof.runnerRef !== `github:${policy.repository}:${match[1]}:attempt-${match[2]}` ||
+      !match ||
+      proof.runnerRef !== expectedRunnerRef ||
       proof.job?.status !== 'completed' ||
       proof.cloud.status !== 'quiescent' ||
       !isHash(proof.cloud.observedHash)
     )
       fail();
-    stage = 'github';
-    const githubRun = await github.api(`/actions/runs/${match[1]}/attempts/${match[2]}`);
-    const producer = siteProducerPolicy(policy, githubRun);
-    if (
-      String(githubRun.id) !== match[1] ||
-      String(githubRun.run_attempt) !== match[2] ||
-      !Number.isSafeInteger(githubRun.repository?.id) ||
-      githubRun.repository.id < 1 ||
-      githubRun.repository.id !== githubRun.head_repository?.id ||
-      githubRun.repository.full_name !== policy.repository ||
-      githubRun.head_repository.full_name !== policy.repository ||
-      githubRun.path !== producer.workflowPath ||
-      githubRun.head_branch !== producer.trustedRef.slice(11) ||
-      !producer.events.includes(githubRun.event) ||
-      githubRun.status !== 'completed' ||
-      !['success', 'failure', 'cancelled', 'timed_out'].includes(githubRun.conclusion) ||
-      githubRun.head_sha !== run.composition.static.codeSha ||
-      run.composition.static.artifact.runId !== match[1]
-    )
+    let githubRun = null;
+    let job = null;
+    let stoppedAt = null;
+    let producer = null;
+    if (!isLocalStopped) {
+      stage = 'github';
+      githubRun = await github.api(`/actions/runs/${match[1]}/attempts/${match[2]}`);
+      producer = siteProducerPolicy(policy, githubRun);
+      if (
+        String(githubRun.id) !== match[1] ||
+        String(githubRun.run_attempt) !== match[2] ||
+        !Number.isSafeInteger(githubRun.repository?.id) ||
+        githubRun.repository.id < 1 ||
+        githubRun.repository.id !== githubRun.head_repository?.id ||
+        githubRun.repository.full_name !== policy.repository ||
+        githubRun.head_repository.full_name !== policy.repository ||
+        githubRun.path !== producer.workflowPath ||
+        githubRun.head_branch !== producer.trustedRef.slice(11) ||
+        !producer.events.includes(githubRun.event) ||
+        githubRun.status !== 'completed' ||
+        !['success', 'failure', 'cancelled', 'timed_out'].includes(githubRun.conclusion) ||
+        githubRun.head_sha !== run.composition.static.codeSha ||
+        run.composition.static.artifact.runId !== match[1]
+      )
+        fail();
+      const stopped = await stoppedJobs(github, match[1], match[2], githubRun, now());
+      job = stopped.job;
+      stoppedAt = stopped.stoppedAt;
+      await trustedWorkflow(github, githubRun.head_sha, producer);
+    } else if (run.composition.static.artifact.runId !== `local-${match[1]}-${match[2]}`) {
       fail();
-    const { job, stoppedAt } = await stoppedJobs(github, match[1], match[2], githubRun, now());
-    await trustedWorkflow(github, githubRun.head_sha, producer);
+    }
     stage = 'step';
-    const step = selectStep(await readSteps(stoppedRunId), run, targetId);
+    const step = selectStep(await readSteps(stoppedRunId), run, targetId, isLocalStopped);
     stage = 'candidate';
     const input = await loadCandidate(run);
     assertJournaledSiteCandidate({ run, input, policy, dirtyRunId: stoppedRunId });
@@ -159,8 +197,10 @@ export async function recoverStoppedCatalogDelivery({
     if (
       verified.mode !== 'candidate' ||
       input.policy.repository !== policy.repository ||
-      input.policy.ref !== producer.trustedRef ||
-      input.policy.workflowPath !== producer.workflowPath ||
+      input.policy.ref !== (isLocalStopped ? LOCAL_SITE_TRUSTED_REF : producer.trustedRef) ||
+      input.policy.workflowPath !==
+        (isLocalStopped ? LOCAL_SITE_WORKFLOW_PATH : producer.workflowPath) ||
+      (isLocalStopped && input.policy.event !== LOCAL_SITE_EVENT) ||
       verified.envelope.releaseId !== stoppedRunId ||
       verified.envelope.target.envId !== policy.envId ||
       verified.envelope.target.siteOrigin !== policy.siteOrigin ||
@@ -168,62 +208,139 @@ export async function recoverStoppedCatalogDelivery({
     )
       fail();
     const entries = new Map(verified.staticManifest.entries.map((entry) => [entry.path, entry]));
-    const products = step.members.map((member) => {
-      const entry = entries.get(member.path);
-      const product = /^products\/p-([A-Za-z0-9_-]{1,200})\/index\.html$/.exec(member.path);
-      if (!product || !entry || entry.bytes !== member.bytes || entry.sha256 !== member.sha256)
-        fail();
-      return product[1];
-    });
+    const productHtmlRe = /^products\/p-([A-Za-z0-9_-]{1,200})\/index\.html$/;
+    const isCatalogRelevant = (path) =>
+      path.endsWith('.html') ||
+      /(?:^|\/)sitemap.*\.xml$/.test(path) ||
+      path === 'seo-manifest.json' ||
+      path === 'products/manifest.json' ||
+      path === 'catalog-pages/manifest.json';
+    const isRemovalStep = Boolean(isLocalStopped && step.removals && !step.members);
+    if (!isRemovalStep) {
+      for (const member of step.members) {
+        const entry = entries.get(member.path);
+        if (!entry || entry.bytes !== member.bytes || entry.sha256 !== member.sha256) fail();
+      }
+    }
+    const stepPaths = isRemovalStep
+      ? step.removals.map((r) => r.path)
+      : step.members.map((m) => m.path);
+    const relevantPaths = stepPaths.filter(isCatalogRelevant);
+    if (isLocalStopped && !relevantPaths.length) {
+      // Non-catalog asset batches (e.g. pure _astro/*.js) never acquire a catalog delivery ticket.
+      stage = 'known-failure-check';
+      await assertKnownFailureIdle({
+        readControl,
+        readTasks,
+        siteOrigin: policy.siteOrigin,
+        stoppedRunId,
+        now,
+      });
+      await check();
+      return { ...empty(), status: 'not-required-known-failure', stoppedRunId };
+    }
+    const products = isLocalStopped
+      ? [
+          ...new Set(
+            relevantPaths.flatMap((path) => {
+              const m = productHtmlRe.exec(path);
+              return m ? [m[1]] : [];
+            }),
+          ),
+        ]
+      : step.members.map((member) => {
+          const product = productHtmlRe.exec(member.path);
+          if (!product) fail();
+          return product[1];
+        });
     if (new Set(products).size !== products.length) fail();
+    const discovery = isLocalStopped
+      ? relevantPaths.some((path) => !productHtmlRe.test(path))
+      : false;
     const compatibility = readJson(input.directory, input.envelope.compatibilityRef.path);
     const originalWrites = assertCatalogAcceptanceProof(compatibility.catalog, {
       siteOrigin: policy.siteOrigin,
       snapshot: readObject(input.directory, input.envelope.snapshotPath),
     }).writes;
-    const context = {
-      runId: stoppedRunId,
-      targetId,
-      runnerRef: proof.runnerRef,
-      codeSha: githubRun.head_sha,
-      githubRunId: match[1],
-      attempt: match[2],
-      jobId: job.id,
-      pendingOperationId: step.operationId,
-      functionName: `seo-catalog-region-${match[1]}-${match[2]}`,
-      stoppedAt,
-      githubRun,
-      job,
-      artifactName: `site-delivery-evidence-${match[1]}-${match[2]}`,
-      regionalPath: 'regional/result.json',
-    };
+    const context = isLocalStopped
+      ? {
+          runId: stoppedRunId,
+          targetId,
+          runnerRef: proof.runnerRef,
+          codeSha: run.composition.static.codeSha,
+          releaseToken: `local-${match[1]}-${match[2]}`,
+          attempt: match[3],
+          pendingOperationId: step.operationId,
+          functionName: `seo-catalog-region-local-${match[1]}-${match[2]}-${match[3]}`,
+          stoppedAt: proof.checkedAt,
+          regionalPath: 'regional/result.json',
+        }
+      : {
+          runId: stoppedRunId,
+          targetId,
+          runnerRef: proof.runnerRef,
+          codeSha: githubRun.head_sha,
+          githubRunId: match[1],
+          attempt: match[2],
+          jobId: job.id,
+          pendingOperationId: step.operationId,
+          functionName: `seo-catalog-region-${match[1]}-${match[2]}`,
+          stoppedAt,
+          githubRun,
+          job,
+          artifactName: `site-delivery-evidence-${match[1]}-${match[2]}`,
+          regionalPath: 'regional/result.json',
+        };
     stage = 'receipts';
     const evidence = await loadEvidence(context);
-    assertStoppedCatalogReceipt(evidence, context);
-    const pair = await lookupPair({ evidence, run, products, originalWrites, policy, readReceipt });
+    if (!isLocalStopped) assertStoppedCatalogReceipt(evidence, context);
+    const pair = await lookupPair({
+      evidence,
+      run,
+      products,
+      discovery,
+      originalWrites,
+      policy,
+      readReceipt,
+      allowBeginOnly: isLocalStopped,
+    });
     stage = 'quiescence';
     await quiet(verifyQuiescence, context, now);
-    stage = 'http';
-    const observed = await mapHostingBounded(step.members, 4, (entry) =>
-      verifyStoppedHostingObject({
-        target: { envId: policy.envId, site: policy.siteOrigin },
-        entry,
-        request,
-      }),
-    );
+    let observed = null;
+    let includeObservedMembers = false;
     if (
-      hostingBatchHash(
-        step.members.map((member, index) => ({
-          path: member.path,
-          bytes: observed[index].bytes,
-          sha256: observed[index].sha256,
-        })),
-      ) !== proof.cloud.observedHash
-    )
-      fail(changed);
+      !isLocalStopped ||
+      (!isRemovalStep && step.members.every((m) => productHtmlRe.test(m.path)))
+    ) {
+      stage = 'http';
+      observed = await mapHostingBounded(step.members, 4, (entry) =>
+        (isLocalStopped ? verifyStoppedAnyHostingObject : verifyStoppedHostingObject)({
+          target: { envId: policy.envId, site: policy.siteOrigin },
+          entry,
+          request,
+        }),
+      );
+      const allUnchanged =
+        isLocalStopped &&
+        step.members.every((member, index) => observed[index].sha256 === member.beforeHash);
+      const computedHash = allUnchanged
+        ? step.beforeHash
+        : hostingBatchHash(
+            step.members.map((member, index) => ({
+              path: member.path,
+              bytes: observed[index].bytes,
+              sha256: observed[index].sha256,
+            })),
+          );
+      if (computedHash !== proof.cloud.observedHash) fail(changed);
+      includeObservedMembers = !allUnchanged && observed.every((item) => item.sha256 !== 'absent');
+    }
     await quiet(verifyQuiescence, context, now);
     await check();
-    if (identity(selectStep(await readSteps(stoppedRunId), run, targetId)) !== identity(step))
+    if (
+      identity(selectStep(await readSteps(stoppedRunId), run, targetId, isLocalStopped)) !==
+      identity(step)
+    )
       fail(changed);
     let cursor = { state: 'leased', cursor: null };
     let releasedTasks = 0;
@@ -234,11 +351,15 @@ export async function recoverStoppedCatalogDelivery({
       beginRequestId: pair.beginRequestId,
       endRequestId: pair.endRequestId,
       originalWrites,
-      observedMembers: step.members.map((member, index) => ({
-        path: member.path,
-        bytes: observed[index].bytes,
-        sha256: observed[index].sha256,
-      })),
+      ...(observed && includeObservedMembers
+        ? {
+            observedMembers: step.members.map((member, index) => ({
+              path: member.path,
+              bytes: observed[index].bytes,
+              sha256: observed[index].sha256,
+            })),
+          }
+        : {}),
     };
     for (let round = 0; round < 50000; round++) {
       stage = 'clear';
@@ -350,7 +471,7 @@ function assertNewOwner(status, initial, targetId, stoppedRunId, now) {
   )
     fail(changed);
 }
-function selectStep(rows, run, targetId) {
+function selectStep(rows, run, targetId, allowLocalVariants = false) {
   if (
     !Array.isArray(rows) ||
     !rows.length ||
@@ -363,6 +484,26 @@ function selectStep(rows, run, targetId) {
   );
   if (matches.length !== 1) fail();
   const step = matches[0];
+  const isRemoval = Boolean(allowLocalVariants && step.removals && !step.members);
+  if (isRemoval) {
+    const hash = hostingRemovalHash(step.removals.map((r) => r.path));
+    if (
+      step._id !== identity({ targetId, runId: run.runId, stepId: step.stepId }) ||
+      step.component !== 'static' ||
+      step.fence !== (run.writeFence ?? run.fence) ||
+      step.sequence !== run.verifiedSteps ||
+      !isHash(step.intentHash) ||
+      step.planSha256 !== run.plan.planSha256 ||
+      step.afterHash !== hash ||
+      step.beforeHash !== hostingBatchBeforeHash(step.removals) ||
+      step.subject !== `remove-batch:${hash}` ||
+      step.verifySubject !== `remove-batch:${hash}` ||
+      !isHash(run.reconciliation.cloud.observedHash) ||
+      identity(step.resolution) !== identity(run.reconciliation)
+    )
+      fail();
+    return step;
+  }
   assertHostingBatchMembers(step.members);
   const hash = hostingBatchHash(step.members);
   if (
@@ -399,7 +540,16 @@ async function quiet(verify, context, now) {
   )
     fail();
 }
-async function lookupPair({ evidence, run, products, originalWrites, policy, readReceipt }) {
+async function lookupPair({
+  evidence,
+  run,
+  products,
+  discovery = false,
+  originalWrites,
+  policy,
+  readReceipt,
+  allowBeginOnly = false,
+}) {
   const calls = evidence.calls.filter((call) =>
     ['delivery.begin', 'delivery.end'].includes(call.action),
   );
@@ -462,7 +612,7 @@ async function lookupPair({ evidence, run, products, originalWrites, policy, rea
       hash('delivery.begin', call.requestId, {
         expectedWrites: originalWrites,
         products: ticket.products,
-        discovery: false,
+        discovery,
       })
     )
       continue;
@@ -477,8 +627,12 @@ async function lookupPair({ evidence, run, products, originalWrites, policy, rea
             outcome: 'unknown',
           }),
     );
-    for (const end of ended)
-      pairs.push({ beginRequestId: call.requestId, endRequestId: end.call.requestId });
+    if (ended.length) {
+      for (const end of ended)
+        pairs.push({ beginRequestId: call.requestId, endRequestId: end.call.requestId });
+    } else if (allowBeginOnly) {
+      pairs.push({ beginRequestId: call.requestId, endRequestId: null });
+    }
   }
   if (pairs.length !== 1) fail();
   return pairs[0];

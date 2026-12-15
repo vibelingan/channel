@@ -3,6 +3,7 @@ import { dirname, join } from 'node:path';
 import { parse } from 'yaml';
 import { identity } from './input.mjs';
 import { normalizePolicy } from './ledger.mjs';
+import { isAcceptedArtifactId, isAcceptedSiteRunId } from './local-site-source.mjs';
 import { siteArtifact } from './site-payload.mjs';
 import { SITE_DELIVERY_POLICY, assertCleanAcceptedSite } from './site-policy.mjs';
 
@@ -270,12 +271,9 @@ export function createSiteArchiveDiagnostic({ file, now = Date.now, log = (_line
       safe.sha256 = event.sha256;
     if (typeof event.executorSha === 'string' && /^[a-f0-9]{40}$/.test(event.executorSha))
       safe.executorSha = event.executorSha;
-    if (
-      typeof event.sourceRunId === 'string' &&
-      /^site-[1-9][0-9]*-[1-9][0-9]*$/.test(event.sourceRunId)
-    )
+    if (typeof event.sourceRunId === 'string' && isAcceptedSiteRunId(event.sourceRunId))
       safe.sourceRunId = event.sourceRunId;
-    if (typeof event.artifactId === 'string' && /^[1-9][0-9]*$/.test(event.artifactId))
+    if (typeof event.artifactId === 'string' && isAcceptedArtifactId(event.artifactId))
       safe.artifactId = event.artifactId;
     if (event.stage === 'failed') {
       record.status = 'failed';
