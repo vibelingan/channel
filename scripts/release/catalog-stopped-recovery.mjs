@@ -12,6 +12,7 @@ import {
 import { verifyStoppedHostingObject } from './hosting-readback.mjs';
 import { identity, isHash, readJson, readObject } from './input.mjs';
 import { normalizePolicy } from './ledger.mjs';
+import { isAcceptedSiteRunId } from './local-site-source.mjs';
 import { siteProducerPolicy } from './site-producers.mjs';
 import { assertJournaledSiteCandidate } from './site-recovery.mjs';
 import { stoppedJobs, trustedWorkflow } from './site-stopped-reconcile.mjs';
@@ -72,9 +73,8 @@ export async function recoverStoppedCatalogDelivery({
     const stoppedRunId = initial.target?.dirtyRunId;
     if (!stoppedRunId) return empty();
     const targetId = normalizePolicy(policy).targetId;
-    const match = /^site-([1-9][0-9]*)-([1-9][0-9]*)$/.exec(stoppedRunId);
     if (
-      !match ||
+      !isAcceptedSiteRunId(stoppedRunId) ||
       policy.repository !== 'vibelingan/channel' ||
       !['.github/workflows/seo-static-canary.yml', '.github/workflows/deploy-test.yml'].includes(
         policy.workflowPath,
@@ -121,7 +121,9 @@ export async function recoverStoppedCatalogDelivery({
       await check();
       return { ...empty(), status: 'not-required-known-failure', stoppedRunId };
     }
+    const match = /^site-([1-9][0-9]*)-([1-9][0-9]*)$/.exec(stoppedRunId);
     if (
+      !match ||
       proof.runnerRef !== `github:${policy.repository}:${match[1]}:attempt-${match[2]}` ||
       proof.job?.status !== 'completed' ||
       proof.cloud.status !== 'quiescent' ||

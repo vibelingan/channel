@@ -6,6 +6,7 @@ import {
 } from '@vibelingan-channel/articles';
 import { useEffect, useId, useState } from 'react';
 import { useModalDialog } from '../use-modal-dialog.ts';
+import { ARTICLE_INTENT_UI_ENABLED } from './article-compat.ts';
 import { useArticlePreviewImages } from './useArticleMedia.ts';
 
 type Preview = {
@@ -95,7 +96,7 @@ export function ArticlePreview({
           </button>
         </header>
         <div className="p-5">
-          {preview.intent && (
+          {ARTICLE_INTENT_UI_ENABLED && preview.intent && (
             <p className="mb-2 text-sm font-semibold text-brand-700">
               {articleIntentLabels[preview.intent]}
             </p>

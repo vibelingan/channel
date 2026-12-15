@@ -35,10 +35,13 @@ const guardSchema = z
 const ticketSchema = z
   .object({ owner: id, fence: counter.min(1), products: z.array(id).max(12) })
   .strict();
+const siteRunIdSchema = z
+  .string()
+  .regex(/^site-(?:[1-9][0-9]*-[1-9][0-9]*|local-[0-9]{14}-[a-f0-9]{8}-[1-9][0-9]*)$/);
 const common = z.object({
   schemaVersion: z.literal(1),
   token: z.string().regex(/^[a-f0-9]{64}$/),
-  runId: z.string().regex(/^site-[1-9][0-9]*-[1-9][0-9]*$/),
+  runId: siteRunIdSchema,
   targetId: hash,
   siteOrigin: CatalogSeoRecordingConfigSchema.shape.siteOrigin,
   executorCodeSha: z.string().regex(/^[a-f0-9]{40}$/),
@@ -48,7 +51,7 @@ const common = z.object({
 const empty = z.object({}).strict();
 const expectedWrites = { expectedWrites: counter };
 const cleanupStates = ['leased', 'writing', 'needs-readback', 'control'] as const;
-const artifactSchema = z
+const githubArtifactSchema = z
   .object({
     repository: z.literal('vibelingan/channel'),
     workflowPath: z.string().regex(/^\.github\/workflows\/[A-Za-z0-9_.-]+\.ya?ml$/),
@@ -58,6 +61,17 @@ const artifactSchema = z
     expiresAt: z.string().datetime({ offset: true }),
   })
   .strict();
+const localArtifactSchema = z
+  .object({
+    repository: z.literal('vibelingan/channel'),
+    workflowPath: z.literal('local/scripts/run-local-site-delivery.ts'),
+    runId: z.string().regex(/^local-[0-9]{14}-[a-f0-9]{8}$/),
+    artifactId: z.string().regex(/^local-[0-9]{14}-[a-f0-9]{8}$/),
+    manifestSha256: hash,
+    expiresAt: z.string().datetime({ offset: true }),
+  })
+  .strict();
+const artifactSchema = z.union([githubArtifactSchema, localArtifactSchema]);
 const rendererSchema = z
   .object({
     codeSha: z.string().regex(/^[a-f0-9]{40}$/),
@@ -107,7 +121,7 @@ const activeRendererSchema = z
     manifestSha256: hash,
     executorSha: z.string().regex(/^[a-f0-9]{40}$/),
     executorRef: z.enum(['feat/seo-foundation', 'test']),
-    acceptedRunId: z.string().regex(/^site-[1-9][0-9]*-[1-9][0-9]*$/),
+    acceptedRunId: siteRunIdSchema,
     catalogTracked: z.literal(true),
   })
   .strict();

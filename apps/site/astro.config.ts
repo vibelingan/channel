@@ -123,6 +123,9 @@ export default defineConfig({
     seoGate(site, { blogServer }),
   ],
   vite: {
+    define: {
+      __ARTICLE_INTENT_UI_ENABLED__: JSON.stringify(env.PUBLIC_ARTICLE_CONTENT_VERSION !== '1'),
+    },
     plugins: [tailwindcss(), storefrontValidationChunk],
     server: cbProxy
       ? {

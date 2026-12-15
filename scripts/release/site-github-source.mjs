@@ -2,6 +2,7 @@ import { createBlogGithubSource } from '../blog/github-source.mjs';
 import { fetchFully } from '../smoke-http.mjs';
 import { createGithubReadClient } from './github-read.mjs';
 import { normalizePolicy } from './ledger.mjs';
+import { isAcceptedArtifactId, isLocalArtifactId } from './local-site-source.mjs';
 import { requireSiteChecks } from './site-checks.mjs';
 import { siteArtifact } from './site-payload.mjs';
 import { SITE_DELIVERY_POLICY as policy } from './site-policy.mjs';
@@ -47,9 +48,11 @@ export function createSiteGithubSource({
       return input;
     },
     async download(id, directory, options = {}) {
-      if (!/^[1-9][0-9]*$/.test(String(id))) throw Error('Exact static artifact id required');
-      const saved = await retention?.download(String(id), directory);
+      const value = String(id);
+      if (!isAcceptedArtifactId(value)) throw Error('Exact static artifact id required');
+      const saved = await retention?.download(value, directory);
       if (saved) return saved;
+      if (isLocalArtifactId(value)) throw Error('Retained local site artifact is absent');
       return archives.download(id, directory, options);
     },
   };

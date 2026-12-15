@@ -1,4 +1,5 @@
 import { assertHostingPath, assertOrigin, identity, isHash } from './input.mjs';
+import { LOCAL_SITE_WORKFLOW_PATH, isAcceptedArtifactRef } from './local-site-source.mjs';
 
 export const tables = Object.freeze({
   targets: 'siteReleaseTargets',
@@ -109,15 +110,14 @@ export function validateComposition(composition, config, scopeKey, now, partial 
     (scopeKey === 'canary' && keys.length !== 1)
   )
     fail('INVALID_COMPOSITION');
-  for (const part of Object.values(composition)) {
+  for (const [key, part] of Object.entries(composition)) {
     id(part.releaseId);
     if (
       !/^[a-f0-9]{40}$/.test(part.codeSha) ||
       !isHash(part.contentSha256) ||
-      part.artifact?.repository !== config.target.repository ||
-      !/^\.github\/workflows\/[A-Za-z0-9_.-]+\.ya?ml$/.test(part.artifact.workflowPath) ||
-      !/^[1-9][0-9]*$/.test(part.artifact.runId) ||
-      !/^[1-9][0-9]*$/.test(part.artifact.artifactId) ||
+      !isAcceptedArtifactRef(part.artifact, config.target.repository) ||
+      (part.artifact.workflowPath === LOCAL_SITE_WORKFLOW_PATH &&
+        (scopeKey !== 'site' || key !== 'static')) ||
       !isHash(part.artifact.manifestSha256)
     )
       fail('INVALID_ARTIFACT_REF');

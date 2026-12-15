@@ -7,6 +7,11 @@ import {
 import type { ArticleDraft, PublishedArticleReference } from '@vibelingan-channel/articles/drafts';
 import { z } from 'zod';
 import { AdminApiError, call } from '../api.ts';
+import {
+  ARTICLE_INTENT_UI_ENABLED,
+  buildV1ArticleListPayload,
+  buildV2ArticleListPayload,
+} from './article-compat.ts';
 
 const id = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9:_-]{0,127}$/);
 const revision = z.number().int().positive().safe();
@@ -65,24 +70,22 @@ export async function listArticleDrafts(
   signal: AbortSignal,
   filter?: ArticleListFilter,
 ) {
+  const effectiveFilter = ARTICLE_INTENT_UI_ENABLED ? filter : undefined;
   const response = ArticleListSchema.safeParse(
     await call(
       'articleDrafts',
-      {
-        operation: 'list',
-        includeIntent: true,
-        query,
-        limit: 20,
-        ...(filter === 'none' ? { uncategorized: true } : filter ? { intent: filter } : {}),
-        ...(cursor ? { cursor } : {}),
-      },
+      ARTICLE_INTENT_UI_ENABLED
+        ? buildV2ArticleListPayload(query, cursor, effectiveFilter)
+        : buildV1ArticleListPayload(query, cursor),
       signal,
     ),
   );
   if (
     !response.success ||
-    (filter &&
-      response.data.items.some((item) => item.intent !== (filter === 'none' ? undefined : filter)))
+    (effectiveFilter &&
+      response.data.items.some(
+        (item) => item.intent !== (effectiveFilter === 'none' ? undefined : effectiveFilter),
+      ))
   )
     throw new AdminApiError('INVALID_RESPONSE', 'The article list could not be read.');
   return response.data;

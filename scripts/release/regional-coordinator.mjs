@@ -1,6 +1,7 @@
 import { createHash, timingSafeEqual } from 'node:crypto';
 import { identity } from './input.mjs';
 import { assertTarget, id, jsonCopy, normalizePolicy } from './ledger.mjs';
+import { parseSiteRunnerIdentity } from './local-site-source.mjs';
 import { SITE_DELIVERY_POLICY } from './site-policy.mjs';
 import { createReleaseCoordinator } from './state.mjs';
 import { createCloudbaseReleaseStore } from './store-cloudbase.mjs';
@@ -119,19 +120,11 @@ export function validateReleaseRegionalConfig(config) {
   check(config.envId === SITE_DELIVERY_POLICY.envId, 'RELEASE_REGIONAL_IDENTITY');
   check(config.targetId === expectedPolicy.targetId, 'RELEASE_REGIONAL_IDENTITY');
   id(config.ownerRunId);
-  const runner = /^github:vibelingan\/channel:([1-9][0-9]{7,19}):attempt-([1-9][0-9]*)$/.exec(
-    config.runnerRef,
-  );
+  const runner = parseSiteRunnerIdentity(config.runnerRef, config.ownerRunId);
   check(runner, 'RELEASE_REGIONAL_IDENTITY');
-  check(
-    new RegExp(`^(?:site|readback|site-archive|reconcile)-${runner[1]}-${runner[2]}$`).test(
-      config.ownerRunId,
-    ),
-    'RELEASE_REGIONAL_IDENTITY',
-  );
   check(/^[a-f0-9]{40}$/.test(config.codeSha), 'RELEASE_REGIONAL_IDENTITY');
   check(/^[a-f0-9]{64}$/.test(config.tokenDigest), 'RELEASE_REGIONAL_IDENTITY');
-  return `seo-release-region-${runner[1]}-${runner[2]}`;
+  return `seo-release-region-${runner.operatorId}`;
 }
 
 export function releaseRegionalDiagnostic(cause) {

@@ -22,6 +22,7 @@ import type { CatalogSeoRecordingConfig } from '../packages/db/src/catalog-seo-r
 import { sealCatalogBuildInput } from './catalog-build-input.ts';
 import { assertCatalogAcceptanceProof } from './release/catalog-proof.mjs';
 import { sha256 } from './release/input.mjs';
+import { isAcceptedSiteRunId } from './release/local-site-source.mjs';
 
 type Capture = { writes: number; heads: readonly CatalogPublicHead[] };
 export type CatalogAcceptanceProof = {
@@ -58,7 +59,7 @@ export async function clearAcceptedCatalogRegistration({
       acceptedRun.accepted?.sourceRunId === runId,
     'Only an accepted site may release its DB registration',
   );
-  assert(/^site-[1-9][0-9]*-[1-9][0-9]*$/.test(runId), 'Exact accepted site run required');
+  assert(isAcceptedSiteRunId(runId), 'Exact accepted site run required');
   const controlId = catalogSeoControlId(siteOrigin);
   const owned = (control: ReturnType<typeof readCatalogSeoControl>) => {
     assert(
@@ -214,7 +215,7 @@ export async function prepareCatalogAcceptance({
     detailEnabled: proof?.detailEnabled,
   });
   assertCatalogAcceptanceProof(proof, { siteOrigin: config.siteOrigin, snapshot });
-  assert(/^site-[1-9][0-9]*-[1-9][0-9]*$/.test(runId), 'Exact original site run required');
+  assert(isAcceptedSiteRunId(runId), 'Exact original site run required');
   if (acceptedRun) {
     assert(
       checkpoint && checkTransaction,

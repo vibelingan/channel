@@ -144,7 +144,7 @@ export function siteArtifact({
   retainedProof = /** @type {unknown} */ (null),
   now = Date.now(),
 }) {
-  if (!['push', 'workflow_dispatch'].includes(run.event))
+  if (!['push', 'workflow_dispatch', 'local_manual'].includes(run.event))
     throw new Error('Untrusted site release event');
   const producer = siteProducerPolicy(policy, run);
   const payload = readJson(directory, 'payload-manifest.json');

@@ -1,0 +1,1068 @@
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import test from 'node:test';
+import {
+  configuration,
+  errorHtml,
+  httpFixture,
+  objectResponse,
+} from './release-hosting-fixtures.mjs';
+import { memoryStore } from './release-state-fixtures.mjs';
+import {
+  assertIsolatedV1SiteBuild,
+  resolveBlogArticleCompatibility,
+} from './release/blog-article-compat.mjs';
+import { activateCatalogRenderer } from './release/catalog-activation.mjs';
+import { recoverStoppedCatalogDelivery } from './release/catalog-stopped-recovery.mjs';
+import { sha256 } from './release/input.mjs';
+import { normalizePolicy, validateComposition } from './release/ledger.mjs';
+import {
+  LOCAL_SITE_EVENT,
+  LOCAL_SITE_TRUSTED_REF,
+  LOCAL_SITE_WORKFLOW_PATH,
+  assertLocalSiteDeliveryInvocation,
+  createLocalSiteIdentity,
+  verifyLocalTestSource,
+} from './release/local-site-source.mjs';
+import { validateReleaseRegionalConfig } from './release/regional-coordinator.mjs';
+import { ownedSitePaths, retainSiteAssets } from './release/site-files.mjs';
+import { createSiteGithubSource } from './release/site-github-source.mjs';
+import { createSitePayload, siteArtifact } from './release/site-payload.mjs';
+import { SITE_DELIVERY_POLICY } from './release/site-policy.mjs';
+import { createSiteRetention } from './release/site-retention.mjs';
+import { createReleaseCoordinator } from './release/state.mjs';
+import { deliverStaticContent } from './release/static-delivery.mjs';
+
+const policy = SITE_DELIVERY_POLICY;
+const OLD_SHA = 'f83e0c2e980d4f6d6f6bc57c79635591629c8487';
+const LOCAL_SHA = 'ef6b23ebc747c782aff47c939e6402bc3e5b63e1';
+const NEXT_CI_SHA = '1111111111111111111111111111111111111111';
+
+function siteFileMap(overrides = {}) {
+  const base = {
+    'index.html': '<html><body>home</body></html>',
+    'errors/not-found.html': errorHtml,
+    'robots.txt': `User-agent: *\nSitemap: ${policy.siteOrigin}/sitemap-index.xml\n`,
+    'sitemap-index.xml': `<sitemapindex xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"><sitemap><loc>${policy.siteOrigin}/sitemap-0.xml</loc></sitemap><sitemap><loc>${policy.siteOrigin}/blog/sitemap.xml</loc></sitemap></sitemapindex>`,
+    'sitemap-0.xml': `<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"><url><loc>${policy.siteOrigin}/</loc></url></urlset>`,
+    ...overrides,
+  };
+  return new Map(Object.entries(base).map(([k, v]) => [k, Buffer.from(v)]));
+}
+
+function memoryRetention(t) {
+  const rows = new Map();
+  const blobs = new Map();
+  const db = {
+    collection: (name) => ({
+      doc: (id) => ({
+        get: async () => ({
+          data: rows.has(`${name}/${id}`) ? [structuredClone(rows.get(`${name}/${id}`))] : [],
+        }),
+        set: async (value) => {
+          rows.set(`${name}/${id}`, structuredClone(value));
+          return { updated: 1 };
+        },
+      }),
+    }),
+  };
+  const objects = {
+    put: async (bytes) => {
+      const buf = Buffer.from(bytes);
+      const digest = sha256(buf);
+      const fileID = `cloud://${policy.envId}.${policy.archiveBucket}/seo-recovery/objects/${digest}.bin`;
+      blobs.set(fileID, buf);
+      return { fileID, bytes: buf.length, sha256: digest };
+    },
+    get: async (obj) => {
+      const buf = blobs.get(obj.fileID);
+      if (!buf)
+        throw Object.assign(Error('ARCHIVE_OBJECT_NOT_FOUND'), {
+          code: 'ARCHIVE_OBJECT_NOT_FOUND',
+        });
+      return Buffer.from(buf);
+    },
+    stat: async (obj) => {
+      const buf = blobs.get(obj.fileID);
+      if (!buf)
+        throw Object.assign(Error('ARCHIVE_OBJECT_NOT_FOUND'), {
+          code: 'ARCHIVE_OBJECT_NOT_FOUND',
+        });
+      return { bytes: buf.length, etag: `"${createHash('md5').update(buf).digest('hex')}"` };
+    },
+  };
+  const events = [];
+  const retention = createSiteRetention({
+    db,
+    objects,
+    policy,
+    onEvent: (event) => events.push(event),
+  });
+  const root = mkdtempSync(join(tmpdir(), 'local-site-release-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  return { root, db, rows, blobs, retention, events };
+}
+
+async function hostingHarness(t) {
+  const { root, db, rows, retention, events } = memoryRetention(t);
+  const config = configuration();
+  config.website.CdnDomain = 'supplychainsai.com';
+  config.gateway.Domains[0].Domain = 'supplychainsai.com';
+  const files = new Map();
+  const times = new Map();
+  const writes = [];
+  let clock = 0;
+  const etag = (bytes) => `"${createHash('md5').update(bytes).digest('hex')}"`;
+  const stamp = () => new Date(Date.UTC(2026, 11, 15, 0, 0, ++clock)).toISOString();
+  const http = await httpFixture(t, (req, res) => {
+    let p = new URL(req.url, 'http://localhost').pathname.slice(1);
+    if (!p || p.endsWith('/')) p += 'index.html';
+    const body = files.get(p) ?? Buffer.from(errorHtml);
+    objectResponse(req, res, {
+      body,
+      status: files.has(p) ? 200 : 404,
+      etag: etag(body),
+      cache: 'no-store',
+      mime: p.endsWith('.xml')
+        ? 'application/xml'
+        : p.endsWith('.json')
+          ? 'application/json'
+          : p.endsWith('.js')
+            ? 'application/javascript'
+            : 'text/html',
+    });
+  });
+  const provider = {
+    target: { envId: policy.envId, site: policy.siteOrigin },
+    readConfiguration: async () => structuredClone(config),
+    readInventory: async () =>
+      [...files].map(([path, b]) => ({
+        path,
+        bytes: b.length,
+        etag: etag(b),
+        lastModified: times.get(path) ?? stamp(),
+      })),
+    upload: async (path, bytes) => {
+      writes.push(['put', path]);
+      files.set(path, Buffer.from(bytes));
+      times.set(path, stamp());
+      return { terminal: true };
+    },
+    uploadBatch: async (members) => {
+      await Promise.all(members.map(({ path, body }) => provider.upload(path, body)));
+      return { terminal: true, files: members.map(({ path }) => ({ path })) };
+    },
+    remove: async (path) => {
+      writes.push(['remove', path]);
+      files.delete(path);
+      times.delete(path);
+      return { terminal: true };
+    },
+  };
+  const store = memoryStore();
+  store.envId = policy.envId;
+  const coordinator = createReleaseCoordinator({
+    store,
+    policy,
+    clock: () => Date.UTC(2026, 11, 15, 1, 0, 0),
+  });
+  return {
+    root,
+    db,
+    rows,
+    retention,
+    events,
+    config,
+    files,
+    times,
+    writes,
+    http,
+    provider,
+    coordinator,
+  };
+}
+
+test('local site invocation guard refuses GitHub Actions, wrong target, article tasks and unconfirmed drills', () => {
+  const valid = {
+    LOCAL_SITE_RELEASE: '1',
+    SITE_DELIVERY_CONFIRM: 'FORMAL_SITE_ONLY',
+    TCB_ENV_ID: policy.envId,
+    CLOUDBASE_REGION: policy.region,
+    SITE_URL: policy.siteOrigin,
+    SITE_DELIVERY_MODE: 'publish',
+    SITE_PRODUCT_SOURCE: 'fresh',
+    LOCAL_SITE_SHA: LOCAL_SHA,
+    TENCENTCLOUD_SECRETID: 'id-fixture',
+    TENCENTCLOUD_SECRETKEY: 'key-fixture',
+  };
+  const checked = assertLocalSiteDeliveryInvocation(valid);
+  assert.equal(checked.workflowPath, LOCAL_SITE_WORKFLOW_PATH);
+  assert.equal(checked.event, LOCAL_SITE_EVENT);
+  assert.equal(checked.trustedRef, LOCAL_SITE_TRUSTED_REF);
+
+  assert.throws(() => assertLocalSiteDeliveryInvocation({ ...valid, GITHUB_ACTIONS: 'true' }));
+  assert.throws(() => assertLocalSiteDeliveryInvocation({ ...valid, LOCAL_SITE_RELEASE: '0' }));
+  assert.throws(() =>
+    assertLocalSiteDeliveryInvocation({ ...valid, SITE_ARTICLE_TASK_ID: 'auto' }),
+  );
+  assert.throws(() =>
+    assertLocalSiteDeliveryInvocation({ ...valid, SITE_DELIVERY_FAULT: 'after-upload' }),
+  );
+  assert.doesNotThrow(() =>
+    assertLocalSiteDeliveryInvocation({
+      ...valid,
+      SITE_DELIVERY_FAULT: 'after-upload',
+      LOCAL_SITE_DRILL_CONFIRM: 'LOCAL_FAULT_DRILL_ONLY',
+    }),
+  );
+  assert.throws(() =>
+    assertLocalSiteDeliveryInvocation({ ...valid, SITE_DELIVERY_MODE: 'restore' }),
+  );
+});
+
+test('verifyLocalTestSource rejects dirty worktree, mismatched HEAD and moved origin/test', () => {
+  const okGit = (args) => {
+    if (args[0] === 'rev-parse') return `${LOCAL_SHA}\n`;
+    if (args[0] === 'status') return '';
+    if (args[0] === 'ls-remote') return `${LOCAL_SHA}\trefs/heads/test\n`;
+    throw Error(`unexpected git ${args.join(' ')}`);
+  };
+  assert.equal(verifyLocalTestSource({ codeSha: LOCAL_SHA, git: okGit }).remoteSha, LOCAL_SHA);
+
+  assert.throws(
+    () =>
+      verifyLocalTestSource({
+        codeSha: LOCAL_SHA,
+        git: (args) =>
+          args[0] === 'status' && args.includes('--untracked-files=no')
+            ? ' M apps/site/src/pages/index.astro\n'
+            : okGit(args),
+      }),
+    /Tracked local modifications/,
+  );
+  assert.throws(
+    () =>
+      verifyLocalTestSource({
+        codeSha: LOCAL_SHA,
+        git: (args) =>
+          args[0] === 'status' && !args.includes('--untracked-files=no')
+            ? '?? apps/site/src/pages/untracked.astro\n'
+            : okGit(args),
+      }),
+    /Untracked or modified files/,
+  );
+  assert.throws(
+    () =>
+      verifyLocalTestSource({
+        codeSha: LOCAL_SHA,
+        git: (args) =>
+          args[0] === 'ls-remote' ? `${NEXT_CI_SHA}\trefs/heads/test\n` : okGit(args),
+      }),
+    /differs from release commit/,
+  );
+});
+
+test('Blog v1/v2 compatibility check fails closed on errors and isolates site-only builds to v1', async () => {
+  const v1Live = async () => ({
+    ok: false,
+    live: 1,
+    message: 'reads article content version 1; this commit writes version 2.',
+  });
+  await assert.rejects(
+    resolveBlogArticleCompatibility({
+      siteOrigin: policy.siteOrigin,
+      required: 2,
+      liveAdminVersion: 1,
+      allowSiteOnlyIsolation: false,
+      checkLiveBlog: v1Live,
+    }),
+    /version 1/,
+  );
+
+  const isolated = await resolveBlogArticleCompatibility({
+    siteOrigin: policy.siteOrigin,
+    required: 2,
+    liveAdminVersion: 1,
+    allowSiteOnlyIsolation: true,
+    checkLiveBlog: v1Live,
+  });
+  assert.equal(isolated.isolated, true);
+  assert.equal(isolated.builtAdminUiVersion, 1);
+  assert.equal(isolated.liveBlog, 1);
+  assert.equal(isolated.liveAdmin, 1);
+
+  await assert.rejects(
+    resolveBlogArticleCompatibility({
+      siteOrigin: policy.siteOrigin,
+      required: 2,
+      liveAdminVersion: 1,
+      allowSiteOnlyIsolation: true,
+      checkLiveBlog: async () => ({ ok: false, message: 'answered 503, not 200' }),
+    }),
+    /503/,
+  );
+
+  const v2Ready = await resolveBlogArticleCompatibility({
+    siteOrigin: policy.siteOrigin,
+    required: 2,
+    liveAdminVersion: 2,
+    allowSiteOnlyIsolation: true,
+    checkLiveBlog: async () => ({ ok: true, live: 2, message: 'reads version 2' }),
+  });
+  assert.equal(v2Ready.isolated, false);
+  assert.equal(v2Ready.builtAdminUiVersion, 2);
+
+  // When live admin already runs a v2 commit (e.g. ef6b23eb) whose /health predates articleContentVersion,
+  // infer version 2 from its release commit rather than accidentally downgrading /admin/ back to v1.
+  const inferredV2 = await resolveBlogArticleCompatibility({
+    siteOrigin: policy.siteOrigin,
+    required: 2,
+    liveAdminVersion: null,
+    liveAdminReleaseId: LOCAL_SHA,
+    allowSiteOnlyIsolation: true,
+    checkLiveBlog: async () => ({ ok: true, live: 2, message: 'reads version 2' }),
+    readCommitVersion: (sha) => (sha === LOCAL_SHA ? 2 : 1),
+  });
+  assert.equal(inferredV2.isolated, false);
+  assert.equal(inferredV2.builtAdminUiVersion, 2);
+
+  // When live admin runs an older v1 commit (or its commit version cannot be read), fail closed to v1.
+  const inferredV1 = await resolveBlogArticleCompatibility({
+    siteOrigin: policy.siteOrigin,
+    required: 2,
+    liveAdminVersion: null,
+    liveAdminReleaseId: OLD_SHA,
+    allowSiteOnlyIsolation: true,
+    checkLiveBlog: async () => ({ ok: true, live: 2, message: 'reads version 2' }),
+    readCommitVersion: () => null,
+  });
+  assert.equal(inferredV1.isolated, true);
+  assert.equal(inferredV1.builtAdminUiVersion, 1);
+
+  assert.throws(
+    () =>
+      assertIsolatedV1SiteBuild(
+        new Map([['_astro/articles.js', Buffer.from('const x = { includeIntent: true };')]]),
+        isolated,
+      ),
+    /leaked v2 article-intent/,
+  );
+  assert.doesNotThrow(() =>
+    assertIsolatedV1SiteBuild(
+      new Map([['_astro/articles.js', Buffer.from('const x = { operation: "list" };')]]),
+      isolated,
+    ),
+  );
+});
+
+test('local source rejects un-retained payloads, cross-forged Actions IDs and GitHub API fallback', async (t) => {
+  const { root, retention } = memoryRetention(t);
+  const localId = createLocalSiteIdentity({
+    now: Date.UTC(2026, 11, 15, 1, 2, 3),
+    nonce: 'a1b2c3d4',
+  });
+  assert.equal(
+    validateReleaseRegionalConfig({
+      envId: policy.envId,
+      targetId: normalizePolicy(policy).targetId,
+      ownerRunId: localId.runId,
+      runnerRef: localId.runnerRef,
+      codeSha: LOCAL_SHA,
+      tokenDigest: 'a'.repeat(64),
+    }),
+    'seo-release-region-local-20261215010203-a1b2c3d4-1',
+  );
+
+  const payloadDir = join(root, 'payload');
+  createSitePayload({
+    directory: payloadDir,
+    blogDelivery: 'server',
+    policy,
+    configuration: configuration(),
+    codeSha: LOCAL_SHA,
+    releaseId: localId.runId,
+    files: siteFileMap(),
+    snapshot: { siteOrigin: policy.siteOrigin, products: [] },
+    now: Date.UTC(2026, 11, 15, 1, 2, 3),
+  });
+  const expiresAt = new Date(Date.UTC(2027, 2, 15, 1, 2, 3)).toISOString();
+  const runMeta = {
+    repository: policy.repository,
+    workflowPath: localId.workflowPath,
+    event: localId.event,
+    ref: localId.ref,
+    headSha: LOCAL_SHA,
+    runId: localId.releaseToken,
+    artifact: { id: localId.releaseToken, runId: localId.releaseToken, expired: false, expiresAt },
+  };
+  // Without retainedSiteProof, a local artifact must be refused.
+  assert.throws(
+    () =>
+      siteArtifact({
+        directory: payloadDir,
+        policy,
+        run: runMeta,
+        retainedProof: null,
+        now: Date.UTC(2026, 11, 15, 1, 2, 3),
+      }),
+    /verified private archive readback/,
+  );
+
+  // Cross-forged GitHub workflowPath + local artifactId is refused by ledger validation.
+  const manifestSha = sha256(readFileSync(join(payloadDir, 'payload-manifest.json')));
+  assert.throws(
+    () =>
+      validateComposition(
+        {
+          static: {
+            releaseId: localId.runId,
+            codeSha: LOCAL_SHA,
+            contentSha256: 'b'.repeat(64),
+            artifact: {
+              repository: policy.repository,
+              workflowPath: '.github/workflows/deploy-test.yml',
+              runId: localId.releaseToken,
+              artifactId: localId.releaseToken,
+              manifestSha256: manifestSha,
+              expiresAt,
+            },
+          },
+        },
+        normalizePolicy(policy),
+        'site',
+        Date.UTC(2026, 11, 15, 1, 2, 3),
+      ),
+    /INVALID_ARTIFACT_REF/,
+  );
+
+  // Local artifact ID absent from retention never falls back to GitHub Artifacts API.
+  let githubCalled = false;
+  const ghSource = createSiteGithubSource({
+    token: 'unused',
+    retention,
+    request: async () => {
+      githubCalled = true;
+      throw Error('should not contact GitHub');
+    },
+  });
+  await assert.rejects(
+    ghSource.download(localId.releaseToken, join(root, 'missing')),
+    /Retained local site artifact is absent/,
+  );
+  assert.equal(githubCalled, false);
+});
+
+test('end-to-end drill: GitHub baseline -> local release -> fault recovery -> next native test CI continuation', async (t) => {
+  const h = await hostingHarness(t);
+  const now = Date.UTC(2026, 11, 15, 1, 0, 0);
+  const expiresAt = new Date(Date.UTC(2027, 2, 15, 1, 0, 0)).toISOString();
+
+  // 1. Seed initial live hosting + accepted GitHub baseline (site-46622677824-1).
+  const v1Files = siteFileMap({
+    'index.html': '<html><body>v1-home</body></html>',
+    '_astro/old.hash.js': 'console.log("old-chunk");',
+    'headphones/index.html': '<html><body>with-long-description</body></html>',
+    'errors/not-found.html': errorHtml,
+  });
+  for (const [p, b] of v1Files) {
+    h.files.set(p, b);
+    h.times.set(p, new Date(now).toISOString());
+  }
+  const ghDir = join(h.root, 'gh-baseline');
+  createSitePayload({
+    directory: ghDir,
+    blogDelivery: 'server',
+    policy,
+    configuration: h.config,
+    codeSha: OLD_SHA,
+    releaseId: 'site-46622677824-1',
+    files: v1Files,
+    snapshot: { siteOrigin: policy.siteOrigin, products: [] },
+    now,
+  });
+  const ghRun = {
+    repository: policy.repository,
+    workflowPath: '.github/workflows/seo-static-canary.yml',
+    event: 'workflow_dispatch',
+    ref: 'refs/heads/feat/seo-foundation',
+    headSha: OLD_SHA,
+    runId: '46622677824',
+    artifact: { id: '15474112134', runId: '46622677824', expired: false, expiresAt },
+  };
+  const ghInput = siteArtifact({ directory: ghDir, policy, run: ghRun, now });
+  await h.retention.save(ghInput);
+  ghInput.ownedPaths = ownedSitePaths(ghInput, null);
+
+  const g1 = await h.coordinator.acquire({
+    ownerRunId: 'site-46622677824-1',
+    runnerRef: 'github:vibelingan/channel:46622677824:attempt-1',
+  });
+  const adopted = await deliverStaticContent(
+    {
+      coordinator: h.coordinator,
+      provider: h.provider,
+      guard: g1,
+      runId: 'site-46622677824-1',
+      input: ghInput,
+      loadAccepted: async () => ghInput,
+      mode: 'adopt',
+      request: h.http.request,
+      postCheck: async () => {},
+    },
+    { policy, scopeKey: 'site' },
+  );
+  assert.equal(adopted.status, 'accepted', adopted.reason);
+
+  // 2. Failure-injection & recovery drill BEFORE real local release:
+  //    candidate uploads modified headphones HTML, postCheck fails -> controlled rollback restores v1.
+  const faultId = createLocalSiteIdentity({ now: now + 1000, nonce: 'deadbeef' });
+  const faultFiles = retainSiteAssets(
+    siteFileMap({
+      'index.html': '<html><body>v1-home</body></html>',
+      '_astro/bad.hash.js': 'console.log("bad-chunk");',
+      'headphones/index.html': '<html><body>broken-candidate</body></html>',
+      'errors/not-found.html': errorHtml,
+    }),
+    ghInput,
+  );
+  const faultDir = join(h.root, 'fault-candidate');
+  createSitePayload({
+    directory: faultDir,
+    blogDelivery: 'server',
+    policy,
+    configuration: h.config,
+    codeSha: LOCAL_SHA,
+    releaseId: faultId.runId,
+    files: faultFiles,
+    snapshot: { siteOrigin: policy.siteOrigin, products: [] },
+    now: now + 1000,
+  });
+  const faultManifestSha = sha256(readFileSync(join(faultDir, 'payload-manifest.json')));
+  const faultRunMeta = {
+    repository: policy.repository,
+    workflowPath: faultId.workflowPath,
+    event: faultId.event,
+    ref: faultId.ref,
+    headSha: LOCAL_SHA,
+    runId: faultId.releaseToken,
+    artifact: { id: faultId.releaseToken, runId: faultId.releaseToken, expired: false, expiresAt },
+  };
+  await h.retention.save({
+    directory: faultDir,
+    run: faultRunMeta,
+    envelope: {
+      ...JSON.parse(readFileSync(join(faultDir, 'payload-manifest.json'), 'utf8')),
+      artifact: {
+        repository: policy.repository,
+        workflowPath: faultId.workflowPath,
+        runId: faultId.releaseToken,
+        artifactId: faultId.releaseToken,
+        expiresAt,
+        manifestSha256: faultManifestSha,
+      },
+    },
+  });
+  const faultReadbackDir = join(h.root, 'fault-readback');
+  const faultReadback = await h.retention.download(faultId.releaseToken, faultReadbackDir);
+  const faultCandidate = siteArtifact({
+    directory: faultReadbackDir,
+    policy,
+    run: faultReadback,
+    retainedProof: faultReadback.retainedProof,
+    now: now + 1000,
+  });
+  faultCandidate.ownedPaths = ownedSitePaths(faultCandidate, ghInput);
+
+  const loadAccepted = async (run) => {
+    const id = run.composition.static.artifact.artifactId;
+    const dest = join(h.root, `loaded-${id}-${Math.random().toString(16).slice(2, 8)}`);
+    const src = await h.retention.download(id, dest);
+    return siteArtifact({
+      directory: dest,
+      policy,
+      run: src,
+      acceptedSeal: run.accepted.seals.static,
+      retainedProof: src.retainedProof,
+      now: now + 2000,
+    });
+  };
+
+  const gFault = await h.coordinator.acquire({
+    ownerRunId: faultId.runId,
+    runnerRef: faultId.runnerRef,
+  });
+  const faultResult = await deliverStaticContent(
+    {
+      coordinator: h.coordinator,
+      provider: h.provider,
+      guard: gFault,
+      runId: faultId.runId,
+      input: faultCandidate,
+      loadAccepted,
+      request: h.http.request,
+      postCheck: async ({ action }) => {
+        if (action === 'publish') throw Error('Injected post-upload acceptance failure');
+      },
+    },
+    { policy, scopeKey: 'site' },
+  );
+  assert.equal(faultResult.status, 'restored');
+  assert.equal(
+    h.files.get('headphones/index.html').toString(),
+    '<html><body>with-long-description</body></html>',
+  );
+
+  // 3. Real local release succeeds incrementally, retains old `_astro/` asset, and registers active builder.
+  const localId = createLocalSiteIdentity({ now: now + 3000, nonce: 'cafe1234' });
+  const v2Files = retainSiteAssets(
+    siteFileMap({
+      'index.html': '<html><body>v1-home</body></html>',
+      '_astro/new.hash.js': 'console.log("new-v1.1-chunk");',
+      'headphones/index.html': '<html><body>clean-card-no-description</body></html>',
+      'errors/not-found.html': errorHtml,
+    }),
+    ghInput,
+  );
+  assert.ok(v2Files.has('_astro/old.hash.js'), 'historical immutable asset must be retained');
+  const localDir = join(h.root, 'local-candidate');
+  createSitePayload({
+    directory: localDir,
+    blogDelivery: 'server',
+    policy,
+    configuration: h.config,
+    codeSha: LOCAL_SHA,
+    releaseId: localId.runId,
+    files: v2Files,
+    snapshot: { siteOrigin: policy.siteOrigin, products: [] },
+    now: now + 3000,
+  });
+  const localManifestSha = sha256(readFileSync(join(localDir, 'payload-manifest.json')));
+  const localRunMeta = {
+    repository: policy.repository,
+    workflowPath: localId.workflowPath,
+    event: localId.event,
+    ref: localId.ref,
+    headSha: LOCAL_SHA,
+    runId: localId.releaseToken,
+    artifact: { id: localId.releaseToken, runId: localId.releaseToken, expired: false, expiresAt },
+  };
+  await h.retention.save({
+    directory: localDir,
+    run: localRunMeta,
+    envelope: {
+      ...JSON.parse(readFileSync(join(localDir, 'payload-manifest.json'), 'utf8')),
+      artifact: {
+        repository: policy.repository,
+        workflowPath: localId.workflowPath,
+        runId: localId.releaseToken,
+        artifactId: localId.releaseToken,
+        expiresAt,
+        manifestSha256: localManifestSha,
+      },
+    },
+  });
+  const localReadbackDir = join(h.root, 'local-readback');
+  const localReadback = await h.retention.download(localId.releaseToken, localReadbackDir);
+  const localCandidate = siteArtifact({
+    directory: localReadbackDir,
+    policy,
+    run: localReadback,
+    retainedProof: localReadback.retainedProof,
+    now: now + 3000,
+  });
+  localCandidate.ownedPaths = ownedSitePaths(localCandidate, ghInput);
+
+  h.writes.length = 0;
+  const gLocal = await h.coordinator.acquire({
+    ownerRunId: localId.runId,
+    runnerRef: localId.runnerRef,
+  });
+  const localResult = await deliverStaticContent(
+    {
+      coordinator: h.coordinator,
+      provider: h.provider,
+      guard: gLocal,
+      runId: localId.runId,
+      input: localCandidate,
+      loadAccepted,
+      request: h.http.request,
+      postCheck: async () => {},
+    },
+    { policy, scopeKey: 'site' },
+  );
+  assert.equal(localResult.status, 'accepted');
+  // Delta upload: unchanged index.html was NOT re-uploaded; changed headphones + new chunk WERE uploaded.
+  const uploadedPaths = h.writes.filter(([op]) => op === 'put').map(([, p]) => p);
+  assert.ok(uploadedPaths.includes('headphones/index.html'));
+  assert.ok(uploadedPaths.includes('_astro/new.hash.js'));
+  assert.ok(!uploadedPaths.includes('index.html'));
+  assert.ok(h.files.has('_astro/old.hash.js'));
+
+  await activateCatalogRenderer({
+    db: h.db,
+    proof: { codeSha: LOCAL_SHA, manifestSha256: 'c'.repeat(64) },
+    runId: localId.runId,
+    executorSha: LOCAL_SHA,
+    executorRef: 'test',
+  });
+  assert.equal(h.rows.get('catalogSeoBuilders/active').acceptedRunId, localId.runId);
+
+  // 4. Next native `test` CI/CD (deploy-test.yml) continuation — zero GitHub artifact network calls!
+  let githubHttpCalls = 0;
+  const nativeGhSource = createSiteGithubSource({
+    token: 'unused',
+    retention: h.retention,
+    request: async () => {
+      githubHttpCalls++;
+      throw Error('Native CI must read the local baseline from CloudBase retention, not GitHub');
+    },
+  });
+  const statusAfterLocal = await h.coordinator.status({ scopeKey: 'site' });
+  assert.equal(statusAfterLocal.scope.baseline.sourceRunId, localId.runId);
+  const localBaselineRun = await h.coordinator.runStatus(
+    statusAfterLocal.scope.baseline.sourceRunId,
+  );
+  const nativeLoadAccepted = async (run) => {
+    const id = run.composition.static.artifact.artifactId;
+    const dest = join(h.root, `native-loaded-${id}-${Math.random().toString(16).slice(2, 8)}`);
+    const src = await nativeGhSource.download(id, dest, {
+      acceptedRunId: run.composition.static.artifact.runId,
+      currentRunId: '50000000000',
+    });
+    return siteArtifact({
+      directory: dest,
+      policy,
+      run: src,
+      acceptedSeal: run.accepted.seals.static,
+      retainedProof: src.retainedProof ?? null,
+      now: now + 5000,
+    });
+  };
+  const loadedByNativeCi = await nativeLoadAccepted(localBaselineRun);
+  assert.equal(githubHttpCalls, 0);
+  assert.equal(loadedByNativeCi.envelope.codeSha, LOCAL_SHA);
+
+  const v3Files = retainSiteAssets(
+    siteFileMap({
+      'index.html': '<html><body>v3-native-ci-home</body></html>',
+      '_astro/ci.hash.js': 'console.log("native-ci-chunk");',
+      'headphones/index.html': '<html><body>clean-card-no-description</body></html>',
+      'errors/not-found.html': errorHtml,
+    }),
+    loadedByNativeCi,
+  );
+  const ciDir = join(h.root, 'native-ci-candidate');
+  createSitePayload({
+    directory: ciDir,
+    blogDelivery: 'server',
+    policy,
+    configuration: h.config,
+    codeSha: NEXT_CI_SHA,
+    releaseId: 'site-50000000000-1',
+    files: v3Files,
+    snapshot: { siteOrigin: policy.siteOrigin, products: [] },
+    now: now + 5000,
+  });
+  const ciRun = {
+    repository: policy.repository,
+    workflowPath: '.github/workflows/deploy-test.yml',
+    event: 'push',
+    ref: 'refs/heads/test',
+    headSha: NEXT_CI_SHA,
+    runId: '50000000000',
+    artifact: { id: '16000000001', runId: '50000000000', expired: false, expiresAt },
+  };
+  const ciInput = siteArtifact({ directory: ciDir, policy, run: ciRun, now: now + 5000 });
+  await h.retention.save(ciInput);
+  ciInput.ownedPaths = ownedSitePaths(ciInput, loadedByNativeCi);
+
+  const gCi = await h.coordinator.acquire({
+    ownerRunId: 'site-50000000000-1',
+    runnerRef: 'github:vibelingan/channel:50000000000:attempt-1',
+  });
+  const ciResult = await deliverStaticContent(
+    {
+      coordinator: h.coordinator,
+      provider: h.provider,
+      guard: gCi,
+      runId: 'site-50000000000-1',
+      input: ciInput,
+      loadAccepted: nativeLoadAccepted,
+      request: h.http.request,
+      postCheck: async () => {},
+    },
+    { policy, scopeKey: 'site' },
+  );
+  assert.equal(ciResult.status, 'accepted');
+  assert.equal(githubHttpCalls, 0);
+  assert.equal(h.files.get('index.html').toString(), '<html><body>v3-native-ci-home</body></html>');
+  assert.ok(h.files.has('_astro/old.hash.js'));
+  assert.ok(h.files.has('_astro/new.hash.js'));
+  assert.ok(h.files.has('_astro/ci.hash.js'));
+});
+
+test('ledger rejects local artifacts outside site static scope, and known-failure local dirty runs recover cleanly under catalog tracking', async (t) => {
+  const h = await hostingHarness(t);
+  const now = Date.UTC(2026, 11, 15, 1, 0, 0);
+  const expiresAt = new Date(now + 86_400_000).toISOString();
+  const normalized = normalizePolicy(policy);
+  const localId = createLocalSiteIdentity({ now, nonce: 'cafe1234' });
+  const localPart = {
+    releaseId: localId.runId,
+    codeSha: LOCAL_SHA,
+    contentSha256: 'a'.repeat(64),
+    artifact: {
+      repository: policy.repository,
+      workflowPath: LOCAL_SITE_WORKFLOW_PATH,
+      runId: localId.releaseToken,
+      artifactId: localId.releaseToken,
+      expiresAt,
+      manifestSha256: 'b'.repeat(64),
+    },
+  };
+  assert.throws(
+    () => validateComposition({ static: localPart }, normalized, 'canary', now),
+    /INVALID_ARTIFACT_REF/,
+  );
+  assert.throws(
+    () =>
+      validateComposition(
+        {
+          static: {
+            ...localPart,
+            artifact: {
+              ...localPart.artifact,
+              workflowPath: '.github/workflows/deploy-test.yml',
+              runId: '1',
+              artifactId: '2',
+            },
+          },
+          'function:admin': localPart,
+        },
+        normalized,
+        'site',
+        now,
+      ),
+    /INVALID_ARTIFACT_REF/,
+  );
+
+  // Establish initial accepted baseline
+  const baseFiles = siteFileMap({ 'index.html': '<html><body>base</body></html>' });
+  for (const [path, body] of baseFiles) await h.provider.upload(path, body);
+  const baseDir = join(h.root, 'base');
+  createSitePayload({
+    directory: baseDir,
+    blogDelivery: 'server',
+    policy,
+    configuration: h.config,
+    codeSha: OLD_SHA,
+    releaseId: 'site-46622677824-1',
+    files: baseFiles,
+    snapshot: { siteOrigin: policy.siteOrigin, products: [] },
+    now,
+  });
+  const baseRun = {
+    repository: policy.repository,
+    workflowPath: '.github/workflows/deploy-test.yml',
+    event: 'push',
+    ref: 'refs/heads/test',
+    headSha: OLD_SHA,
+    runId: '46622677824',
+    artifact: { id: '15474112134', runId: '46622677824', expired: false, expiresAt },
+  };
+  const baseInput = siteArtifact({ directory: baseDir, policy, run: baseRun, now });
+  await h.retention.save(baseInput);
+  const g0 = await h.coordinator.acquire({
+    ownerRunId: 'site-46622677824-1',
+    runnerRef: 'github:vibelingan/channel:46622677824:attempt-1',
+  });
+  assert.equal(
+    (
+      await deliverStaticContent(
+        {
+          coordinator: h.coordinator,
+          provider: h.provider,
+          guard: g0,
+          runId: 'site-46622677824-1',
+          input: baseInput,
+          mode: 'adopt',
+          request: h.http.request,
+          postCheck: async () => {},
+        },
+        { policy, scopeKey: 'site' },
+      )
+    ).status,
+    'accepted',
+  );
+
+  const loadRetained = async (run) => {
+    const dest = join(h.root, `retained-${run.runId}-${Math.random().toString(16).slice(2)}`);
+    const saved = await h.retention.download(run.composition.static.artifact.artifactId, dest);
+    return siteArtifact({
+      directory: dest,
+      policy,
+      run: saved,
+      ...(run.accepted?.seals?.static ? { acceptedSeal: run.accepted.seals.static } : {}),
+      retainedProof: saved.retainedProof,
+      now: now + 3000,
+    });
+  };
+
+  // Faulted local delivery under catalog tracking (allowRecovery: false -> retry-current-data, dirtyRunId set)
+  const failedDir = join(h.root, 'failed-local');
+  const failedFiles = siteFileMap({ 'index.html': '<html><body>failed-local</body></html>' });
+  createSitePayload({
+    directory: failedDir,
+    blogDelivery: 'server',
+    policy,
+    configuration: h.config,
+    codeSha: LOCAL_SHA,
+    releaseId: localId.runId,
+    files: failedFiles,
+    snapshot: { siteOrigin: policy.siteOrigin, products: [] },
+    now: now + 1000,
+  });
+  const failedManifest = readFileSync(join(failedDir, 'payload-manifest.json'));
+  const failedRunMeta = {
+    repository: policy.repository,
+    workflowPath: LOCAL_SITE_WORKFLOW_PATH,
+    event: LOCAL_SITE_EVENT,
+    ref: LOCAL_SITE_TRUSTED_REF,
+    headSha: LOCAL_SHA,
+    runId: localId.releaseToken,
+    artifact: { id: localId.releaseToken, runId: localId.releaseToken, expired: false, expiresAt },
+  };
+  await h.retention.save({
+    envelope: {
+      ...JSON.parse(failedManifest.toString('utf8')),
+      artifact: {
+        repository: policy.repository,
+        workflowPath: LOCAL_SITE_WORKFLOW_PATH,
+        runId: localId.releaseToken,
+        artifactId: localId.releaseToken,
+        expiresAt,
+        manifestSha256: sha256(failedManifest),
+      },
+    },
+    run: failedRunMeta,
+    directory: failedDir,
+  });
+  const failedReadbackDir = join(h.root, 'failed-local-rb');
+  const failedSaved = await h.retention.download(localId.releaseToken, failedReadbackDir);
+  const failedInput = siteArtifact({
+    directory: failedReadbackDir,
+    policy,
+    run: failedSaved,
+    retainedProof: failedSaved.retainedProof,
+    now: now + 1000,
+  });
+  const g1 = await h.coordinator.acquire({
+    ownerRunId: localId.runId,
+    runnerRef: localId.runnerRef,
+  });
+  const faultRes = await deliverStaticContent(
+    {
+      coordinator: h.coordinator,
+      provider: h.provider,
+      guard: g1,
+      runId: localId.runId,
+      input: failedInput,
+      loadAccepted: loadRetained,
+      allowRecovery: async () => false,
+      request: h.http.request,
+      postCheck: async () => {
+        throw Error('Simulated postCheck failure under catalog tracking');
+      },
+    },
+    { policy, scopeKey: 'site' },
+  );
+  assert.equal(faultRes.status, 'retry-current-data');
+  assert.equal((await h.coordinator.status({ scopeKey: 'site' })).target.dirtyRunId, localId.runId);
+
+  // Native CI recoverStoppedCatalogDelivery recognizes the known-failure local run instead of deadlocking
+  const g2 = await h.coordinator.acquire({
+    ownerRunId: 'site-50000000001-1',
+    runnerRef: 'github:vibelingan/channel:50000000001:attempt-1',
+  });
+  const stoppedCheck = await recoverStoppedCatalogDelivery({
+    coordinator: h.coordinator,
+    regional: {},
+    github: { api: async () => assert.fail('must not call GitHub API for known failure') },
+    policy,
+    readSteps: async () => [],
+    readReceipt: async () => null,
+    loadCandidate: async () => assert.fail('must not load stopped batch candidate'),
+    loadEvidence: async () => assert.fail('must not load stopped batch evidence'),
+    verifyQuiescence: async () => assert.fail('must not verify quiescence'),
+    readControl: async () => ({
+      _id: 'supplychainsai-com',
+      schemaVersion: 1,
+      siteOrigin: policy.siteOrigin,
+      state: 'idle',
+      owner: null,
+      until: null,
+      writes: 0,
+      products: [],
+      discovery: false,
+      updatedAt: new Date(now + 2000).toISOString(),
+    }),
+    readTasks: async () => [],
+    now: () => now + 2000,
+  });
+  assert.equal(stoppedCheck.status, 'not-required-known-failure');
+  assert.equal(stoppedCheck.stoppedRunId, localId.runId);
+
+  // Reconcile the dirty local run with a fresh candidate
+  const reconcileDir = join(h.root, 'reconcile-ci');
+  const reconcileFiles = siteFileMap({ 'index.html': '<html><body>reconciled-ok</body></html>' });
+  createSitePayload({
+    directory: reconcileDir,
+    blogDelivery: 'server',
+    policy,
+    configuration: h.config,
+    codeSha: NEXT_CI_SHA,
+    releaseId: 'site-50000000001-1',
+    files: reconcileFiles,
+    snapshot: { siteOrigin: policy.siteOrigin, products: [] },
+    now: now + 3000,
+  });
+  const reconcileRunMeta = {
+    repository: policy.repository,
+    workflowPath: '.github/workflows/deploy-test.yml',
+    event: 'push',
+    ref: 'refs/heads/test',
+    headSha: NEXT_CI_SHA,
+    runId: '50000000001',
+    artifact: { id: '16000000002', runId: '50000000001', expired: false, expiresAt },
+  };
+  const reconcileInput = siteArtifact({
+    directory: reconcileDir,
+    policy,
+    run: reconcileRunMeta,
+    now: now + 3000,
+  });
+  const dirtyRun = await h.coordinator.runStatus(localId.runId);
+  const loadedFailed = await loadRetained(dirtyRun);
+  const reconcileRes = await deliverStaticContent(
+    {
+      coordinator: h.coordinator,
+      provider: h.provider,
+      guard: g2,
+      runId: 'site-50000000001-1',
+      mode: 'reconcile',
+      failedCandidates: [{ run: dirtyRun, input: loadedFailed }],
+      input: reconcileInput,
+      loadAccepted: loadRetained,
+      allowRecovery: async () => false,
+      request: h.http.request,
+      postCheck: async () => {},
+    },
+    { policy, scopeKey: 'site' },
+  );
+  assert.equal(reconcileRes.status, 'accepted');
+  assert.equal((await h.coordinator.status({ scopeKey: 'site' })).target.dirtyRunId, null);
+  assert.equal(h.files.get('index.html').toString(), '<html><body>reconciled-ok</body></html>');
+});

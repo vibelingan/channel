@@ -269,3 +269,19 @@ test('an empty queue does not read registration or claim a notification', async 
     false,
   );
 });
+
+test('a local accepted site release registered on test is eligible for clock wakeups', async (t) => {
+  const f = fixture(t);
+  const localRunId = 'site-local-20261215010000-deadbeef-1';
+  const pointer = { ...f.scope.baseline, sourceRunId: localRunId };
+  f.put(tables.scopes, scopeId, { ...f.scope, active: pointer, baseline: pointer });
+  f.put('catalogSeoBuilders', 'active', {
+    ...f.active,
+    executorRef: 'test',
+    acceptedRunId: localRunId,
+  });
+  assert.equal((await f.run()).status, 'sent');
+  assert.equal(f.notifications.length, 1);
+  assert.equal(f.notifications[0][1].ref, 'test');
+  assert.equal(f.notifications[0][1].inputs.renderer_sha, f.active.codeSha);
+});
