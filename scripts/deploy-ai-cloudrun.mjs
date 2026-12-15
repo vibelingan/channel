@@ -24,6 +24,7 @@ import { fileURLToPath } from 'node:url';
 import {
   GITHUB_SECRETS,
   STAGING_EXCLUDES,
+  approvedChatModelEndpoint,
   assertServiceMutationAllowed,
   bffReady,
   cloudRunDeployArgs,
@@ -532,6 +533,7 @@ async function main() {
   const baseDefs = buildCloudRunServiceDefs(ctx);
   if (planOnly) {
     const services = baseDefs.map(({ name, publicAccess, envVariables }) => ({
+      modelEndpointApproved: approvedChatModelEndpoint({ name, envVariables }),
       name,
       publicAccess,
       backend,

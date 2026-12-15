@@ -5,7 +5,10 @@ export class SessionWrites {
   readonly #tails = new Map<string, { last: Promise<void>; depth: number }>();
   #total = 0;
 
-  constructor(private readonly perSession = 16, private readonly total = 256) {
+  constructor(
+    private readonly perSession = 16,
+    private readonly total = 256,
+  ) {
     if (![perSession, total].every((n) => Number.isSafeInteger(n) && n > 0)) {
       throw new Error('invalid_queue_limit');
     }
@@ -21,7 +24,10 @@ export class SessionWrites {
     this.#total++;
     lane.depth++;
     const result = lane.last.then(operation);
-    lane.last = result.then(() => undefined, () => undefined);
+    lane.last = result.then(
+      () => undefined,
+      () => undefined,
+    );
     try {
       return await result;
     } finally {

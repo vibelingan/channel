@@ -1,6 +1,6 @@
-import { AiStore } from './store.ts';
 import { type WaitForDatabaseOptions, waitForDatabase } from './resilience.ts';
 import { SessionWrites } from './session-writes.ts';
+import { AiStore } from './store.ts';
 
 // Public business methods only. Neither a SQL pool nor a transaction client
 // belongs in a server or worker handler, including when PostgreSQL is selected.
@@ -34,8 +34,32 @@ export const STORE_METHODS = [
   'transitionControl',
   'verifyCredential',
 ] as const satisfies readonly (keyof AiStore)[];
+export interface QuestionAdmission {
+  sourceKey: string;
+  limits: {
+    perConversationPerMinute: number;
+    perConversationPerDay: number;
+    perIpPerDay: number;
+    refusalsBeforeCooldown: number;
+    cooldownSeconds: number;
+    idleRepliesBeforeSlowdown?: number;
+    idleQuestionsPerWindow?: number;
+    idleWindowSeconds?: number;
+  };
+}
+export type LimitedResult =
+  | Awaited<ReturnType<AiStore['appendVisitorMessage']>>
+  | { wait: { rule: string; seconds: number } };
+
 export type AiStorePort = Omit<Pick<AiStore, (typeof STORE_METHODS)[number]>, 'claimRun'> & {
-  claimRun(runId: string, lease?: { id: string; claimEpoch: number }): ReturnType<AiStore['claimRun']>;
+  appendVisitorMessageLimited?(
+    input: Parameters<AiStore['appendVisitorMessage']>[0],
+    admission: QuestionAdmission,
+  ): Promise<LimitedResult>;
+  claimRun(
+    runId: string,
+    lease?: { id: string; claimEpoch: number },
+  ): ReturnType<AiStore['claimRun']>;
 };
 
 export interface DocumentBinding {
@@ -98,8 +122,12 @@ export function selectAiStore(
   if (!create) throw new Error('docstore_driver_not_installed');
   const environment = env.AI_DOCSTORE_ENV;
   const namespace = env.AI_DOCSTORE_NAMESPACE;
-  if (!environment || !/^[a-z0-9][a-z0-9-]{1,63}$/.test(environment) ||
-      !namespace || !/^[a-z][a-z0-9_]{1,31}$/.test(namespace)) {
+  if (
+    !environment ||
+    !/^[a-z0-9][a-z0-9-]{1,63}$/.test(environment) ||
+    !namespace ||
+    !/^[a-z][a-z0-9_]{1,31}$/.test(namespace)
+  ) {
     throw new Error('invalid_docstore_binding');
   }
   // Only the required identity is injected. No secret, DSN or module name can
@@ -111,8 +139,11 @@ export function selectAiStore(
     if (error instanceof Error && error.message === 'docstore_driver_not_installed') throw error;
     throw new Error('docstore_init_failed');
   }
-  if (!driver || typeof driver.verifyBinding !== 'function' ||
-      STORE_METHODS.some((method) => typeof driver[method] !== 'function')) {
+  if (
+    !driver ||
+    typeof driver.verifyBinding !== 'function' ||
+    STORE_METHODS.some((method) => typeof driver[method] !== 'function')
+  ) {
     throw new Error('docstore_driver_incomplete');
   }
   const queue = new SessionWrites();
@@ -126,6 +157,9 @@ export function selectAiStore(
   const store: AiStorePort = {
     addRunUsage: driver.addRunUsage.bind(driver),
     appendVisitorMessage: driver.appendVisitorMessage.bind(driver),
+    ...(driver.appendVisitorMessageLimited
+      ? { appendVisitorMessageLimited: driver.appendVisitorMessageLimited.bind(driver) }
+      : {}),
     cancelChatTurn: driver.cancelChatTurn.bind(driver),
     claimNextOutbox: driver.claimNextOutbox.bind(driver),
     claimRun: driver.claimRun.bind(driver),
@@ -162,8 +196,12 @@ export function selectAiStore(
     async ready(options = {}) {
       try {
         const verified = await bounded((signal) => driver.verifyBinding(signal), options.signal);
-        if (verified.environment !== environment || verified.namespace !== namespace ||
-            verified.writeRead !== true) throw new Error('mismatched_docstore');
+        if (
+          verified.environment !== environment ||
+          verified.namespace !== namespace ||
+          verified.writeRead !== true
+        )
+          throw new Error('mismatched_docstore');
         await bounded(health, options.signal);
       } catch {
         // Do not leak provider errors, endpoints or credentials into service logs.
