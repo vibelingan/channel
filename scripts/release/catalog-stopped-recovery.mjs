@@ -7,6 +7,7 @@ import {
   assertHostingBatchMembers,
   hostingBatchBeforeHash,
   hostingBatchHash,
+  hostingRemovalHash,
   mapHostingBounded,
 } from './hosting-batches.mjs';
 import { verifyStoppedHostingObject } from './hosting-readback.mjs';
@@ -120,10 +121,13 @@ export async function recoverStoppedCatalogDelivery({
       if (identity(await coordinator.runStatus(stoppedRunId)) !== immutable) fail(changed);
     };
     const proof = run.reconciliation;
-    if (
-      proof?.cloud?.kind !== 'stopped-site-html-batch' &&
-      proof?.cloud?.kind !== 'stopped-local-site-html-batch'
-    ) {
+    const localStoppedKinds = [
+      'stopped-local-site-html-batch',
+      'stopped-local-site-asset-batch',
+      'stopped-local-site-removal-batch',
+    ];
+    const isLocalStopped = localStoppedKinds.includes(proof?.cloud?.kind ?? '');
+    if (proof?.cloud?.kind !== 'stopped-site-html-batch' && !isLocalStopped) {
       stage = 'known-failure-check';
       await assertKnownFailureIdle({
         readControl,
@@ -135,7 +139,6 @@ export async function recoverStoppedCatalogDelivery({
       await check();
       return { ...empty(), status: 'not-required-known-failure', stoppedRunId };
     }
-    const isLocalStopped = proof.cloud.kind === 'stopped-local-site-html-batch';
     const match = isLocalStopped
       ? LOCAL_SITE_RUN_ID_RE.exec(stoppedRunId)
       : /^site-([1-9][0-9]*)-([1-9][0-9]*)$/.exec(stoppedRunId);
@@ -185,7 +188,7 @@ export async function recoverStoppedCatalogDelivery({
       fail();
     }
     stage = 'step';
-    const step = selectStep(await readSteps(stoppedRunId), run, targetId);
+    const step = selectStep(await readSteps(stoppedRunId), run, targetId, isLocalStopped);
     stage = 'candidate';
     const input = await loadCandidate(run);
     assertJournaledSiteCandidate({ run, input, policy, dirtyRunId: stoppedRunId });
@@ -204,14 +207,55 @@ export async function recoverStoppedCatalogDelivery({
     )
       fail();
     const entries = new Map(verified.staticManifest.entries.map((entry) => [entry.path, entry]));
-    const products = step.members.map((member) => {
-      const entry = entries.get(member.path);
-      const product = /^products\/p-([A-Za-z0-9_-]{1,200})\/index\.html$/.exec(member.path);
-      if (!product || !entry || entry.bytes !== member.bytes || entry.sha256 !== member.sha256)
-        fail();
-      return product[1];
-    });
+    const productHtmlRe = /^products\/p-([A-Za-z0-9_-]{1,200})\/index\.html$/;
+    const isCatalogRelevant = (path) =>
+      path.endsWith('.html') ||
+      /(?:^|\/)sitemap.*\.xml$/.test(path) ||
+      path === 'seo-manifest.json' ||
+      path === 'products/manifest.json' ||
+      path === 'catalog-pages/manifest.json';
+    const isRemovalStep = Boolean(isLocalStopped && step.removals && !step.members);
+    if (!isRemovalStep) {
+      for (const member of step.members) {
+        const entry = entries.get(member.path);
+        if (!entry || entry.bytes !== member.bytes || entry.sha256 !== member.sha256) fail();
+      }
+    }
+    const stepPaths = isRemovalStep
+      ? step.removals.map((r) => r.path)
+      : step.members.map((m) => m.path);
+    const relevantPaths = stepPaths.filter(isCatalogRelevant);
+    if (isLocalStopped && !relevantPaths.length) {
+      // Non-catalog asset batches (e.g. pure _astro/*.js) never acquire a catalog delivery ticket.
+      stage = 'known-failure-check';
+      await assertKnownFailureIdle({
+        readControl,
+        readTasks,
+        siteOrigin: policy.siteOrigin,
+        stoppedRunId,
+        now,
+      });
+      await check();
+      return { ...empty(), status: 'not-required-known-failure', stoppedRunId };
+    }
+    const products = isLocalStopped
+      ? [
+          ...new Set(
+            relevantPaths.flatMap((path) => {
+              const m = productHtmlRe.exec(path);
+              return m ? [m[1]] : [];
+            }),
+          ),
+        ]
+      : step.members.map((member) => {
+          const product = productHtmlRe.exec(member.path);
+          if (!product) fail();
+          return product[1];
+        });
     if (new Set(products).size !== products.length) fail();
+    const discovery = isLocalStopped
+      ? relevantPaths.some((path) => !productHtmlRe.test(path))
+      : false;
     const compatibility = readJson(input.directory, input.envelope.compatibilityRef.path);
     const originalWrites = assertCatalogAcceptanceProof(compatibility.catalog, {
       siteOrigin: policy.siteOrigin,
@@ -253,6 +297,7 @@ export async function recoverStoppedCatalogDelivery({
       evidence,
       run,
       products,
+      discovery,
       originalWrites,
       policy,
       readReceipt,
@@ -260,27 +305,36 @@ export async function recoverStoppedCatalogDelivery({
     });
     stage = 'quiescence';
     await quiet(verifyQuiescence, context, now);
-    stage = 'http';
-    const observed = await mapHostingBounded(step.members, 4, (entry) =>
-      verifyStoppedHostingObject({
-        target: { envId: policy.envId, site: policy.siteOrigin },
-        entry,
-        request,
-      }),
-    );
+    let observed = null;
     if (
-      hostingBatchHash(
-        step.members.map((member, index) => ({
-          path: member.path,
-          bytes: observed[index].bytes,
-          sha256: observed[index].sha256,
-        })),
-      ) !== proof.cloud.observedHash
-    )
-      fail(changed);
+      !isLocalStopped ||
+      (!isRemovalStep && step.members.every((m) => productHtmlRe.test(m.path)))
+    ) {
+      stage = 'http';
+      observed = await mapHostingBounded(step.members, 4, (entry) =>
+        verifyStoppedHostingObject({
+          target: { envId: policy.envId, site: policy.siteOrigin },
+          entry,
+          request,
+        }),
+      );
+      if (
+        hostingBatchHash(
+          step.members.map((member, index) => ({
+            path: member.path,
+            bytes: observed[index].bytes,
+            sha256: observed[index].sha256,
+          })),
+        ) !== proof.cloud.observedHash
+      )
+        fail(changed);
+    }
     await quiet(verifyQuiescence, context, now);
     await check();
-    if (identity(selectStep(await readSteps(stoppedRunId), run, targetId)) !== identity(step))
+    if (
+      identity(selectStep(await readSteps(stoppedRunId), run, targetId, isLocalStopped)) !==
+      identity(step)
+    )
       fail(changed);
     let cursor = { state: 'leased', cursor: null };
     let releasedTasks = 0;
@@ -291,11 +345,15 @@ export async function recoverStoppedCatalogDelivery({
       beginRequestId: pair.beginRequestId,
       endRequestId: pair.endRequestId,
       originalWrites,
-      observedMembers: step.members.map((member, index) => ({
-        path: member.path,
-        bytes: observed[index].bytes,
-        sha256: observed[index].sha256,
-      })),
+      ...(observed
+        ? {
+            observedMembers: step.members.map((member, index) => ({
+              path: member.path,
+              bytes: observed[index].bytes,
+              sha256: observed[index].sha256,
+            })),
+          }
+        : {}),
     };
     for (let round = 0; round < 50000; round++) {
       stage = 'clear';
@@ -407,7 +465,7 @@ function assertNewOwner(status, initial, targetId, stoppedRunId, now) {
   )
     fail(changed);
 }
-function selectStep(rows, run, targetId) {
+function selectStep(rows, run, targetId, allowLocalVariants = false) {
   if (
     !Array.isArray(rows) ||
     !rows.length ||
@@ -420,6 +478,26 @@ function selectStep(rows, run, targetId) {
   );
   if (matches.length !== 1) fail();
   const step = matches[0];
+  const isRemoval = Boolean(allowLocalVariants && step.removals && !step.members);
+  if (isRemoval) {
+    const hash = hostingRemovalHash(step.removals.map((r) => r.path));
+    if (
+      step._id !== identity({ targetId, runId: run.runId, stepId: step.stepId }) ||
+      step.component !== 'static' ||
+      step.fence !== (run.writeFence ?? run.fence) ||
+      step.sequence !== run.verifiedSteps ||
+      !isHash(step.intentHash) ||
+      step.planSha256 !== run.plan.planSha256 ||
+      step.afterHash !== hash ||
+      step.beforeHash !== hostingBatchBeforeHash(step.removals) ||
+      step.subject !== `remove-batch:${hash}` ||
+      step.verifySubject !== `remove-batch:${hash}` ||
+      !isHash(run.reconciliation.cloud.observedHash) ||
+      identity(step.resolution) !== identity(run.reconciliation)
+    )
+      fail();
+    return step;
+  }
   assertHostingBatchMembers(step.members);
   const hash = hostingBatchHash(step.members);
   if (
@@ -460,6 +538,7 @@ async function lookupPair({
   evidence,
   run,
   products,
+  discovery = false,
   originalWrites,
   policy,
   readReceipt,
@@ -527,7 +606,7 @@ async function lookupPair({
       hash('delivery.begin', call.requestId, {
         expectedWrites: originalWrites,
         products: ticket.products,
-        discovery: false,
+        discovery,
       })
     )
       continue;

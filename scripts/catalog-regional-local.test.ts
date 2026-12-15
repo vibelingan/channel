@@ -560,3 +560,230 @@ test('catalog regional recovery clears a stopped local upload with begin-only re
   assert.equal(controlAfter?.state, 'idle');
   assert.equal(controlAfter?.owner, null);
 });
+
+test('catalog regional recovery clears a stopped local discovery removal batch (discovery: true, endRequestId: null)', async () => {
+  const targetId = normalizePolicy(policy).targetId;
+  const now = Date.UTC(2026, 11, 15, 3, 0, 0);
+  const expiresAt = new Date(Date.UTC(2027, 2, 15, 1, 0, 0)).toISOString();
+  const stoppedLocal = createLocalSiteIdentity({ now: now - 30 * 60_000, nonce: 'face5678' });
+  const retryRunId = 'site-50000000100-1';
+  const retryRunnerRef = 'github:vibelingan/channel:50000000100:attempt-1';
+  const token = 'c'.repeat(64);
+  const tokenDigest = sha(token);
+
+  const removedPath = 'obsolete-category/index.html';
+  const beforeHash = '5'.repeat(64);
+  const removals = [{ path: removedPath, beforeHash }];
+  const batchBeforeHash = identity(removals);
+  const batchAfterHash = identity([removedPath]);
+  const observedHash = identity([{ path: removedPath, sha256: 'absent' }]);
+  const planSha256 = '6'.repeat(64);
+  const operationId = 'op-local-rm-1';
+  const stepId = 'step-rm-001';
+  const beginRequestId = 'req-begin-local-rm-1';
+  const ticketOwner = `${stoppedLocal.runId}:ticket-rm-1`;
+  const controlUntil = new Date(now - 60_000).toISOString();
+  const ticket = { owner: ticketOwner, fence: 1901, products: [] };
+
+  const rows = new Map<string, Record<string, unknown>>();
+  const key = (col: string, id: string) => `${col}/${id}`;
+  const runDocId = (runId: string) => identity({ targetId, runId });
+  const stepDocId = (runId: string, sid: string) => identity({ targetId, runId, stepId: sid });
+
+  const localArtifact = {
+    repository: policy.repository,
+    workflowPath: stoppedLocal.workflowPath,
+    runId: stoppedLocal.releaseToken,
+    artifactId: stoppedLocal.releaseToken,
+    manifestSha256: '7'.repeat(64),
+    expiresAt,
+  };
+  const reconciliation = {
+    runnerRef: stoppedLocal.runnerRef,
+    checkedAt: now - 10_000,
+    job: {
+      status: 'completed',
+      evidenceRef: `local:${stoppedLocal.stamp}-${stoppedLocal.nonce}:attempt-1:operator-confirmed-stopped:source-${LOCAL_SHA}`,
+    },
+    cloud: {
+      status: 'quiescent',
+      kind: 'stopped-local-site-removal-batch',
+      operationId,
+      observedHash,
+      evidenceRef: `candidate:${stoppedLocal.releaseToken}:removal-batch:${observedHash}:three-cache-modes:absent:seo-catalog-region-${stoppedLocal.releaseToken}-1`,
+    },
+  };
+  const stepBase = {
+    schemaVersion: 1,
+    targetId,
+    runId: stoppedLocal.runId,
+    stepId,
+    operationId,
+    component: 'static',
+    kind: 'write',
+    beforeHash: batchBeforeHash,
+    afterHash: batchAfterHash,
+    subject: `remove-batch:${batchAfterHash}`,
+    verifySubject: `remove-batch:${batchAfterHash}`,
+    executionId: 'exec-rm-1',
+    planSha256,
+    sequence: 0,
+    fence: 247,
+    removals,
+  };
+  const intentHash = identity(stepBase);
+
+  rows.set(key('siteReleaseTargets', targetId), {
+    _id: targetId,
+    schemaVersion: 1,
+    targetId,
+    target: { envId: policy.envId, siteOrigin: policy.siteOrigin },
+    currentRunId: null,
+    dirtyRunId: stoppedLocal.runId,
+    unresolvedOperation: null,
+    lease: {
+      ownerRunId: retryRunId,
+      runnerRef: retryRunnerRef,
+      fence: 248,
+      acquiredVersion: 16440,
+      expiresAt: now + 120_000,
+    },
+  });
+  rows.set(key('siteReleaseScopes', `${targetId}-site`), {
+    _id: `${targetId}-site`,
+    schemaVersion: 1,
+    targetId,
+    scopeKey: 'site',
+    scope: { kind: 'site' },
+    version: 114,
+    active: { activationId: 'act-prev', sourceRunId: 'site-46622677824-1' },
+    baseline: { activationId: 'act-prev', sourceRunId: 'site-46622677824-1' },
+  });
+  rows.set(key('siteReleaseRuns', runDocId(stoppedLocal.runId)), {
+    _id: runDocId(stoppedLocal.runId),
+    schemaVersion: 1,
+    targetId,
+    runId: stoppedLocal.runId,
+    ownerRunId: stoppedLocal.runId,
+    scopeKey: 'site',
+    state: 'FAILED',
+    kind: 'publish',
+    accepted: null,
+    fence: 247,
+    acquiredVersion: 16431,
+    baseScopeVersion: 114,
+    verifiedSteps: 0,
+    verifiedWrites: 0,
+    deliveredComponents: ['static'],
+    plan: { planSha256, stepCount: 2 },
+    composition: { static: { codeSha: LOCAL_SHA, artifact: localArtifact } },
+    reconciliation,
+  });
+  rows.set(key('siteReleaseSteps', stepDocId(stoppedLocal.runId, stepId)), {
+    _id: stepDocId(stoppedLocal.runId, stepId),
+    ...stepBase,
+    intentHash,
+    state: 'reconciled',
+    resolution: reconciliation,
+  });
+
+  const beginRequest = {
+    schemaVersion: 1,
+    token,
+    runId: stoppedLocal.runId,
+    targetId,
+    siteOrigin: policy.siteOrigin,
+    executorCodeSha: LOCAL_SHA,
+    requestId: beginRequestId,
+    guard: { targetId, ownerRunId: stoppedLocal.runId, fence: 247, acquiredVersion: 16431 },
+    action: 'delivery.begin',
+    input: { expectedWrites: 1, products: [], discovery: true },
+  };
+  const beginReceiptId = catalogRegionalReceiptId(stoppedLocal.runId, beginRequestId);
+  rows.set(key('catalogSeoBuilders', beginReceiptId), {
+    _id: beginReceiptId,
+    schemaVersion: 1,
+    purpose: 'catalog-seo-regional-receipt',
+    runId: stoppedLocal.runId,
+    requestId: beginRequestId,
+    action: 'delivery.begin',
+    inputHash: catalogRegionalRequestHash(beginRequest),
+    result: { ticket, expectedHeads: [] },
+    completedAt: new Date(now - 20 * 60_000).toISOString(),
+  });
+  rows.set(key('catalogSeoControl', catalogSeoControlId(policy.siteOrigin)), {
+    _id: catalogSeoControlId(policy.siteOrigin),
+    schemaVersion: 1,
+    siteOrigin: policy.siteOrigin,
+    state: 'writing',
+    owner: ticketOwner,
+    until: controlUntil,
+    writes: 1,
+    fence: 1901,
+    products: [],
+    families: ['headphones', 'ai-gadgets', 'toys', 'misc'],
+    discovery: true,
+    updatedAt: new Date(now - 20 * 60_000).toISOString(),
+  });
+
+  const store = {
+    get: async (col: string, id: string) => structuredClone(rows.get(key(col, id)) ?? null),
+    list: async () => [],
+    set: async (col: string, doc: Record<string, unknown>) => {
+      rows.set(key(col, String(doc._id)), structuredClone(doc));
+    },
+    transaction: async <T>(fn: (tx: unknown) => Promise<T>) => fn(store),
+  };
+  const handler = createCatalogRegionalHandler(
+    {
+      envId: policy.envId,
+      runId: retryRunId,
+      targetId,
+      siteOrigin: policy.siteOrigin,
+      codeSha: NEXT_SHA,
+      tokenDigest,
+      runnerRef: retryRunnerRef,
+    },
+    { createStore: () => store as never, createDelivery: () => ({}) as never, now: () => now },
+  );
+
+  let cursorState: 'leased' | 'writing' | 'needs-readback' | 'control' = 'leased';
+  let seq = 0;
+  for (;;) {
+    const res = await handler({
+      schemaVersion: 1,
+      token,
+      runId: retryRunId,
+      targetId,
+      siteOrigin: policy.siteOrigin,
+      executorCodeSha: NEXT_SHA,
+      requestId: `req-rm-recover-${++seq}`,
+      guard: { targetId, ownerRunId: retryRunId, fence: 248, acquiredVersion: 16440 },
+      action: 'recovery.clear',
+      input: {
+        stoppedRunId: stoppedLocal.runId,
+        stepId,
+        beginRequestId,
+        endRequestId: null,
+        originalWrites: 1,
+        state: cursorState,
+        cursor: null,
+      },
+    });
+    assert.equal(res.ok, true, JSON.stringify(res));
+    const result = res.result as {
+      done: boolean;
+      controlReleased: boolean;
+      next: { state: typeof cursorState } | null;
+    };
+    if (result.done) {
+      assert.equal(result.controlReleased, true);
+      break;
+    }
+    assert.ok(result.next);
+    cursorState = result.next.state;
+  }
+  const controlAfter = rows.get(key('catalogSeoControl', catalogSeoControlId(policy.siteOrigin)));
+  assert.equal(controlAfter?.state, 'idle');
+  assert.equal(controlAfter?.discovery, false);
+});

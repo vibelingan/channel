@@ -151,6 +151,44 @@ export function assertRendererArticleCompatibility({ rendererRoot, rendererSha, 
   }
 }
 
+/** Verifies an accepted restoration artifact's admin JS bundles match the live admin protocol. */
+export function assertRestoredArtifactArticleCompatibility({ artifact, compat }) {
+  if (!compat || !artifact?.directory || !Array.isArray(artifact.staticManifest?.entries)) return;
+  const liveAdmin = compat.liveAdmin ?? 1;
+  let hasAdminArticleBundle = false;
+  let hasV2Marker = false;
+  for (const entry of artifact.staticManifest.entries) {
+    if (!/^_astro\/.*\.m?js$/.test(entry.path)) continue;
+    const filePath = join(artifact.directory, entry.objectPath ?? entry.path);
+    if (!existsSync(filePath)) continue;
+    const text = readFileSync(filePath, 'utf8');
+    if (
+      text.includes('article-versions') ||
+      text.includes('articleRelease') ||
+      text.includes('saveDraft') ||
+      text.includes('includeIntent') ||
+      text.includes('Choose a category before saving') ||
+      text.includes('/api/admin')
+    ) {
+      hasAdminArticleBundle = true;
+    }
+    if (text.includes('includeIntent') || text.includes('Choose a category before saving')) {
+      hasV2Marker = true;
+    }
+  }
+  const releaseId = artifact.envelope?.releaseId ?? 'unknown';
+  if (liveAdmin >= 2 && hasAdminArticleBundle && !hasV2Marker) {
+    throw new Error(
+      `Restored accepted artifact ${releaseId} was built for article content version 1 and is incompatible with live admin version ${liveAdmin}; restore a version-${liveAdmin}+ build instead.`,
+    );
+  }
+  if (liveAdmin === 1 && hasV2Marker) {
+    throw new Error(
+      `Restored accepted artifact ${releaseId} was built for article content version 2 and is incompatible with live admin version 1.`,
+    );
+  }
+}
+
 /** Verifies an isolated v1 site build does not emit v2 category-request markers in static bundles. */
 export function assertIsolatedV1SiteBuild(files, compat) {
   if (!compat?.isolated || compat.builtAdminUiVersion !== 1) return;

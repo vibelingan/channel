@@ -15,6 +15,7 @@ import { memoryStore } from './release-state-fixtures.mjs';
 import {
   assertIsolatedV1SiteBuild,
   assertRendererArticleCompatibility,
+  assertRestoredArtifactArticleCompatibility,
   resolveBlogArticleCompatibility,
 } from './release/blog-article-compat.mjs';
 import { activateCatalogRenderer } from './release/catalog-activation.mjs';
@@ -444,6 +445,41 @@ test('Blog v1/v2 compatibility check fails closed on errors and isolates site-on
         rendererSha: OLD_SHA,
         compat: isolated,
       }),
+    );
+
+    // Restored accepted artifacts must also match live admin article protocol.
+    const artV1 = join(rendererRoot, 'artifact-v1');
+    const artV2 = join(rendererRoot, 'artifact-v2');
+    mkdirSync(join(artV1, '_astro'), { recursive: true });
+    mkdirSync(join(artV2, '_astro'), { recursive: true });
+    writeFileSync(
+      join(artV1, '_astro/ArticlesPage.abc.js'),
+      'export const saveDraft = "/api/admin";',
+    );
+    writeFileSync(
+      join(artV2, '_astro/ArticlesPage.def.js'),
+      'export const saveDraft = { url: "/api/admin", includeIntent: true };',
+    );
+    const v1Artifact = {
+      directory: artV1,
+      envelope: { releaseId: 'site-local-20261215010000-aaaaaaaa-1' },
+      staticManifest: { entries: [{ path: '_astro/ArticlesPage.abc.js' }] },
+    };
+    const v2Artifact = {
+      directory: artV2,
+      envelope: { releaseId: 'site-local-20261215020000-bbbbbbbb-1' },
+      staticManifest: { entries: [{ path: '_astro/ArticlesPage.def.js' }] },
+    };
+    assert.throws(
+      () => assertRestoredArtifactArticleCompatibility({ artifact: v1Artifact, compat: v2Ready }),
+      /built for article content version 1.*incompatible with live admin version 2/,
+    );
+    assert.throws(
+      () => assertRestoredArtifactArticleCompatibility({ artifact: v2Artifact, compat: isolated }),
+      /built for article content version 2.*incompatible with live admin version 1/,
+    );
+    assert.doesNotThrow(() =>
+      assertRestoredArtifactArticleCompatibility({ artifact: v2Artifact, compat: v2Ready }),
     );
   } finally {
     rmSync(rendererRoot, { recursive: true, force: true });

@@ -880,6 +880,7 @@ function assertRecoveryControl(
   originalWrites: number,
   now: number,
   allowWritingControl = false,
+  expectedDiscovery = false,
 ) {
   if (control.writes < originalWrites) throw new RegionalError('REGIONAL_RECOVERY_SOURCE_CHANGED');
   if (control.state === 'idle' && control.fence === ticket.fence + 1) return;
@@ -889,7 +890,7 @@ function assertRecoveryControl(
     !validState ||
     control.owner !== ticket.owner ||
     control.fence !== ticket.fence ||
-    control.discovery ||
+    control.discovery !== expectedDiscovery ||
     !isDeepStrictEqual(control.products, ticket.products) ||
     !isDeepStrictEqual(control.families, ['headphones', 'ai-gadgets', 'toys', 'misc']) ||
     !control.until ||
@@ -983,6 +984,28 @@ async function assertFailedRecoverySource(
     runId: run.runId,
     stepId: input.stepId,
   });
+  const productHtmlRe = /^products\/p-([A-Za-z0-9_-]{1,200})\/index\.html$/;
+  const isCatalogRelevantPath = (path: string) =>
+    path.endsWith('.html') ||
+    /(?:^|\/)sitemap.*\.xml$/.test(path) ||
+    path === 'seo-manifest.json' ||
+    path === 'products/manifest.json' ||
+    path === 'catalog-pages/manifest.json';
+  const memberPathSchema = ghMatch ? z.string().regex(productHtmlRe) : z.string().min(1).max(1000);
+  const memberItemSchema = z
+    .object({
+      path: memberPathSchema,
+      bytes: counter.max(128 * 1024 * 1024),
+      sha256: hash,
+      beforeHash: z.union([hash, z.literal('absent')]),
+    })
+    .passthrough();
+  const removalItemSchema = z
+    .object({
+      path: z.string().min(1).max(1000),
+      beforeHash: z.union([hash, z.literal('absent')]),
+    })
+    .passthrough();
   const parsedStep = z
     .object({
       _id: z.literal(stepKey),
@@ -1001,19 +1024,8 @@ async function assertFailedRecoverySource(
       planSha256: z.literal(run.plan.planSha256),
       sequence: z.literal(run.verifiedSteps),
       fence: z.literal(run.fence),
-      members: z
-        .array(
-          z
-            .object({
-              path: z.string().regex(/^products\/p-([A-Za-z0-9_-]{1,200})\/index\.html$/),
-              bytes: counter.max(128 * 1024 * 1024),
-              sha256: hash,
-              beforeHash: z.union([hash, z.literal('absent')]),
-            })
-            .passthrough(),
-        )
-        .min(1)
-        .max(12),
+      members: z.array(memberItemSchema).min(1).max(12).optional(),
+      removals: z.array(removalItemSchema).min(1).max(12).optional(),
       intentHash: hash,
       state: z.literal('reconciled'),
       resolution: z.record(z.unknown()),
@@ -1022,6 +1034,17 @@ async function assertFailedRecoverySource(
     .safeParse(await store.get('siteReleaseSteps', stepKey));
   if (!parsedStep.success) return reject();
   const step = parsedStep.data;
+  const isRemovalStep = Boolean(localMatch && step.removals && !step.members);
+  const isUploadStep = Boolean(step.members && !step.removals);
+  if (
+    (!isUploadStep && !isRemovalStep) ||
+    (ghMatch && !isUploadStep) ||
+    run.verifiedWrites !== run.verifiedSteps ||
+    step.sequence >= run.plan.stepCount - 1 ||
+    !isDeepStrictEqual(step.resolution, run.reconciliation)
+  )
+    return reject();
+  const batchKey = isRemovalStep ? 'removals' : 'members';
   const intentKeys = [
     'schemaVersion',
     'targetId',
@@ -1038,30 +1061,59 @@ async function assertFailedRecoverySource(
     'planSha256',
     'sequence',
     'fence',
-    'members',
+    batchKey,
   ];
   if (
-    Object.hasOwn(step, 'removals') ||
-    run.verifiedWrites !== run.verifiedSteps ||
-    step.sequence >= run.plan.stepCount - 1 ||
     step.intentHash !==
-      ledgerIdentity(Object.fromEntries(intentKeys.map((key) => [key, Reflect.get(step, key)]))) ||
-    step.beforeHash !==
-      ledgerIdentity(step.members.map(({ path, beforeHash }) => ({ path, beforeHash }))) ||
-    step.afterHash !==
-      ledgerIdentity(step.members.map(({ path, bytes, sha256 }) => ({ path, bytes, sha256 }))) ||
-    step.subject !== `upload-batch:${step.afterHash}` ||
-    step.verifySubject !== `read-batch:${step.afterHash}` ||
-    new Set(step.members.map((member) => member.path)).size !== step.members.length ||
-    !isDeepStrictEqual(step.resolution, run.reconciliation)
+    ledgerIdentity(Object.fromEntries(intentKeys.map((key) => [key, Reflect.get(step, key)])))
   )
-    reject();
+    return reject();
+  if (isUploadStep && step.members) {
+    if (
+      step.beforeHash !==
+        ledgerIdentity(step.members.map(({ path, beforeHash }) => ({ path, beforeHash }))) ||
+      step.afterHash !==
+        ledgerIdentity(step.members.map(({ path, bytes, sha256 }) => ({ path, bytes, sha256 }))) ||
+      step.subject !== `upload-batch:${step.afterHash}` ||
+      step.verifySubject !== `read-batch:${step.afterHash}` ||
+      new Set(step.members.map((member) => member.path)).size !== step.members.length
+    )
+      return reject();
+  } else if (isRemovalStep && step.removals) {
+    if (
+      step.beforeHash !==
+        ledgerIdentity(step.removals.map(({ path, beforeHash }) => ({ path, beforeHash }))) ||
+      step.afterHash !== ledgerIdentity(step.removals.map(({ path }) => path)) ||
+      step.subject !== `remove-batch:${step.afterHash}` ||
+      step.verifySubject !== `remove-batch:${step.afterHash}` ||
+      new Set(step.removals.map((removal) => removal.path)).size !== step.removals.length
+    )
+      return reject();
+  } else {
+    return reject();
+  }
+  const stepPaths = isRemovalStep
+    ? (step.removals ?? []).map((r) => r.path)
+    : (step.members ?? []).map((m) => m.path);
+  const relevantPaths = stepPaths.filter(isCatalogRelevantPath);
+  if (!relevantPaths.length) return reject();
+  const products = [
+    ...new Set(
+      relevantPaths.flatMap((path) => {
+        const m = productHtmlRe.exec(path);
+        return m ? [m[1]] : [];
+      }),
+    ),
+  ];
+  const discovery = relevantPaths.some((path) => !productHtmlRe.test(path));
+
   let observedHash = step.afterHash;
   if (input.observedMembers) {
     if (
+      !step.members ||
       input.observedMembers.length !== step.members.length ||
       input.observedMembers.some((member, index) => {
-        const expected = step.members[index];
+        const expected = step.members?.[index];
         return (
           !expected ||
           member.path !== expected.path ||
@@ -1079,7 +1131,22 @@ async function assertFailedRecoverySource(
   const expectedRunnerRef = ghMatch
     ? `github:vibelingan/channel:${ghMatch[1]}:attempt-${ghMatch[2]}`
     : `local:vibelingan/channel:${localStamp}-${localNonce}:attempt-${localAttempt}`;
-  const expectedCloudKind = ghMatch ? 'stopped-site-html-batch' : 'stopped-local-site-html-batch';
+  const isLocalHtmlBatch =
+    Boolean(localMatch) &&
+    isUploadStep &&
+    (step.members ?? []).every((m) => m.path.endsWith('.html'));
+  const expectedCloudKind = ghMatch
+    ? 'stopped-site-html-batch'
+    : isRemovalStep
+      ? 'stopped-local-site-removal-batch'
+      : isLocalHtmlBatch
+        ? 'stopped-local-site-html-batch'
+        : 'stopped-local-site-asset-batch';
+  const expectedEvidenceKind = isRemovalStep
+    ? 'removal-batch'
+    : isLocalHtmlBatch || Boolean(ghMatch)
+      ? 'batch'
+      : 'asset-batch';
   const expectedJobEvidenceRe = ghMatch
     ? new RegExp(
         `^github:${ghMatch[1]}:attempt-${ghMatch[2]}:job-[1-9][0-9]*:(success|failure|cancelled|timed_out):source-${run.composition.static.codeSha}$`,
@@ -1087,9 +1154,6 @@ async function assertFailedRecoverySource(
     : new RegExp(
         `^local:${localStamp}-${localNonce}:attempt-${localAttempt}:operator-confirmed-stopped:source-${run.composition.static.codeSha}$`,
       );
-  const expectedCloudEvidenceRef = ghMatch
-    ? `candidate:${run.composition.static.artifact.artifactId}:batch:${observedHash}:three-cache-modes:absent:seo-catalog-region-${ghMatch[1]}-${ghMatch[2]}`
-    : `candidate:${run.composition.static.artifact.artifactId}:batch:${observedHash}:three-cache-modes:absent:seo-catalog-region-local-${localStamp}-${localNonce}-${localAttempt}`;
   const proof = z
     .object({
       runnerRef: z.literal(expectedRunnerRef),
@@ -1102,15 +1166,19 @@ async function assertFailedRecoverySource(
           status: z.literal('quiescent'),
           kind: z.literal(expectedCloudKind),
           operationId: z.literal(step.operationId),
-          observedHash: z.literal(observedHash),
+          observedHash: ghMatch || input.observedMembers ? z.literal(observedHash) : hash,
           evidenceRef: z.string().min(1),
         })
         .passthrough(),
     })
     .passthrough()
     .safeParse(run.reconciliation);
+  if (!proof.success) return reject();
+  const reconciledHash = proof.data.cloud.observedHash;
+  const expectedCloudEvidenceRef = ghMatch
+    ? `candidate:${run.composition.static.artifact.artifactId}:batch:${reconciledHash}:three-cache-modes:absent:seo-catalog-region-${ghMatch[1]}-${ghMatch[2]}`
+    : `candidate:${run.composition.static.artifact.artifactId}:${expectedEvidenceKind}:${reconciledHash}:three-cache-modes:absent:seo-catalog-region-local-${localStamp}-${localNonce}-${localAttempt}`;
   if (
-    !proof.success ||
     proof.data.checkedAt > now() ||
     !expectedJobEvidenceRe.test(proof.data.job.evidenceRef) ||
     proof.data.cloud.evidenceRef !== expectedCloudEvidenceRef
@@ -1137,9 +1205,6 @@ async function assertFailedRecoverySource(
     .safeParse(beginRow.result);
   if (!parsedBegin.success) return reject();
   const ticket = parsedBegin.data.ticket;
-  const products = step.members.map((member) =>
-    member.path.slice('products/p-'.length, -'/index.html'.length),
-  );
   if (
     !ticket.owner.startsWith(`${run.runId}:`) ||
     ticket.owner.length <= run.runId.length + 1 ||
@@ -1167,7 +1232,7 @@ async function assertFailedRecoverySource(
     ...oldBase,
     requestId: input.beginRequestId,
     action: 'delivery.begin',
-    input: { expectedWrites: input.originalWrites, products: ticket.products, discovery: false },
+    input: { expectedWrites: input.originalWrites, products: ticket.products, discovery },
   };
   readReceipt(beginRow, run.runId, input.beginRequestId, catalogRegionalRequestHash(begin));
   if (endRow && input.endRequestId) {
@@ -1190,7 +1255,7 @@ async function assertFailedRecoverySource(
       reject();
   }
   await assertCurrentLease(store, request, config, now());
-  return { ticket, allowWritingControl: allowBeginOnlyLocal };
+  return { ticket, allowWritingControl: allowBeginOnlyLocal, expectedDiscovery: discovery };
 }
 async function assertRecoveryReceiptCurrent(
   store: Pick<CatalogSeoStore, 'get'>,
@@ -1216,6 +1281,7 @@ async function assertRecoveryReceiptCurrent(
     original.input.originalWrites,
     now(),
     source.allowWritingControl,
+    source.expectedDiscovery,
   );
   await assertCurrentLease(store, request, config, now());
 }
@@ -1254,6 +1320,7 @@ async function clearRegistrationStep(
         request.input.originalWrites,
         now(),
         recovery.allowWritingControl,
+        recovery.expectedDiscovery,
       );
       return control;
     }

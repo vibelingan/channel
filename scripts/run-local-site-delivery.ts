@@ -28,6 +28,7 @@ import { createReleaseRegionalClient } from './release-regional-client.mjs';
 import {
   assertIsolatedV1SiteBuild,
   assertRendererArticleCompatibility,
+  assertRestoredArtifactArticleCompatibility,
   resolveBlogArticleCompatibility,
 } from './release/blog-article-compat.mjs';
 import { createCanaryProvider } from './release/canary-provider.mjs';
@@ -515,6 +516,9 @@ try {
     if (!/^[A-Za-z0-9:_-]{1,200}$/.test(sourceRunId))
       throw Error('Exact accepted site run required');
     const target = await loadAccepted(await coordinator.runStatus(sourceRunId));
+    if (blogArticleCompat) {
+      assertRestoredArtifactArticleCompatibility({ artifact: target, compat: blogArticleCompat });
+    }
     if (!blogServer) assertSameAcceptedBlog(target, baseline);
     target.ownedPaths = ownedSitePaths(target, baseline);
     const result = await deliverStaticContent(
