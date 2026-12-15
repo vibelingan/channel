@@ -1,4 +1,5 @@
 import {
+  CHAT_WINDOW_END_COMMENT,
   type ChatTurnV2,
   isChatEventV2,
   isChatTurnV2,
@@ -43,6 +44,7 @@ export function createHttpAssistantAdapter(
       submissions: [...submissions].slice(-4).map(([key, s]) => ({ key, body: s.body })),
     });
   }
+  let streamGeneration = 0;
   let current:
     | { request: TurnRequest; emit: (e: TurnEvent) => void; turn: ChatTurnV2; cursor: number }
     | undefined;
@@ -186,6 +188,7 @@ export function createHttpAssistantAdapter(
       throw new AssistantTransportError('The reply could not be read. Please retry.');
     let last = cursor;
     for await (const data of frames(response.body)) {
+      if (data === null) return last;
       const event: unknown = JSON.parse(data);
       if (
         !isChatEventV2(event) ||
@@ -263,6 +266,7 @@ export function createHttpAssistantAdapter(
   }
   return {
     async run(request, cursor, emit, signal) {
+      const generation = ++streamGeneration;
       const turn = await state(request, signal, {
         message: request.message,
         ...(request.catalogAction ? { catalogAction: request.catalogAction } : {}),
@@ -272,10 +276,22 @@ export function createHttpAssistantAdapter(
         throw new AssistantTransportError(
           'Another answer is being processed. Please retry shortly.',
         );
+      if (generation !== streamGeneration || signal.aborted) return;
       current = { request, emit, turn, cursor };
-      await read(turn, request, cursor, emit, signal);
+      const next = await read(turn, request, cursor, emit, signal);
+      // Only a planned boundary permits one more GET. Plain EOF, a terminal
+      // event or an error uses the existing UI. Never POST the question again.
+      if (
+        next !== undefined &&
+        generation === streamGeneration &&
+        !signal.aborted &&
+        !turn.cancelRequested
+      ) {
+        await read(turn, request, next, emit, signal);
+      }
     },
     async stop(request, signal) {
+      streamGeneration++;
       const turn = await state(request, signal, {
         message: request.message,
         ...(request.catalogAction ? { catalogAction: request.catalogAction } : {}),
@@ -317,6 +333,7 @@ export function createHttpAssistantAdapter(
       return 'unknown';
     },
     async restore(signal) {
+      streamGeneration++;
       const record = persistence?.load();
       if (!record) return null;
       credentials = Promise.resolve({
@@ -385,6 +402,7 @@ export function createHttpAssistantAdapter(
       };
     },
     forget() {
+      streamGeneration++;
       credentials = undefined;
       current = undefined;
       submissions.clear();
@@ -463,6 +481,7 @@ async function* frames(body: ReadableStream<Uint8Array>) {
       while (end >= 0) {
         const frame = buffer.slice(0, end);
         buffer = buffer.slice(end + 2);
+        if (frame === CHAT_WINDOW_END_COMMENT) yield null;
         const data = frame
           .split('\n')
           .filter((line) => line.startsWith('data:'))

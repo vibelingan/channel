@@ -106,6 +106,11 @@ export function provenanceEnv(ctx) {
   throw new Error(`AI_ENGINE_PROVENANCE_KIND must be "oci" or "git", got: ${JSON.stringify(kind)}`);
 }
 
+// The operator may enable this one profile only after confirming the actual
+// processing and log locations. CloudRun's region alone does not prove either.
+export const GLM_PROFILE = 'glm-5.3-cn-verified';
+export const GLM_ENDPOINT = 'https://codingplan-staging.alayanew.com:26443/v1';
+
 /**
  * What the worker needs to reach its knowledge and its model, by engine.
  *
@@ -119,6 +124,13 @@ export function provenanceEnv(ctx) {
  */
 export function engineEnv(ctx) {
   const engine = ctx.engineId;
+  const profile = ctx.optionalEnv('AI_DOCSTORE_MODEL_PROFILE');
+  if (
+    profile &&
+    (profile !== GLM_PROFILE || engine !== 'vibekb' || ctx.storeBackend !== 'docstore')
+  ) {
+    throw new Error('Invalid AI_DOCSTORE_MODEL_PROFILE for the selected engine and storage');
+  }
   if (engine === 'anythingllm') {
     return {
       KB_BASE_URL: ctx.requireEnv('KB_BASE_URL'),
@@ -133,11 +145,21 @@ export function engineEnv(ctx) {
     };
   }
   if (engine === 'vibekb') {
+    const model = profile
+      ? {
+          AI_DOCSTORE_MODEL_PROFILE: profile,
+          AI_MODEL_BASE_URL: GLM_ENDPOINT,
+          AI_MODEL_ID: 'glm-5.3',
+          AI_MODEL_API_KEY: ctx.requireEnv('AI_DOCSTORE_GLM_API_KEY'),
+        }
+      : {
+          AI_MODEL_BASE_URL: ctx.requireEnv('AI_MODEL_BASE_URL'),
+          AI_MODEL_ID: ctx.requireEnv('AI_MODEL_ID'),
+          AI_MODEL_API_KEY: ctx.requireEnv('AI_MODEL_API_KEY'),
+          AI_MODEL_THINKING_MODE: ctx.optionalEnv('AI_MODEL_THINKING_MODE'),
+        };
     return {
-      AI_MODEL_BASE_URL: ctx.requireEnv('AI_MODEL_BASE_URL'),
-      AI_MODEL_ID: ctx.requireEnv('AI_MODEL_ID'),
-      AI_MODEL_API_KEY: ctx.requireEnv('AI_MODEL_API_KEY'),
-      AI_MODEL_THINKING_MODE: ctx.optionalEnv('AI_MODEL_THINKING_MODE'),
+      ...model,
       VIBEKB_MCP_URL: ctx.requireEnv('VIBEKB_MCP_URL'),
       // A read-only key the knowledge base binds to one public workspace. Which
       // documents are public is decided there, so nothing here lists them.
@@ -229,6 +251,11 @@ function databaseVpc(vpc) {
 export function buildCloudRunServiceDefs(ctx) {
   const vpc = databaseVpc(ctx.vpc);
   const storage = storeEnv(ctx);
+  // Keep the worker's default (one loop) unless the release explicitly opts in.
+  const concurrency = ctx.optionalEnv('AI_WORKER_CONCURRENCY');
+  if (concurrency !== undefined && !/^[1-8]$/.test(concurrency)) {
+    throw new Error('AI_WORKER_CONCURRENCY must be an integer from 1 to 8');
+  }
 
   return [
     {
@@ -298,6 +325,7 @@ export function buildCloudRunServiceDefs(ctx) {
         AI_ENGINE_VERSION: ctx.requireEnv('AI_ENGINE_VERSION'),
         ...provenanceEnv(ctx),
         AI_PROFILE_ID: ctx.requireEnv('AI_PROFILE_ID'),
+        AI_WORKER_CONCURRENCY: concurrency,
         AI_WORKER_LEASE_SECONDS: ctx.requireEnv('AI_WORKER_LEASE_SECONDS'),
         AI_MAX_STREAM_DURATION_MS: ctx.requireEnv('AI_MAX_STREAM_DURATION_MS'),
         AI_MAX_OUTPUT_TOKENS: ctx.requireEnv('AI_MAX_OUTPUT_TOKENS'),

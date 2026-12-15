@@ -7,7 +7,7 @@ import { isIP } from 'node:net';
  * out.
  */
 import { isAbsolute } from 'node:path';
-import { SECRET_ENV_KEYS } from './cloudrun-service-manifest.mjs';
+import { GLM_ENDPOINT, GLM_PROFILE, SECRET_ENV_KEYS } from './cloudrun-service-manifest.mjs';
 import { knowledgeEvidenceRefusals } from './probe-anythingllm.mjs';
 
 /**
@@ -31,6 +31,7 @@ export const EVIDENCE_MAX_AGE_AT_DEPLOY_MS = 60 * 60 * 1000;
 export const GITHUB_SECRETS = new Set([
   ...SECRET_ENV_KEYS,
   'AI_DOCSTORE_APIKEY',
+  'AI_DOCSTORE_GLM_API_KEY',
   'TENCENTCLOUD_SECRETID',
   'TENCENTCLOUD_SECRETKEY',
 ]);
@@ -75,6 +76,15 @@ export function approvedChatModelEndpoint(def) {
   if (def.name !== 'ai-worker' || def.envVariables?.AI_STORE_BACKEND !== 'docstore')
     return undefined;
   const url = def.envVariables.AI_MODEL_BASE_URL;
+  if (def.envVariables.AI_DOCSTORE_MODEL_PROFILE !== undefined) {
+    return (
+      def.envVariables.AI_DOCSTORE_MODEL_PROFILE === GLM_PROFILE &&
+      def.envVariables.AI_ENGINE_ID === 'vibekb' &&
+      def.envVariables.AI_MODEL_ID === 'glm-5.3' &&
+      url === GLM_ENDPOINT &&
+      !Object.hasOwn(def.envVariables, 'AI_MODEL_THINKING_MODE')
+    );
+  }
   return (
     def.envVariables.AI_ENGINE_ID === 'vibekb' &&
     typeof url === 'string' &&
@@ -90,7 +100,7 @@ export function assertServiceMutationAllowed(def) {
   }
   if (approvedChatModelEndpoint(def) === false)
     throw new Error(
-      'Document chat needs a verified Guangzhou TokenHub endpoint and regional credential',
+      'Document chat requires a reviewed GLM profile or verified Guangzhou TokenHub endpoint and matching credential',
     );
 }
 

@@ -70,6 +70,8 @@ jobs:
       AI_ENGINE_CONFIG_DIGEST: ${{ vars.AI_ENGINE_CONFIG_DIGEST }}
       AI_ENGINE_IMAGE_DIGEST: ${{ vars.AI_ENGINE_IMAGE_DIGEST }}
       AI_PROFILE_ID: ${{ vars.AI_PROFILE_ID }}
+      AI_WORKER_CONCURRENCY: ${{ vars.AI_WORKER_CONCURRENCY }}
+      AI_DOCSTORE_MODEL_PROFILE: ${{ vars.AI_DOCSTORE_MODEL_PROFILE }}
       AI_WORKER_LEASE_SECONDS: ${{ vars.AI_WORKER_LEASE_SECONDS }}
       AI_MAX_STREAM_DURATION_MS: ${{ vars.AI_MAX_STREAM_DURATION_MS }}
       AI_MAX_OUTPUT_TOKENS: ${{ vars.AI_MAX_OUTPUT_TOKENS }}
@@ -116,6 +118,7 @@ jobs:
           AI_DOCSTORE_APIKEY: ${{ secrets.AI_DOCSTORE_APIKEY != '' && 'configured' || '' }}
           AI_IP_HASH_SECRET: ${{ secrets.AI_IP_HASH_SECRET != '' && 'configured' || '' }}
           AI_MODEL_API_KEY: ${{ secrets.AI_MODEL_API_KEY != '' && 'configured' || '' }}
+          AI_DOCSTORE_GLM_API_KEY: ${{ secrets.AI_DOCSTORE_GLM_API_KEY != '' && 'configured' || '' }}
           VIBEKB_PUBLIC_API_KEY: ${{ secrets.VIBEKB_PUBLIC_API_KEY != '' && 'configured' || '' }}
           AI_INQUIRY_TOKEN: ${{ secrets.AI_INQUIRY_TOKEN != '' && 'configured' || '' }}
           SALES_CAM_SECRET_ID: ${{ secrets.SALES_CAM_SECRET_ID != '' && 'configured' || '' }}
@@ -239,6 +242,8 @@ jobs:
       AI_ENGINE_CONFIG_DIGEST: ${{ vars.AI_ENGINE_CONFIG_DIGEST }}
       AI_ENGINE_IMAGE_DIGEST: ${{ vars.AI_ENGINE_IMAGE_DIGEST }}
       AI_PROFILE_ID: ${{ vars.AI_PROFILE_ID }}
+      AI_WORKER_CONCURRENCY: ${{ vars.AI_WORKER_CONCURRENCY }}
+      AI_DOCSTORE_MODEL_PROFILE: ${{ vars.AI_DOCSTORE_MODEL_PROFILE }}
       AI_WORKER_LEASE_SECONDS: ${{ vars.AI_WORKER_LEASE_SECONDS }}
       AI_MAX_STREAM_DURATION_MS: ${{ vars.AI_MAX_STREAM_DURATION_MS }}
       AI_MAX_OUTPUT_TOKENS: ${{ vars.AI_MAX_OUTPUT_TOKENS }}
@@ -335,7 +340,8 @@ jobs:
           AI_DOCSTORE_APIKEY: ${{ steps.storage.outputs.backend == 'docstore' && secrets.AI_DOCSTORE_APIKEY || '' }}
           KB_API_KEY: ${{ secrets.KB_API_KEY }}
           AI_IP_HASH_SECRET: ${{ secrets.AI_IP_HASH_SECRET }}
-          AI_MODEL_API_KEY: ${{ secrets.AI_MODEL_API_KEY }}
+          AI_MODEL_API_KEY: ${{ vars.AI_DOCSTORE_MODEL_PROFILE == '' && secrets.AI_MODEL_API_KEY || '' }}
+          AI_DOCSTORE_GLM_API_KEY: ${{ steps.storage.outputs.backend == 'docstore' && vars.AI_DOCSTORE_MODEL_PROFILE == 'glm-5.3-cn-verified' && secrets.AI_DOCSTORE_GLM_API_KEY || '' }}
           VIBEKB_PUBLIC_API_KEY: ${{ secrets.VIBEKB_PUBLIC_API_KEY }}
           AI_INQUIRY_TOKEN: ${{ secrets.AI_INQUIRY_TOKEN }}
           SALES_CAM_SECRET_ID: ${{ secrets.SALES_CAM_SECRET_ID }}

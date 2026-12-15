@@ -368,6 +368,8 @@ test('real BFF v2 + worker through separate stores, idle, 100 simultaneous admis
     assert.equal((await send(key, 'Other')).status, 409);
     assert.equal((await send(randomUUID())).status, 409);
     assert.equal((await call(`${route}turns/${key}`, users[1].json().credential)).status, 401);
+    const waiting = await call(`${route}events?turn=${key}`, credential);
+    assert.ok(waiting.text.endsWith(': channel-v2-window-end\n\n'));
     const text = 'We provide USB-C headsets.';
     const engine = new FakeEngine({
       script: [text],
@@ -389,6 +391,7 @@ test('real BFF v2 + worker through separate stores, idle, 100 simultaneous admis
     const stream = await call(`${route}events?turn=${key}`, credential);
     assert.equal(stream.status, 200);
     assert.ok(stream.text.includes(text));
+    assert.ok(!stream.text.includes(': channel-v2-window-end'));
     assert.ok(!stream.text.includes('catalogCursor'));
     const turn = (await send(randomUUID())).json();
     const cancel = () =>

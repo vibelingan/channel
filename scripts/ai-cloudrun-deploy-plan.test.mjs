@@ -10,6 +10,7 @@
  */
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
@@ -549,4 +550,56 @@ test('a healthy old database cannot satisfy document-store readiness', () => {
   assert.ok(!bffReady(ready('read committed'), 'docstore'));
   assert.ok(!bffReady(ready('snapshot'), 'postgres'));
   assert.ok(!bffReady({ status: 'ready' }, 'docstore'));
+});
+
+test('concurrency is an optional per-worker limit, checked before CloudRun upload', () => {
+  for (const env of [settings, docSettings]) {
+    const plan = (value) =>
+      buildCloudRunServiceDefs(deployContextFromEnv(env({ AI_WORKER_CONCURRENCY: value })));
+    for (const value of [undefined, '', '1', '4', '8']) {
+      const [api, jobs] = plan(value);
+      assert.ok(!('AI_WORKER_CONCURRENCY' in api.envVariables));
+      const args = cloudRunDeployArgs({ ...jobs, vpc: bff.vpc }, '/isolated');
+      assert.equal(
+        JSON.parse(args.serverConfig.EnvParams).AI_WORKER_CONCURRENCY,
+        value || undefined,
+      );
+    }
+    for (const value of ['0', '9', '-1', '4.5', '1e0', 'bad']) {
+      assert.throws(() => plan(value), /AI_WORKER_CONCURRENCY/);
+    }
+  }
+});
+
+test('reviewed GLM uses its own key and cannot inherit incompatible options or change routing', () => {
+  const dedicated = randomUUID();
+  const selected = {
+    AI_DOCSTORE_MODEL_PROFILE: 'glm-5.3-cn-verified',
+    AI_DOCSTORE_GLM_API_KEY: dedicated,
+    AI_MODEL_THINKING_MODE: 'disabled',
+  };
+  const build = (extra) =>
+    buildCloudRunServiceDefs(deployContextFromEnv(docSettings({ ...selected, ...extra })));
+  const [api, worker] = build({});
+  assert.ok(!JSON.stringify(api).includes(dedicated));
+  assert.ok(!JSON.stringify(worker).includes('fixture-model-key'));
+  assert.equal(worker.envVariables.AI_MODEL_API_KEY, dedicated);
+  assert.equal(worker.envVariables.AI_MODEL_ID, 'glm-5.3');
+  assert.ok(!('AI_MODEL_THINKING_MODE' in worker.envVariables));
+  assert.throws(() => build({ AI_DOCSTORE_MODEL_PROFILE: 'glm' }), /PROFILE/);
+  assert.throws(() => build({ AI_ENGINE_ID: 'anythingllm' }), /PROFILE/);
+  assert.throws(() => build({ AI_DOCSTORE_GLM_API_KEY: '' }), /GitHub secret/);
+  const args = (extra) =>
+    cloudRunDeployArgs(
+      { ...worker, vpc: bff.vpc, envVariables: { ...worker.envVariables, ...extra } },
+      '/isolated',
+    );
+  assert.doesNotThrow(() => args({}));
+  for (const fields of [
+    { AI_MODEL_ID: 'other' },
+    { AI_MODEL_THINKING_MODE: 'disabled' },
+    { AI_MODEL_BASE_URL: 'https://tokenhub.tencentmaas.com/v1' },
+    { AI_DOCSTORE_MODEL_PROFILE: undefined },
+  ])
+    assert.throws(() => args(fields), /reviewed GLM/);
 });
