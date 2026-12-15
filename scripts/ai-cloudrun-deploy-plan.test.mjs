@@ -9,10 +9,13 @@
  * pinned here instead.
  */
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
 import {
   STAGING_EXCLUDES,
+  bffReady,
   cloudRunDeployArgs,
   cloudRunNetworkApiArgs,
   cloudRunNetworkUpdateArgs,
@@ -376,4 +379,155 @@ test("the worker's start-up state is the last thing it logged", () => {
 test('tool output is read past any banner the tool prints first', () => {
   assert.deepEqual(parseToolOutput('npx: installed 1\n{"success":true}'), { success: true });
   assert.throws(() => parseToolOutput('no json at all'), /No JSON/);
+});
+
+function docSettings(overrides = {}) {
+  const env = settings({
+    AI_STORE_BACKEND: 'docstore',
+    AI_DOCSTORE_ENV: 'env-fixture',
+    AI_DOCSTORE_NAMESPACE: 'chat_fixture',
+    AI_CHAT_START_MODE: 'serve',
+    AI_ENGINE_ID: 'vibekb',
+    AI_MODEL_BASE_URL: 'https://model.example',
+    AI_MODEL_ID: 'fixture',
+    AI_MODEL_API_KEY: 'fixture-model-key',
+    VIBEKB_MCP_URL: 'https://kb.example',
+    VIBEKB_PUBLIC_API_KEY: 'fixture-kb-read',
+    AI_PUBLIC_CATALOG_ORIGIN: 'https://catalog.example',
+    CLOUDBASE_APIKEY: 'fixture-ambient-management-key',
+    ...overrides,
+  });
+  Reflect.deleteProperty(env, 'DATABASE_URL');
+  return env;
+}
+
+test('document services use one binding without reading SQL or inheriting the operator key', () => {
+  const env = docSettings();
+  for (const key of ['DATABASE_URL', 'CLOUDBASE_APIKEY']) {
+    Object.defineProperty(env, key, {
+      get() {
+        throw new Error('Read a prohibited deploy setting');
+      },
+    });
+  }
+  for (const def of buildCloudRunServiceDefs(deployContextFromEnv(env))) {
+    const { envVariables: runtime } = def;
+    assert.equal(runtime.AI_STORE_BACKEND, 'docstore');
+    assert.equal(runtime.AI_DOCSTORE_ENV, runtime.TCB_ENV);
+    assert.equal(runtime.AI_DOCSTORE_NAMESPACE, 'chat_fixture');
+    assert.equal(runtime.AI_CHAT_START_MODE, 'serve');
+    assert.equal(def.publicAccess, def.name === 'ai-bff');
+    assert.ok(!('DATABASE_URL' in runtime));
+    assert.ok(!('CLOUDBASE_APIKEY' in runtime));
+    const args = cloudRunDeployArgs({ ...def, vpc: bff.vpc }, '/isolated/bundle');
+    assert.deepEqual(JSON.parse(args.serverConfig.EnvParams), runtime);
+  }
+  const explicit = docSettings({ AI_DOCSTORE_APIKEY: 'fixture-runtime-only' });
+  for (const { envVariables: runtime } of buildCloudRunServiceDefs(
+    deployContextFromEnv(explicit),
+  )) {
+    assert.equal(runtime.CLOUDBASE_APIKEY, explicit.AI_DOCSTORE_APIKEY);
+    assert.ok(!('AI_DOCSTORE_APIKEY' in runtime));
+  }
+});
+
+test('document deployments reject conflicting bindings, typos, and missing mode before deployment', () => {
+  for (const [key, value] of [
+    ['AI_STORE_BACKEND', 'doc-store'],
+    ['AI_STORE_BACKEND', 'postgres'],
+    ['AI_DOCSTORE_ENV', 'other-env'],
+    ['AI_DOCSTORE_ENV', undefined],
+    ['AI_DOCSTORE_NAMESPACE', 'chat.bad'],
+    ['AI_DOCSTORE_NAMESPACE', ''],
+    ['AI_CHAT_START_MODE', ''],
+    ['AI_CHAT_START_MODE', 'enabled'],
+  ]) {
+    assert.throws(
+      () => buildCloudRunServiceDefs(deployContextFromEnv(docSettings({ [key]: value }))),
+      /AI_(STORE_BACKEND|DOCSTORE|CHAT_START_MODE)/,
+    );
+  }
+  const partial = docSettings();
+  Reflect.deleteProperty(partial, 'AI_STORE_BACKEND');
+  assert.throws(() => deployContextFromEnv(partial), /AI_STORE_BACKEND/);
+  for (const def of [bff, worker]) {
+    assert.equal(def.envVariables.AI_STORE_BACKEND, 'postgres');
+    assert.ok(def.envVariables.DATABASE_URL);
+    assert.equal(def.envVariables.AI_DOCSTORE_ENV, undefined);
+  }
+});
+
+test('candidate definitions are private and cannot generate service changes', () => {
+  const candidate = docSettings({ AI_CHAT_START_MODE: 'candidate' });
+  for (const def of buildCloudRunServiceDefs(deployContextFromEnv(candidate))) {
+    assert.equal(def.publicAccess, false);
+    assert.equal(def.envVariables.AI_CHAT_START_MODE, 'candidate');
+    assert.throws(() => cloudRunDeployArgs({ ...def, vpc: bff.vpc }, '/isolated'), /zero traffic/);
+    assert.throws(
+      () => cloudRunNetworkApiArgs({ ...def, vpc: bff.vpc }, candidate.TCB_ENV_ID),
+      /zero traffic/,
+    );
+  }
+});
+
+test('CLI plans candidates with no cloud credentials and refuses in-place candidate writes', () => {
+  const settings = docSettings({
+    AI_CHAT_START_MODE: 'candidate',
+    AI_DOCSTORE_APIKEY: 'fixture-runtime-only',
+  });
+  const invoke = (overrides = {}) =>
+    spawnSync(
+      process.execPath,
+      [fileURLToPath(new URL('./deploy-ai-cloudrun.mjs', import.meta.url))],
+      {
+        env: { ...settings, PATH: '', DATABASE_URL: 'forbidden-pg-url', ...overrides },
+        encoding: 'utf8',
+        timeout: 5000,
+      },
+    );
+  for (const key of ['CLOUDBASE_ENV_ID', 'TCB_ENV', 'AI_DOCSTORE_ENV']) {
+    const failed = invoke({ AI_CLOUDRUN_PLAN_ONLY: '1', [key]: 'wrong-env' });
+    assert.equal(failed.status, 1);
+    assert.match(failed.stderr, /conflicts with TCB_ENV_ID/);
+  }
+  const plan = invoke({ AI_CLOUDRUN_PLAN_ONLY: '1' });
+  assert.equal(plan.status, 0, plan.stderr);
+  const { services, planOnly } = JSON.parse(plan.stdout);
+  assert.equal(planOnly, true);
+  assert.deepEqual(
+    services.map((s) => s.name),
+    ['ai-bff', 'ai-worker'],
+  );
+  for (const s of services) {
+    assert.equal(s.startup, 'candidate');
+    assert.equal(s.publicAccess, false);
+    assert.ok(!s.keys.includes('DATABASE_URL'));
+  }
+  for (const secret of [
+    settings.CLOUDBASE_APIKEY,
+    settings.AI_DOCSTORE_APIKEY,
+    settings.AI_MODEL_API_KEY,
+    settings.VIBEKB_PUBLIC_API_KEY,
+    'forbidden-pg-url',
+  ]) {
+    assert.ok(!(plan.stdout + plan.stderr).includes(secret));
+  }
+  for (const flags of [{}, { AI_CLOUDRUN_NETWORK_ONLY: '1' }]) {
+    const result = invoke(flags);
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /zero traffic/);
+  }
+});
+
+test('a healthy old database cannot satisfy document-store readiness', () => {
+  const ready = (isolation) => ({
+    status: 'ready',
+    service: 'channel-ai-bff',
+    database: { database: 'live', isolation },
+  });
+  assert.ok(bffReady(ready('snapshot'), 'docstore'));
+  assert.ok(bffReady(ready('read committed'), 'postgres'));
+  assert.ok(!bffReady(ready('read committed'), 'docstore'));
+  assert.ok(!bffReady(ready('snapshot'), 'postgres'));
+  assert.ok(!bffReady({ status: 'ready' }, 'docstore'));
 });

@@ -73,6 +73,7 @@ services:
       dockerfile: apps/ai-bff/Dockerfile
     container_name: channel-ai-bff
     environment:
+      AI_STORE_BACKEND: postgres
       DATABASE_URL: postgres://ai:ai@postgres:5432/ai_assistant
       PORT: "8080"
       CORS_ALLOWED_ORIGINS: ${AI_CORS_ALLOWED_ORIGINS:-http://localhost:4321}
@@ -118,6 +119,7 @@ services:
       dockerfile: apps/ai-worker/Dockerfile
     container_name: channel-ai-worker
     environment:
+      AI_STORE_BACKEND: postgres
       DATABASE_URL: postgres://ai:ai@postgres:5432/ai_assistant
       PORT: "8080"
       # The engine lives HERE, not in the BFF: the worker holds the long-lived

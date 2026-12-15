@@ -30,6 +30,7 @@ export const EVIDENCE_MAX_AGE_AT_DEPLOY_MS = 60 * 60 * 1000;
  */
 export const GITHUB_SECRETS = new Set([
   ...SECRET_ENV_KEYS,
+  'AI_DOCSTORE_APIKEY',
   'TENCENTCLOUD_SECRETID',
   'TENCENTCLOUD_SECRETKEY',
 ]);
@@ -50,9 +51,46 @@ export function requireSetting(env, name) {
   throw new Error(`Missing ${name}: set it as a ${kind} on the "test" environment`);
 }
 
+/** Old deployments omit the selector. Never silently fall back on a typo or
+ * a partially supplied document-store configuration. */
+export function selectedStoreBackend(env) {
+  const backend = Object.hasOwn(env, 'AI_STORE_BACKEND')
+    ? env.AI_STORE_BACKEND?.trim()
+    : 'postgres';
+  if (backend !== 'postgres' && backend !== 'docstore') throw new Error('Invalid AI_STORE_BACKEND');
+  if (
+    backend === 'postgres' &&
+    ['AI_DOCSTORE_ENV', 'AI_DOCSTORE_NAMESPACE', 'AI_CHAT_START_MODE', 'AI_DOCSTORE_APIKEY'].some(
+      (key) => Object.hasOwn(env, key) && env[key]?.trim(),
+    )
+  ) {
+    throw new Error('Document settings require AI_STORE_BACKEND=docstore');
+  }
+  return backend;
+}
+
+// manageCloudRun deploy changes the named service in place. A private BFF or
+// 503 readiness alone does not preserve traffic on the currently serving version.
+export function assertServiceMutationAllowed(def) {
+  if (def.envVariables?.AI_CHAT_START_MODE === 'candidate') {
+    throw new Error('Candidate is plan-only: this deploy path cannot guarantee zero traffic');
+  }
+}
+
+export function bffReady(body, backend) {
+  const isolation = backend === 'docstore' ? 'snapshot' : 'read committed';
+  return (
+    body?.status === 'ready' &&
+    body?.service === 'channel-ai-bff' &&
+    body?.database?.database === 'live' &&
+    body.database.isolation === isolation
+  );
+}
+
 /** The manifest's deploy context, read from the workflow's environment. */
 export function deployContextFromEnv(env) {
   return {
+    storeBackend: selectedStoreBackend(env),
     envId: requireSetting(env, 'TCB_ENV_ID'),
     appEnv: requireSetting(env, 'APP_ENV'),
     vpc: {
@@ -92,7 +130,7 @@ export function withVpcInventory(def, vpcs, subnets) {
   );
   if (!vpc || !subnet) throw new Error('Configured VPC/subnet not found in the selected region');
   if (subnet.VpcId !== vpc.VpcId)
-    throw new Error('Configured subnet does not belong to the database VPC');
+    throw new Error('Configured subnet does not belong to the selected service VPC');
   return {
     ...def,
     vpc: {
@@ -105,6 +143,7 @@ export function withVpcInventory(def, vpcs, subnets) {
 
 /** Network-only repair preserves the deployed image, environment and access controls. */
 export function cloudRunNetworkUpdateArgs(def) {
+  assertServiceMutationAllowed(def);
   return {
     action: 'updateConfig',
     serverName: def.name,
@@ -141,6 +180,7 @@ export function cloudRunNetworkApiArgs(def, envId) {
 
 /** Arguments for CloudBase MCP `manageCloudRun` to deploy one manifest service. */
 export function cloudRunDeployArgs(def, targetPath) {
+  assertServiceMutationAllowed(def);
   if (!isAbsolute(targetPath)) {
     throw new Error(`The staged copy for ${def.name} must be an absolute path, got ${targetPath}`);
   }
@@ -246,7 +286,7 @@ export function networkBindingProblems(def, config) {
   }
   if (vpc.VpcId !== def.vpc.vpcId || vpc.SubnetId !== def.vpc.subnetId) {
     problems.push(
-      `${def.name} is not in the database VPC ${def.vpc.vpcId} / ${def.vpc.subnetId} (it has "${vpc.VpcId ?? ''}" / "${vpc.SubnetId ?? ''}"), so it cannot reach PostgreSQL`,
+      `${def.name} is not in the configured VPC ${def.vpc.vpcId} / ${def.vpc.subnetId} (it has "${vpc.VpcId ?? ''}" / "${vpc.SubnetId ?? ''}")`,
     );
   }
   return problems;
@@ -343,6 +383,7 @@ export function redactValues(text, values) {
 const STARTUP_EVENTS = {
   worker_started: 'started',
   knowledge_base_unreachable: 'knowledge_base_unreachable',
+  public_knowledge_unreachable: 'knowledge_base_unreachable',
   database_unavailable: 'database_unavailable',
 };
 
