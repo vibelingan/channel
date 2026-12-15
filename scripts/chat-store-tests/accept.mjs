@@ -1,15 +1,15 @@
-import { memoryDatabase } from './fixture.mjs';
-import { randomUUID, createHash } from 'node:crypto';
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
+import { createHash, randomUUID } from 'node:crypto';
 import { request as http } from 'node:http';
+import { test } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
+import { memoryDatabase } from './fixture.mjs';
 const dir = process.env.SCRATCH;
-const { createStoreWithDatabase } = await import(dir + '/packages/ai-store/src/docstore-driver.ts');
-const { selectAiStore } = await import(dir + '/packages/ai-store/src/runtime.ts');
-const { createAiBffServer } = await import(dir + '/apps/ai-bff/src/server.ts');
-const { processOne } = await import(dir + '/apps/ai-worker/src/worker.ts');
-const { FakeEngine } = await import(dir + '/packages/ai-engine/src/fake-engine.ts');
+const { createStoreWithDatabase } = await import(`${dir}/packages/ai-store/src/docstore-driver.ts`);
+const { selectAiStore } = await import(`${dir}/packages/ai-store/src/runtime.ts`);
+const { createAiBffServer } = await import(`${dir}/apps/ai-bff/src/server.ts`);
+const { processOne } = await import(`${dir}/apps/ai-worker/src/worker.ts`);
+const { FakeEngine } = await import(`${dir}/packages/ai-engine/src/fake-engine.ts`);
 const env = {
   AI_STORE_BACKEND: 'docstore',
   AI_DOCSTORE_ENV: 'fixture-env',
@@ -20,8 +20,8 @@ const fixture = async (t) => {
   const { db, engine, close } = memoryDatabase();
   t.after(close);
   const runtime = () => selectAiStore(env, (b) => createStoreWithDatabase(b, db));
-  const one = runtime(),
-    two = runtime();
+  const one = runtime();
+  const two = runtime();
   await one.ready();
   await two.ready();
   return { a: one.store, b: two.store, engine, db, runtime };
@@ -37,10 +37,10 @@ const input = (c, key = randomUUID()) => ({
   engineVersion: '1',
 });
 async function start(a) {
-  const c = await make(a),
-    msg = input(c),
-    v = await a.appendVisitorMessage(msg),
-    job = await a.claimNextOutbox(90);
+  const c = await make(a);
+  const msg = input(c);
+  const v = await a.appendVisitorMessage(msg);
+  const job = await a.claimNextOutbox(90);
   assert.equal(job.runId, v.run.id);
   const claim = await a.claimRun(job.runId, job);
   assert.equal(claim.reclaimed, false);
@@ -72,15 +72,15 @@ test('100 simultaneous global reservations across two independent BFFs admit exa
   assert.equal(await a.rateLimitHits('global', 3600), 67);
   assert.equal(await b.rateLimitHits('global', 60), 0);
   assert.equal(new Set(res.filter((x) => x.allowed).map((x) => x.remaining)).size, 67);
-  t.diagnostic('budget transactions including two readiness writes ' + engine.stats.calls);
+  t.diagnostic(`budget transactions including two readiness writes ${engine.stats.calls}`);
 });
 test('100 different conversations persist credentials and turns; 100 identical retries create exactly one new turn', async (t) => {
   const { a, b, engine } = await fixture(t);
   const issued = await Promise.all(
     Array.from({ length: 100 }, async (_, i) => {
-      const store = i % 2 ? a : b,
-        hash = secret(),
-        c = await make(store, hash);
+      const store = i % 2 ? a : b;
+      const hash = secret();
+      const c = await make(store, hash);
       const v = await store.appendVisitorMessage(input(c, 'shared-key'));
       assert.equal(await a.verifyCredential(c.id, hash), true);
       assert.equal(await b.verifyCredential(randomUUID(), hash), false);
@@ -120,8 +120,8 @@ test('credential expiry, duplicate hash and account isolation', async (t) => {
 test('2 replicas, takeover and final race, stale finish fenced, restart recovers the winning outcome', async (t) => {
   const { a, b, runtime } = await fixture(t);
   for (let i = 0; i < 8; i++) {
-    const c = await make(a),
-      msg = input(c);
+    const c = await make(a);
+    const msg = input(c);
     await a.appendVisitorMessage(msg);
     let job;
     for (let z = 0; z < 10; z++) {
@@ -139,7 +139,8 @@ test('2 replicas, takeover and final race, stale finish fenced, restart recovers
     const hand = () =>
       a.transitionControl({ conversationId: c.id, from: 'ai', to: 'human', expectedVersion: 1 });
     const publish = () => b.finishRunFenced(finish(f));
-    let handoff, success;
+    let handoff;
+    let success;
     if (i === 0) {
       handoff = await hand();
       success = await publish();
@@ -203,8 +204,8 @@ test('dead letter and terminal event roll back together on a write failure, reco
 test('duplicate workers, lease expiration, stale worker cannot start, stale result cannot publish', async (t) => {
   const { a, b } = await fixture(t);
   const c = await make(a);
-  const ack = await a.appendVisitorMessage(input(c)),
-    id = ack.run.id;
+  const ack = await a.appendVisitorMessage(input(c));
+  const id = ack.run.id;
   const first = await a.claimNextOutbox(0.05);
   await delay(65);
   const rivals = await Promise.all(
@@ -303,6 +304,13 @@ test('real BFF v2 + worker through separate stores, idle, 100 simultaneous admis
     credentialTtlSeconds: 600,
     engineId: 'fake',
     engineVersion: '1',
+    questionLimits: {
+      perConversationPerMinute: 6,
+      perConversationPerDay: 60,
+      perIpPerDay: 200,
+      refusalsBeforeCooldown: 2,
+      cooldownSeconds: 600,
+    },
     globalRequestsPerMinute: 10000,
     ipRequestsPerMinute: 10000,
     ipHashSecret: randomUUID(),
@@ -311,24 +319,26 @@ test('real BFF v2 + worker through separate stores, idle, 100 simultaneous admis
     sseHeartbeatMs: 12,
     sseMaxDurationMs: 200,
   });
-  const socketPath = process.cwd() + '/bff' + process.pid + '.sock';
+  const socketPath = `${process.cwd()}/bff${process.pid}.sock`;
   await new Promise((accept, reject) => server.listen(socketPath, accept).once('error', reject));
   const call = (path, cred, payload) =>
     new Promise((resolve, reject) => {
       const req = http(
         {
           socketPath,
-          path: '/api/ai/v2/' + path,
+          path: `/api/ai/v2/${path}`,
           method: payload ? 'POST' : 'GET',
           headers: {
             'Content-Type': 'application/json',
-            ...(cred ? { Authorization: 'Bearer ' + cred } : {}),
+            ...(cred ? { Authorization: `Bearer ${cred}` } : {}),
           },
         },
         (r) => {
           let text = '';
           r.setEncoding('utf8');
-          r.on('data', (d) => (text += d));
+          r.on('data', (d) => {
+            text += d;
+          });
           r.on('error', reject);
           r.on('end', () => resolve({ status: r.statusCode, text, json: () => JSON.parse(text) }));
         },
@@ -343,15 +353,21 @@ test('real BFF v2 + worker through separate stores, idle, 100 simultaneous admis
     );
     assert.ok(users.every((x) => x.status === 201));
     const { conversationId: id, credential } = users[0].json();
-    const route = 'conversations/' + id + '/';
+    const route = `conversations/${id}/`;
     const send = (key, msg = 'Headsets for classrooms?') =>
-      call(route + 'messages', credential, { idempotencyKey: key, message: msg });
+      call(`${route}messages`, credential, { idempotencyKey: key, message: msg });
     const key = randomUUID();
-    assert.equal((await send(key)).status, 202);
+    // Concurrent re-delivery must not lock the visitor out of their next question.
+    const burst = await Promise.all(Array.from({ length: 12 }, () => send(key)));
+    assert.equal(burst.filter((reply) => reply.status === 202).length, 1);
+    assert.equal(burst.filter((reply) => reply.status === 200).length, 11);
+    assert.equal(new Set(burst.map((reply) => reply.json().messageId)).size, 1);
+    assert.equal(await b.rateLimitHits(`questions:${id}:day`, 86400), 1);
+    assert.equal(await b.rateLimitHits(`question-refusals:${id}`, 600), 0);
     assert.equal((await send(key)).status, 200);
     assert.equal((await send(key, 'Other')).status, 409);
     assert.equal((await send(randomUUID())).status, 409);
-    assert.equal((await call(route + 'turns/' + key, users[1].json().credential)).status, 401);
+    assert.equal((await call(`${route}turns/${key}`, users[1].json().credential)).status, 401);
     const text = 'We provide USB-C headsets.';
     const engine = new FakeEngine({
       script: [text],
@@ -369,14 +385,14 @@ test('real BFF v2 + worker through separate stores, idle, 100 simultaneous admis
       citationSiteOrigin: 'https://site.example',
     };
     assert.equal(await processOne(b, engine, cfg), 'processed');
-    assert.equal((await call(route + 'turns/' + key, credential)).json().status, 'completed');
-    const stream = await call(route + 'events?turn=' + key, credential);
+    assert.equal((await call(`${route}turns/${key}`, credential)).json().status, 'completed');
+    const stream = await call(`${route}events?turn=${key}`, credential);
     assert.equal(stream.status, 200);
     assert.ok(stream.text.includes(text));
     assert.ok(!stream.text.includes('catalogCursor'));
     const turn = (await send(randomUUID())).json();
     const cancel = () =>
-      call(route + 'turns/' + turn.operationKey + '/cancel', credential, {
+      call(`${route}turns/${turn.operationKey}/cancel`, credential, {
         runId: turn.runId,
         controlVersion: turn.controlVersion,
       });
@@ -385,7 +401,7 @@ test('real BFF v2 + worker through separate stores, idle, 100 simultaneous admis
     assert.equal(await processOne(b, engine, cfg), 'processed');
     assert.equal(await processOne(b, engine, cfg), 'processed');
     assert.equal(
-      (await call(route + 'turns/' + turn.operationKey, credential)).json().status,
+      (await call(`${route}turns/${turn.operationKey}`, credential)).json().status,
       'cancelled',
     );
     assert.equal(await processOne(b, engine, cfg), 'idle');
@@ -396,12 +412,12 @@ test('real BFF v2 + worker through separate stores, idle, 100 simultaneous admis
 });
 test('retry one failed standalone read only; unknown commit outcome is never automatically repeated', async (t) => {
   const { a, engine } = await fixture(t);
-  const c = await make(a),
-    m = input(c);
+  const c = await make(a);
+  const m = input(c);
   const execute = engine.execute.bind(engine);
   const timeout = () => Object.assign(new Error('test timeout'), { code: 'ETIMEDOUT' });
-  let reads = 0,
-    commits = 0;
+  let reads = 0;
+  let commits = 0;
   engine.execute = (name, p) => {
     if (name === 'database.getDocument' && !p.transactionId && ++reads === 1) throw timeout();
     if (name === 'database.commitTransaction' && ++commits === 1) {
@@ -425,10 +441,10 @@ test('an expired local transaction budget restarts once before any commit', asyn
   const { a, engine } = await fixture(t);
   const c = await make(a);
   const now = performance.now.bind(performance);
-  let offset = 0,
-    attempts = 0,
-    commits = 0,
-    aborts = 0;
+  let offset = 0;
+  let attempts = 0;
+  let commits = 0;
+  let aborts = 0;
   const execute = engine.execute.bind(engine);
   Object.defineProperty(performance, 'now', { configurable: true, value: () => now() + offset });
   engine.execute = (name, p) => {

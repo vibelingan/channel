@@ -388,7 +388,7 @@ function docSettings(overrides = {}) {
     AI_DOCSTORE_NAMESPACE: 'chat_fixture',
     AI_CHAT_START_MODE: 'serve',
     AI_ENGINE_ID: 'vibekb',
-    AI_MODEL_BASE_URL: 'https://model.example',
+    AI_MODEL_BASE_URL: 'https://tokenhub.tencentmaas.com/plan/v3',
     AI_MODEL_ID: 'fixture',
     AI_MODEL_API_KEY: 'fixture-model-key',
     VIBEKB_MCP_URL: 'https://kb.example',
@@ -400,6 +400,25 @@ function docSettings(overrides = {}) {
   Reflect.deleteProperty(env, 'DATABASE_URL');
   return env;
 }
+
+test('Shanghai document releases refuse global model routing before either service changes', () => {
+  const args = (url) => {
+    const [, worker] = buildCloudRunServiceDefs(
+      deployContextFromEnv(docSettings({ AI_MODEL_BASE_URL: url })),
+    );
+    return cloudRunDeployArgs({ ...worker, vpc: bff.vpc }, '/isolated');
+  };
+  for (const url of [
+    'https://tokenhub-intl.tencentmaas.com/plan/v3',
+    'https://tokenhub.tencentmaas.com.example/v1',
+    'https://tokenhub.tencentmaas.cn@other.example/v1',
+    'http://tokenhub.tencentmaas.com/v1',
+    'https://tokenhub.tencentmaas.com/plan/v3?client=other',
+  ])
+    assert.throws(() => args(url), /Guangzhou/);
+  assert.doesNotThrow(() => args('https://tokenhub.tencentmaas.cn/v1'));
+  assert.doesNotThrow(() => args('https://tokenhub.tencentmaas.com/plan/v3'));
+});
 
 test('document services use one binding without reading SQL or inheriting the operator key', () => {
   const env = docSettings();

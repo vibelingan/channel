@@ -28,11 +28,11 @@ import {
 } from '@vibelingan-channel/ai-engine/capabilities';
 import {
   type AiStorePort,
-  createDocumentStore,
-  selectAiStore,
   type EventRow,
   type SnapshotRow,
+  createDocumentStore,
   isDatabaseUnavailable,
+  selectAiStore,
 } from '@vibelingan-channel/ai-store';
 import {
   type InquiryClient,
@@ -253,34 +253,8 @@ export function createAiBffServer(
           error(response, 400, 'BAD_REQUEST', 'Shorten the question and send it again', requestId);
           return;
         }
-        // A retry of a question already accepted is not a new question.
-        if (
-          config.questionLimits &&
-          !(await store.getChatTurn(route.conversationId, body.idempotencyKey))
-        ) {
-          const wait = await questionWait(
-            store,
-            config.questionLimits,
-            route.conversationId,
-            sourceKey,
-          );
-          if (wait) {
-            // Only the rule and the length are logged, never the question.
-            console.info(
-              JSON.stringify({
-                level: 'info',
-                requestId,
-                code: 'question_limited',
-                rule: wait.rule,
-                length: question.length,
-              }),
-            );
-            response.setHeader('Retry-After', String(wait.seconds));
-            error(response, 429, 'RATE_LIMITED', 'Too many questions', requestId);
-            return;
-          }
-        }
-        const accepted = await store.appendVisitorMessage({
+        const limits = config.questionLimits;
+        const input = {
           conversationId: route.conversationId,
           idempotencyKey: body.idempotencyKey,
           content: question,
@@ -288,7 +262,35 @@ export function createAiBffServer(
           engineVersion: config.engineVersion,
           ...(config.engineProvenance ? { provenance: config.engineProvenance } : {}),
           ...(v2 ? { strictReplay: true, catalogAction: body.catalogAction } : {}),
-        });
+        };
+        // A document-store transaction admits the turn and accounts for it once.
+        // Keep the existing check for stores without atomic admission.
+        const admit = async () => {
+          if (limits && store.appendVisitorMessageLimited)
+            return store.appendVisitorMessageLimited(input, { sourceKey, limits });
+          if (limits && !(await store.getChatTurn(input.conversationId, input.idempotencyKey))) {
+            const wait = await questionWait(store, limits, input.conversationId, sourceKey);
+            if (wait) return { wait };
+          }
+          return store.appendVisitorMessage(input);
+        };
+        const accepted = await admit();
+        if ('wait' in accepted) {
+          const { wait } = accepted;
+          // Only the rule and the length are logged, never the question.
+          console.info(
+            JSON.stringify({
+              level: 'info',
+              requestId,
+              code: 'question_limited',
+              rule: wait.rule,
+              length: question.length,
+            }),
+          );
+          response.setHeader('Retry-After', String(wait.seconds));
+          error(response, 429, 'RATE_LIMITED', 'Too many questions', requestId);
+          return;
+        }
         const payload: AppendMessageResponse = {
           messageId: accepted.messageId,
           runId: accepted.run?.id ?? null,

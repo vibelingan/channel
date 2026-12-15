@@ -34,11 +34,11 @@ import {
 } from '@vibelingan-channel/ai-policy';
 import {
   type AiStorePort,
-  createDocumentStore,
-  selectAiStore,
   type OutboxItem,
   type RunExecutionContext,
+  createDocumentStore,
   isDatabaseUnavailable,
+  selectAiStore,
 } from '@vibelingan-channel/ai-store';
 import { GroundedAnswerStream } from './answer-stream.ts';
 import { explainCatalog } from './catalog-answer.ts';

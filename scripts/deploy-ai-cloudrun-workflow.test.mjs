@@ -10,7 +10,9 @@
  * knowledge base.
  */
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { dirname, resolve } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
@@ -209,7 +211,12 @@ test('fresh AI deployment runners install the browsers before the root tests', (
 test('the deploy step is given every setting the deploy reads, from the right store', () => {
   const deployStep = stepRunning(deploy, 'pnpm deploy:ai:cloudrun');
   const given = { ...deploy.env, ...deployStep.env };
+  assert.equal(
+    given.DATABASE_URL,
+    "${{ steps.storage.outputs.backend == 'postgres' && secrets.DATABASE_URL || '' }}",
+  );
   for (const name of settingsTheDeployReads()) {
+    if (name === 'DATABASE_URL') continue;
     assert.ok(given[name], `the workflow does not pass ${name} to the deploy`);
     const store = GITHUB_SECRETS.has(name) ? 'secrets' : 'vars';
     assert.match(
@@ -257,4 +264,192 @@ test('it deploys only on purpose, and one CloudBase change at a time', () => {
   // Deploy Test changes the same CloudBase environment; the two must queue.
   assert.equal(workflow.concurrency.group, readWorkflow('deploy-test.yml').concurrency.group);
   assert.equal(workflow.concurrency['cancel-in-progress'], false);
+});
+
+const plan = workflow.jobs.plan;
+const guard = deploy.steps.find((step) => step.id === 'storage');
+const dispatch = workflow.on.workflow_dispatch.inputs;
+
+test('Shanghai selection is manual and never bypasses the protected deploy or its tests', () => {
+  assert.deepEqual(dispatch.storage.options, ['docstore-plan', 'docstore-serve', 'postgres']);
+  assert.equal(dispatch.storage.type, 'choice');
+  assert.equal(dispatch.storage.required, true);
+  assert.equal(dispatch.storage.default, 'docstore-plan');
+  assert.equal(dispatch.collection.type, 'string');
+  assert.equal(plan.environment, 'test');
+  assert.equal(
+    plan.if,
+    "${{ github.event_name == 'workflow_dispatch' && inputs.storage == 'docstore-plan' && github.ref_type == 'branch' }}",
+  );
+  for (const job of [verify, deploy]) {
+    assert.equal(
+      job.if.replace(/\s+/g, ' '),
+      "${{ !startsWith(github.ref_name, 'ai-cloudrun-deploy-inspect-identity-') && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && (inputs.storage == 'postgres' || inputs.storage == 'docstore-serve'))) }}",
+    );
+  }
+  const publish = stepRunning(deploy, 'pnpm deploy:ai:cloudrun');
+  assert.ok(
+    deploy.steps.indexOf(guard) <
+      deploy.steps.indexOf(stepRunning(deploy, 'node scripts/probe-anythingllm.mjs')),
+  );
+  assert.equal(guard.env.CHOICE, '${{ inputs.storage }}');
+  assert.equal(guard.env.REQUESTED, '${{ inputs.collection }}');
+  assert.equal(guard.env.AI_DOCSTORE_NAMESPACE, '${{ vars.AI_DOCSTORE_NAMESPACE }}');
+  assert.equal(publish.env.AI_STORE_BACKEND, '${{ steps.storage.outputs.backend }}');
+  for (const [key, source] of Object.entries({
+    AI_DOCSTORE_ENV: 'vars.TCB_ENV_ID',
+    AI_DOCSTORE_NAMESPACE: 'vars.AI_DOCSTORE_NAMESPACE',
+    AI_CHAT_START_MODE: "'serve'",
+    AI_DOCSTORE_APIKEY: 'secrets.AI_DOCSTORE_APIKEY',
+  })) {
+    assert.equal(
+      publish.env[key],
+      `\${{ steps.storage.outputs.backend == 'docstore' && ${source} || '' }}`,
+    );
+  }
+  assert.ok(!('CLOUDBASE_APIKEY' in publish.env));
+});
+
+// Exercise the actual workflow shell before any probe or upload, without credentials.
+function selectStorage(step, overrides = {}) {
+  const directory = mkdtempSync(resolve(tmpdir(), 'chat-workflow-'));
+  const output = resolve(directory, 'output');
+  try {
+    const result = spawnSync('/bin/bash', ['-euo', 'pipefail', '-c', step.run], {
+      encoding: 'utf8',
+      timeout: 5000,
+      env: {
+        GITHUB_EVENT_NAME: 'workflow_dispatch',
+        GITHUB_REF_TYPE: 'branch',
+        GITHUB_OUTPUT: output,
+        CHOICE: 'docstore-serve',
+        REQUESTED: 'chat_fixture',
+        AI_DOCSTORE_NAMESPACE: 'chat_fixture',
+        TCB_ENV_ID: 'env-fixture',
+        TCB_REGION: 'ap-shanghai',
+        AI_ENGINE_ID: 'vibekb',
+        AI_CLOUDRUN_INSPECT_ONLY: '0',
+        AI_CLOUDRUN_NETWORK_ONLY: '0',
+        ...overrides,
+      },
+    });
+    if (result.error) throw result.error;
+    const selected = step === guard && result.status === 0 ? readFileSync(output, 'utf8') : '';
+    return { status: result.status, selected };
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+}
+
+test('the actual selection step keeps existing tags on PG and requires the exact authorized collection', () => {
+  for (const legacy of [
+    { CHOICE: 'postgres', REQUESTED: '' },
+    { GITHUB_EVENT_NAME: 'push', GITHUB_REF_TYPE: 'tag', CHOICE: '', REQUESTED: '' },
+  ]) {
+    assert.notEqual(selectStorage(guard, legacy).status, 0);
+    assert.equal(
+      selectStorage(guard, { ...legacy, AI_DOCSTORE_NAMESPACE: '' }).selected,
+      'backend=postgres\n',
+    );
+  }
+  assert.equal(selectStorage(guard).selected, 'backend=docstore\n');
+  for (const mismatch of [
+    { CHOICE: 'docstore-plan' },
+    { CHOICE: 'postgres' },
+    { CHOICE: '' },
+    { AI_CLOUDRUN_NETWORK_ONLY: '1' },
+    { AI_CLOUDRUN_INSPECT_ONLY: '1' },
+  ]) {
+    assert.notEqual(selectStorage(guard, mismatch).status, 0);
+  }
+  const planGuard = plan.steps.find((step) => step.shell === 'bash');
+  assert.equal(planGuard.env.REQUESTED, '${{ inputs.collection }}');
+  for (const step of [planGuard, guard]) {
+    assert.equal(selectStorage(step).status, 0);
+    for (const mismatch of [
+      { GITHUB_REF_TYPE: 'tag' },
+      { TCB_REGION: 'other' },
+      { TCB_ENV_ID: '' },
+      { AI_ENGINE_ID: 'anythingllm' },
+      { REQUESTED: '' },
+      { AI_DOCSTORE_NAMESPACE: '' },
+      { REQUESTED: 'different' },
+      { AI_DOCSTORE_NAMESPACE: 'chat_verify_aa', REQUESTED: 'chat_verify_aa' },
+      { AI_DOCSTORE_NAMESPACE: 'chat_restore_aa', REQUESTED: 'chat_restore_aa' },
+      { AI_DOCSTORE_NAMESPACE: 'products', REQUESTED: 'products' },
+      { AI_DOCSTORE_NAMESPACE: 'bad\nvalue', REQUESTED: 'bad\nvalue' },
+    ])
+      assert.notEqual(selectStorage(step, mismatch).status, 0);
+  }
+});
+
+test('plan uses the real offline planner with presence flags only, no cloud access or database service', () => {
+  const command = 'node scripts/deploy-ai-cloudrun.mjs --plan-only';
+  const preview = stepRunning(plan, command);
+  assert.equal(plan.services, undefined);
+  assert.equal(plan.needs, undefined);
+  assert.equal(plan.env.AI_STORE_BACKEND, 'docstore');
+  assert.equal(plan.env.AI_DOCSTORE_ENV, '${{ vars.TCB_ENV_ID }}');
+  assert.equal(plan.env.AI_DOCSTORE_NAMESPACE, '${{ vars.AI_DOCSTORE_NAMESPACE }}');
+  assert.equal(plan.env.AI_CHAT_START_MODE, 'serve');
+  assert.equal(plan.env.AI_CLOUDRUN_PLAN_ONLY, '1');
+  assert.ok(!JSON.stringify(plan).includes('DATABASE_URL'));
+  assert.ok(!JSON.stringify(plan).includes('TENCENTCLOUD_SECRET'));
+  assert.equal(plan.steps.filter((step) => step.run).length, 2);
+  for (const step of plan.steps)
+    if (step !== preview) assert.ok(!JSON.stringify(step).includes('secrets.'));
+  const env = {};
+  for (const [name, value] of Object.entries(plan.env)) {
+    if (name in deploy.env) assert.equal(value, deploy.env[name]);
+    assert.ok(!value.includes('secrets.'));
+    env[name] = value.startsWith('${{') ? 'fixture' : value;
+  }
+  for (const [name, expression] of Object.entries(preview.env)) {
+    assert.equal(expression, `\${{ secrets.${name} != '' && 'configured' || '' }}`);
+    env[name] = 'configured';
+  }
+  Object.assign(env, {
+    TCB_ENV_ID: 'env-fixture',
+    AI_DOCSTORE_ENV: 'env-fixture',
+    AI_DOCSTORE_NAMESPACE: 'chat_fixture',
+    AI_VPC_ID: 'vpc-fixture',
+    AI_CLOUDRUN_SUBNET_ID: 'subnet-fixture',
+    AI_ENGINE_ID: 'vibekb',
+    AI_ENGINE_PROVENANCE_KIND: 'git',
+    AI_INQUIRY_ENABLED: '1',
+    AI_INQUIRY_AUTH_MODE: 'scf-cam',
+  });
+  const run = (extra) =>
+    spawnSync(
+      process.execPath,
+      [fileURLToPath(new URL('./deploy-ai-cloudrun.mjs', import.meta.url)), '--plan-only'],
+      {
+        env: { ...env, ...extra, PATH: '' },
+        encoding: 'utf8',
+        timeout: 5000,
+      },
+    );
+  const result = run({});
+  assert.equal(result.status, 0, result.stderr);
+  const payload = JSON.parse(result.stdout);
+  assert.equal(payload.planOnly, true);
+  const globalPlan = run({ AI_MODEL_BASE_URL: 'https://tokenhub-intl.tencentmaas.com/plan/v3' });
+  assert.equal(globalPlan.status, 0);
+  assert.equal(
+    JSON.parse(globalPlan.stdout).services.find((s) => s.name === 'ai-worker')
+      .modelEndpointApproved,
+    false,
+  );
+  assert.ok(!globalPlan.stdout.includes('tokenhub-intl'));
+  assert.deepEqual(
+    payload.services.map((s) => s.name),
+    ['ai-bff', 'ai-worker'],
+  );
+  for (const service of payload.services) {
+    assert.equal(service.backend, 'docstore');
+    assert.equal(service.collection, 'chat_fixture');
+    assert.ok(!service.keys.includes('DATABASE_URL'));
+  }
+  assert.notEqual(run({ AI_MODEL_API_KEY: '' }).status, 0);
+  assert.equal(run({ AI_DOCSTORE_APIKEY: '' }).status, 0);
 });

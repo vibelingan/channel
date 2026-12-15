@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import { isProductCards } from '@vibelingan-channel/ai-contracts';
-import { DocumentBudget } from './docstore-budget.ts';
+import { DocumentBudget, reserveQuestion } from './docstore-budget.ts';
 import {
   type Database,
   Documents,
@@ -13,8 +13,11 @@ import type {
   DocumentBinding,
   DocumentStore,
   DocumentStoreFactory,
+  LimitedResult,
   AiStorePort as Port,
+  QuestionAdmission,
 } from './runtime.ts';
+import { SessionWrites } from './session-writes.ts';
 import type {
   ConversationRow,
   EventRow,
@@ -449,8 +452,56 @@ class CloudStore implements DocumentStore {
   };
   reserveRateLimit: Port['reserveRateLimit'] = (input) => this.budget.reserve(input);
   rateLimitHits: Port['rateLimitHits'] = (key, seconds) => this.budget.hits(key, seconds);
-  appendVisitorMessage: Port['appendVisitorMessage'] = async (input) =>
-    this.docs.atomic(async (tx) => {
+  // Limit local contention on the shared daily IP counter. The transaction,
+  // not this per-process map, enforces correctness across multiple replicas.
+  readonly #admissions = new SessionWrites(128, 1024);
+  readonly #inflight = new Map<
+    string,
+    {
+      input: Message;
+      admission: QuestionAdmission;
+      result: Promise<LimitedResult>;
+    }
+  >();
+  appendVisitorMessageLimited: NonNullable<Port['appendVisitorMessageLimited']> = async (
+    input,
+    admission,
+  ) => {
+    const key = digest(admission.sourceKey, input.conversationId, input.idempotencyKey);
+    const prior = this.#inflight.get(key);
+    if (
+      prior &&
+      isDeepStrictEqual(input, prior.input) &&
+      isDeepStrictEqual(admission, prior.admission)
+    ) {
+      const value = await prior.result;
+      return 'wait' in value ? value : { messageId: value.messageId, run: null, replayed: true };
+    }
+    const result = this.#admissions
+      .submit(admission.sourceKey, () => this.append(input, admission))
+      .catch((e: unknown) => {
+        if (
+          e &&
+          typeof e === 'object' &&
+          'code' in e &&
+          (e.code === 'SESSION_QUEUE_FULL' || e.code === 'DATABASE_TRANSACTION_CONFLICT')
+        )
+          return { wait: { rule: 'overloaded', seconds: 1 } };
+        throw e;
+      });
+    this.#inflight.set(key, { input, admission, result });
+    try {
+      return await result;
+    } finally {
+      if (this.#inflight.get(key)?.result === result) this.#inflight.delete(key);
+    }
+  };
+
+  appendVisitorMessage: Port['appendVisitorMessage'] = (input) => this.append(input);
+  private append(input: Message): ReturnType<Port['appendVisitorMessage']>;
+  private append(input: Message, admission: QuestionAdmission): Promise<LimitedResult>;
+  private append(input: Message, admission?: QuestionAdmission): Promise<LimitedResult> {
+    return this.docs.atomic(async (tx) => {
       const {
         conversationId,
         content,
@@ -478,6 +529,10 @@ class CloudStore implements DocumentStore {
       const busy = c.status !== 'ai' || !!c.activeRunId;
       if (busy && (input.strictReplay || c.pending.length >= 64))
         throw new Error('conversation_busy');
+      if (admission) {
+        const wait = await reserveQuestion(tx, c, key, admission);
+        if (wait) return { wait };
+      }
       const t: Turn = {
         protocolVersion: 2,
         conversationId,
@@ -508,6 +563,7 @@ class CloudStore implements DocumentStore {
       tx.put('control', c.id, c);
       return { messageId: t.messageId, run, replayed: false };
     });
+  }
   getChatTurn: Port['getChatTurn'] = async (id, key) => {
     const t = await this.docs.read<Turn>('turn', turnKey(id, key));
     if (!t) return null;

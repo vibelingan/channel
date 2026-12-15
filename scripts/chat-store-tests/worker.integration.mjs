@@ -1,12 +1,12 @@
 import assert from 'node:assert/strict';
+import { createHash, randomUUID } from 'node:crypto';
 import test from 'node:test';
 import { setTimeout as wait } from 'node:timers/promises';
-import { createHash, randomUUID } from 'node:crypto';
-import { FakeEngine } from '../../packages/ai-engine/src/fake-engine.ts';
-import { selectAiStore } from '../../packages/ai-store/src/index.ts';
-import { createStoreWithDatabase } from '../../packages/ai-store/src/docstore-driver.ts';
-import { memoryDatabase } from './fixture.mjs';
 import { processOne, runWorkerPool } from '../../apps/ai-worker/src/worker.ts';
+import { FakeEngine } from '../../packages/ai-engine/src/fake-engine.ts';
+import { createStoreWithDatabase } from '../../packages/ai-store/src/docstore-driver.ts';
+import { selectAiStore } from '../../packages/ai-store/src/index.ts';
+import { memoryDatabase } from './fixture.mjs';
 
 const cfg = {
   pollMs: 5,
@@ -32,8 +32,8 @@ const createEngine = () =>
   });
 const visitor = (id, n, strictReplay = true) => ({
   conversationId: id,
-  content: 'Headsets for classroom number ' + n + '?',
-  idempotencyKey: 'key-' + n,
+  content: `Headsets for classroom number ${n}?`,
+  idempotencyKey: `key-${n}`,
   engineId: 'fake',
   engineVersion: '0.1.0',
   strictReplay,
@@ -130,11 +130,11 @@ check(
   async (a, b) => {
     const { id } = await conversation(a);
     const first = await a.appendVisitorMessage(visitor(id, 1, false));
-    const engine = createEngine(),
-      entered = Promise.withResolvers(),
-      release = Promise.withResolvers();
-    const create = engine.createRun.bind(engine),
-      seen = [];
+    const engine = createEngine();
+    const entered = Promise.withResolvers();
+    const release = Promise.withResolvers();
+    const create = engine.createRun.bind(engine);
+    const seen = [];
     engine.createRun = async (request, signal) => {
       seen.push(request.turns.map((t) => t.text));
       if (seen.length === 1) {
@@ -174,8 +174,8 @@ check('a human takes over during the last write, after the worker’s last read'
   await a.appendVisitorMessage(visitor(id, 1));
   const engine = createEngine();
   const finish = a.finishRunFenced.bind(a);
-  const entered = Promise.withResolvers(),
-    release = Promise.withResolvers();
+  const entered = Promise.withResolvers();
+  const release = Promise.withResolvers();
   let wrote;
   a.finishRunFenced = async (input) => {
     entered.resolve();
@@ -242,14 +242,14 @@ check(
       ids.push(id);
       await b.appendVisitorMessage(visitor(id, i));
     }
-    const original = engine.createRun.bind(engine),
-      opened = Promise.withResolvers();
-    const rows = [],
-      active = new Set();
-    let peak = 0,
-      done = 0;
+    const original = engine.createRun.bind(engine);
+    const opened = Promise.withResolvers();
+    const rows = [];
+    const active = new Set();
+    let peak = 0;
+    let done = 0;
     const failures = [];
-    engine.createRun = async function (request, signal) {
+    engine.createRun = async (request, signal) => {
       const id = request.conversationRef;
       assert.ok(!active.has(id));
       active.add(id);
@@ -310,18 +310,18 @@ check(
   async (a, b) => {
     const { id } = await conversation(a);
     const initial = await a.appendVisitorMessage(visitor(id, 1));
-    const engine = createEngine(),
-      claimA = a.claimRun.bind(a),
-      ackA = a.completeOutbox.bind(a),
-      create = engine.createRun.bind(engine);
-    const oldPaused = Promise.withResolvers(),
-      wakeOld = Promise.withResolvers(),
-      newPaused = Promise.withResolvers(),
-      wakeNew = Promise.withResolvers();
-    let oldResult,
-      staleAck,
-      calls = 0,
-      oldReceipt;
+    const engine = createEngine();
+    const claimA = a.claimRun.bind(a);
+    const ackA = a.completeOutbox.bind(a);
+    const create = engine.createRun.bind(engine);
+    const oldPaused = Promise.withResolvers();
+    const wakeOld = Promise.withResolvers();
+    const newPaused = Promise.withResolvers();
+    const wakeNew = Promise.withResolvers();
+    let oldResult;
+    let staleAck;
+    let calls = 0;
+    let oldReceipt;
     a.claimRun = async (run, receipt) => {
       oldReceipt = receipt;
       oldPaused.resolve();
@@ -372,18 +372,18 @@ check(
   async (a, b) => {
     const { id } = await conversation(a);
     const initial = await a.appendVisitorMessage(visitor(id, 9));
-    const old = createEngine(),
-      fresh = createEngine(),
-      claimA = a.claimRun.bind(a),
-      claimB = b.claimRun.bind(b);
-    const pausedA = Promise.withResolvers(),
-      pausedB = Promise.withResolvers(),
-      releaseA = Promise.withResolvers(),
-      releaseB = Promise.withResolvers();
-    let oldCalls = 0,
-      newCalls = 0;
-    const createA = old.createRun.bind(old),
-      createB = fresh.createRun.bind(fresh);
+    const old = createEngine();
+    const fresh = createEngine();
+    const claimA = a.claimRun.bind(a);
+    const claimB = b.claimRun.bind(b);
+    const pausedA = Promise.withResolvers();
+    const pausedB = Promise.withResolvers();
+    const releaseA = Promise.withResolvers();
+    const releaseB = Promise.withResolvers();
+    let oldCalls = 0;
+    let newCalls = 0;
+    const createA = old.createRun.bind(old);
+    const createB = fresh.createRun.bind(fresh);
     old.createRun = async (...args) => {
       oldCalls++;
       return createA(...args);

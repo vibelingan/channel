@@ -69,12 +69,29 @@ export function selectedStoreBackend(env) {
   return backend;
 }
 
+// CloudRun region does not constrain where a model processes the visitor's text.
+// A new model provider needs a verified mainland endpoint before serving chat.
+export function approvedChatModelEndpoint(def) {
+  if (def.name !== 'ai-worker' || def.envVariables?.AI_STORE_BACKEND !== 'docstore')
+    return undefined;
+  const url = def.envVariables.AI_MODEL_BASE_URL;
+  return (
+    def.envVariables.AI_ENGINE_ID === 'vibekb' &&
+    typeof url === 'string' &&
+    /^https:\/\/tokenhub\.tencentmaas\.(?:com|cn)\/(?:v1|plan\/v3)\/?$/.test(url)
+  );
+}
+
 // manageCloudRun deploy changes the named service in place. A private BFF or
 // 503 readiness alone does not preserve traffic on the currently serving version.
 export function assertServiceMutationAllowed(def) {
   if (def.envVariables?.AI_CHAT_START_MODE === 'candidate') {
     throw new Error('Candidate is plan-only: this deploy path cannot guarantee zero traffic');
   }
+  if (approvedChatModelEndpoint(def) === false)
+    throw new Error(
+      'Document chat needs a verified Guangzhou TokenHub endpoint and regional credential',
+    );
 }
 
 export function bffReady(body, backend) {
