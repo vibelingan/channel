@@ -20,6 +20,7 @@ import {
   LOCAL_SITE_WORKFLOW_PATH,
   isAcceptedSiteRunId,
 } from './local-site-source.mjs';
+import { verifyStoppedAnyHostingObject } from './local-stopped-recovery.mjs';
 import { siteProducerPolicy } from './site-producers.mjs';
 import { assertJournaledSiteCandidate } from './site-recovery.mjs';
 import { stoppedJobs, trustedWorkflow } from './site-stopped-reconcile.mjs';
@@ -306,28 +307,33 @@ export async function recoverStoppedCatalogDelivery({
     stage = 'quiescence';
     await quiet(verifyQuiescence, context, now);
     let observed = null;
+    let includeObservedMembers = false;
     if (
       !isLocalStopped ||
       (!isRemovalStep && step.members.every((m) => productHtmlRe.test(m.path)))
     ) {
       stage = 'http';
       observed = await mapHostingBounded(step.members, 4, (entry) =>
-        verifyStoppedHostingObject({
+        (isLocalStopped ? verifyStoppedAnyHostingObject : verifyStoppedHostingObject)({
           target: { envId: policy.envId, site: policy.siteOrigin },
           entry,
           request,
         }),
       );
-      if (
-        hostingBatchHash(
-          step.members.map((member, index) => ({
-            path: member.path,
-            bytes: observed[index].bytes,
-            sha256: observed[index].sha256,
-          })),
-        ) !== proof.cloud.observedHash
-      )
-        fail(changed);
+      const allUnchanged =
+        isLocalStopped &&
+        step.members.every((member, index) => observed[index].sha256 === member.beforeHash);
+      const computedHash = allUnchanged
+        ? step.beforeHash
+        : hostingBatchHash(
+            step.members.map((member, index) => ({
+              path: member.path,
+              bytes: observed[index].bytes,
+              sha256: observed[index].sha256,
+            })),
+          );
+      if (computedHash !== proof.cloud.observedHash) fail(changed);
+      includeObservedMembers = !allUnchanged && observed.every((item) => item.sha256 !== 'absent');
     }
     await quiet(verifyQuiescence, context, now);
     await check();
@@ -345,7 +351,7 @@ export async function recoverStoppedCatalogDelivery({
       beginRequestId: pair.beginRequestId,
       endRequestId: pair.endRequestId,
       originalWrites,
-      ...(observed
+      ...(observed && includeObservedMembers
         ? {
             observedMembers: step.members.map((member, index) => ({
               path: member.path,

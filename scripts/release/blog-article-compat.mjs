@@ -151,17 +151,55 @@ export function assertRendererArticleCompatibility({ rendererRoot, rendererSha, 
   }
 }
 
-/** Verifies an accepted restoration artifact's admin JS bundles match the live admin protocol. */
+/**
+ * Verifies an accepted restoration artifact's ACTIVE `/admin/` JS dependency graph matches the
+ * live admin protocol, ignoring historical `_astro/` bundles retained for cache stability.
+ */
 export function assertRestoredArtifactArticleCompatibility({ artifact, compat }) {
   if (!compat || !artifact?.directory || !Array.isArray(artifact.staticManifest?.entries)) return;
   const liveAdmin = compat.liveAdmin ?? 1;
+  const entriesByPath = new Map(
+    artifact.staticManifest.entries.map((entry) => [entry.path, entry]),
+  );
+  const readEntry = (path) => {
+    const entry = entriesByPath.get(path);
+    if (!entry) return null;
+    const filePath = join(artifact.directory, entry.objectPath ?? entry.path);
+    return existsSync(filePath) ? readFileSync(filePath, 'utf8') : null;
+  };
+
+  // Discover active JS bundles reachable from admin HTML pages (`admin/index.html`, `admin/*/index.html`).
+  const adminHtmlPaths = artifact.staticManifest.entries
+    .map((entry) => entry.path)
+    .filter((path) => /^admin(?:\/[^/]+)*\/index\.html$/.test(path));
+  const queue = [];
+  const visited = new Set();
+  const enqueueAstroAsset = (raw) => {
+    const normalized = raw.replace(/^\/+/, '');
+    if (!normalized.startsWith('_astro/') || !/\.m?js$/.test(normalized)) return;
+    if (!visited.has(normalized) && entriesByPath.has(normalized)) {
+      visited.add(normalized);
+      queue.push(normalized);
+    }
+  };
+
+  for (const htmlPath of adminHtmlPaths) {
+    const html = readEntry(htmlPath);
+    if (!html) continue;
+    for (const match of html.matchAll(/(?:\/_astro\/[A-Za-z0-9_.-]+\.m?js)/g)) {
+      enqueueAstroAsset(match[0]);
+    }
+  }
+
   let hasAdminArticleBundle = false;
   let hasV2Marker = false;
-  for (const entry of artifact.staticManifest.entries) {
-    if (!/^_astro\/.*\.m?js$/.test(entry.path)) continue;
-    const filePath = join(artifact.directory, entry.objectPath ?? entry.path);
-    if (!existsSync(filePath)) continue;
-    const text = readFileSync(filePath, 'utf8');
+  while (queue.length) {
+    const jsPath = queue.shift();
+    const text = readEntry(jsPath);
+    if (!text) continue;
+    for (const match of text.matchAll(/(?:\.\/|\/_astro\/)([A-Za-z0-9_.-]+\.m?js)/g)) {
+      enqueueAstroAsset(`_astro/${match[1]}`);
+    }
     if (
       text.includes('article-versions') ||
       text.includes('articleRelease') ||
@@ -176,6 +214,7 @@ export function assertRestoredArtifactArticleCompatibility({ artifact, compat })
       hasV2Marker = true;
     }
   }
+
   const releaseId = artifact.envelope?.releaseId ?? 'unknown';
   if (liveAdmin >= 2 && hasAdminArticleBundle && !hasV2Marker) {
     throw new Error(

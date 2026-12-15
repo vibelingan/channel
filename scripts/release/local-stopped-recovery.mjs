@@ -30,7 +30,7 @@ function publicUrl(siteOrigin, path) {
 }
 
 /** Observe a stopped non-HTML or single-object write against its exact journaled before/after state. */
-async function verifyStoppedAnyHostingObject({ target, entry, request }) {
+export async function verifyStoppedAnyHostingObject({ target, entry, request }) {
   if (entry.path.endsWith('.html') && entry.beforeHash !== 'absent') {
     return verifyStoppedHostingObject({ target, entry, request });
   }

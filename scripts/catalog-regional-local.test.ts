@@ -575,7 +575,7 @@ test('catalog regional recovery clears a stopped local discovery removal batch (
   const beforeHash = '5'.repeat(64);
   const removals = [{ path: removedPath, beforeHash }];
   const batchBeforeHash = identity(removals);
-  const batchAfterHash = identity([removedPath]);
+  const batchAfterHash = identity([{ path: removedPath, state: 'absent' }]);
   const observedHash = identity([{ path: removedPath, sha256: 'absent' }]);
   const planSha256 = '6'.repeat(64);
   const operationId = 'op-local-rm-1';

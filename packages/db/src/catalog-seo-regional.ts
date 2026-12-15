@@ -1083,7 +1083,8 @@ async function assertFailedRecoverySource(
     if (
       step.beforeHash !==
         ledgerIdentity(step.removals.map(({ path, beforeHash }) => ({ path, beforeHash }))) ||
-      step.afterHash !== ledgerIdentity(step.removals.map(({ path }) => path)) ||
+      step.afterHash !==
+        ledgerIdentity(step.removals.map(({ path }) => ({ path, state: 'absent' }))) ||
       step.subject !== `remove-batch:${step.afterHash}` ||
       step.verifySubject !== `remove-batch:${step.afterHash}` ||
       new Set(step.removals.map((removal) => removal.path)).size !== step.removals.length

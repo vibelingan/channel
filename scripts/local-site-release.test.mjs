@@ -447,15 +447,31 @@ test('Blog v1/v2 compatibility check fails closed on errors and isolates site-on
       }),
     );
 
-    // Restored accepted artifacts must also match live admin article protocol.
+    // Restored accepted artifacts must trace ACTIVE /admin/ HTML -> JS bundles (ignoring retained historical _astro chunks).
     const artV1 = join(rendererRoot, 'artifact-v1');
     const artV2 = join(rendererRoot, 'artifact-v2');
     mkdirSync(join(artV1, '_astro'), { recursive: true });
+    mkdirSync(join(artV1, 'admin'), { recursive: true });
     mkdirSync(join(artV2, '_astro'), { recursive: true });
+    mkdirSync(join(artV2, 'admin'), { recursive: true });
+    writeFileSync(
+      join(artV1, 'admin/index.html'),
+      '<html><body><script type="module" src="/_astro/ArticlesPage.abc.js"></script></body></html>',
+    );
     writeFileSync(
       join(artV1, '_astro/ArticlesPage.abc.js'),
       'export const saveDraft = "/api/admin";',
     );
+    // Unreferenced retained historical v2 chunk must NOT fool active-admin check!
+    writeFileSync(
+      join(artV1, '_astro/ArticlesPage.historical-v2.js'),
+      'export const saveDraft = { url: "/api/admin", includeIntent: true };',
+    );
+    writeFileSync(
+      join(artV2, 'admin/index.html'),
+      '<html><body><script type="module" src="/_astro/AdminEntry.def.js"></script></body></html>',
+    );
+    writeFileSync(join(artV2, '_astro/AdminEntry.def.js'), 'import "./ArticlesPage.def.js";');
     writeFileSync(
       join(artV2, '_astro/ArticlesPage.def.js'),
       'export const saveDraft = { url: "/api/admin", includeIntent: true };',
@@ -463,16 +479,32 @@ test('Blog v1/v2 compatibility check fails closed on errors and isolates site-on
     const v1Artifact = {
       directory: artV1,
       envelope: { releaseId: 'site-local-20261215010000-aaaaaaaa-1' },
-      staticManifest: { entries: [{ path: '_astro/ArticlesPage.abc.js' }] },
+      staticManifest: {
+        entries: [
+          { path: 'admin/index.html' },
+          { path: '_astro/ArticlesPage.abc.js' },
+          { path: '_astro/ArticlesPage.historical-v2.js' },
+        ],
+      },
     };
     const v2Artifact = {
       directory: artV2,
       envelope: { releaseId: 'site-local-20261215020000-bbbbbbbb-1' },
-      staticManifest: { entries: [{ path: '_astro/ArticlesPage.def.js' }] },
+      staticManifest: {
+        entries: [
+          { path: 'admin/index.html' },
+          { path: '_astro/AdminEntry.def.js' },
+          { path: '_astro/ArticlesPage.def.js' },
+        ],
+      },
     };
+    // Even with a retained historical v2 chunk on disk, active v1 admin is rejected for v2 live admin and accepted for v1 live admin.
     assert.throws(
       () => assertRestoredArtifactArticleCompatibility({ artifact: v1Artifact, compat: v2Ready }),
       /built for article content version 1.*incompatible with live admin version 2/,
+    );
+    assert.doesNotThrow(() =>
+      assertRestoredArtifactArticleCompatibility({ artifact: v1Artifact, compat: isolated }),
     );
     assert.throws(
       () => assertRestoredArtifactArticleCompatibility({ artifact: v2Artifact, compat: isolated }),
