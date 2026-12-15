@@ -19,6 +19,7 @@ class KB:
     def __init__(self):
         self.documents = {}
         self.adds = 0
+        self.updates = 0
         self.lose_next_reply = False
 
     def call(self, name, args):
@@ -35,6 +36,15 @@ class KB:
             if self.lose_next_reply:
                 self.lose_next_reply = False
                 raise TimeoutError("committed, reply lost")
+            return copy.deepcopy(row)
+        if name == "update_document":
+            self.updates += 1
+            row = self.documents[args["document_id"]]
+            assert row["workspace_id"] == int(args["workspace"])
+            if args.get("title") is not None:
+                row["title"] = args["title"]
+            if args.get("content") is not None:
+                row["content"] = args["content"]
             return copy.deepcopy(row)
         raise AssertionError(name)
 
@@ -72,6 +82,56 @@ class RelayTests(unittest.TestCase):
                                     {"channelBlogSource": 1, "siteId": relay.SITE, "article": LEGACY})}
         self.assertEqual(relay.save_source(self.kb, LEGACY), 7)
         self.assertEqual(self.kb.adds, 0)
+
+    def test_unimported_legacy_source_accepts_intent_backfill_while_imported_legacy_keeps_source_hash(self):
+        tag = "channel-blog-source:" + relay.hashlib.sha256(json.dumps(
+            [relay.SITE, relay.WORKSPACE, LEGACY["slug"]], separators=(",", ":")).encode()).hexdigest()
+        original_content = relay.SOURCE_PREFIX + json.dumps(
+            {"channelBlogSource": 1, "siteId": relay.SITE, "article": LEGACY})
+        config = {"siteId": relay.SITE, "workspaceId": 2, "role": "content",
+                  "sshConfig": "/private/ssh", "sshHost": "publisher"}
+        identity = "article-" + "c" * 64
+        ready = {"state": "ready", "articleId": identity,
+                 "editUrl": "https://supplychainsai.com/admin/?section=articles&article=" + identity}
+
+        # 1. Already imported before categories existed: replay returns ready, KB must NOT be rewritten.
+        self.kb.documents[7] = {"id": 7, "title": LEGACY["title"], "workspace_id": 2,
+                                "tags": [tag], "content": original_content}
+        with self.assertRaisesRegex(ValueError, "channel_blog_set_category"):
+            relay.invoke(config, "save", {"article": ARTICLE}, kb=self.kb,
+                         execute=lambda *args: {**ready, "replayed": True})
+        self.assertEqual(self.kb.updates, 0)
+        self.assertEqual(self.kb.documents[7]["content"], original_content)
+
+        # 2. Transient handoff failure during pre-check (503 reply or transport timeout): fail closed without mutating KB.
+        for fail_exec in (
+            lambda *args: {"ok": False, "status": 503, "message": "unavailable"},
+            lambda *args: (_ for _ in ()).throw(relay.subprocess.TimeoutExpired(cmd="ssh", timeout=12)),
+        ):
+            transient = relay.invoke(config, "save", {"article": ARTICLE}, kb=self.kb, execute=fail_exec)
+            self.assertFalse(transient["ok"])
+            self.assertEqual(transient["documentId"], 7)
+            self.assertEqual(self.kb.updates, 0)
+            self.assertEqual(self.kb.documents[7]["content"], original_content)
+
+        # 3. Never imported (website refuses uncategorized new article with INVALID_REQUEST): backfill intent and submit.
+        calls = []
+        def handoff(command, payload):
+            calls.append((command[-1], payload, relay.parse_document(self.kb.documents[7]).get("intent")))
+            if len(calls) == 1:
+                return {"ok": False, "state": "operation-unconfirmed", "status": 400,
+                        "code": "INVALID_REQUEST",
+                        "serverMessage": "Choose one of the seven categories (intent) for a new article; nothing was saved.",
+                        "message": "网站拒绝了草稿请求（HTTP 400 INVALID_REQUEST）。"}
+            return ready
+        saved = relay.invoke(config, "save", {"article": ARTICLE}, kb=self.kb, execute=handoff)
+        self.assertEqual(saved["state"], "ready")
+        self.assertEqual(saved["documentId"], 7)
+        self.assertEqual(self.kb.adds, 0)
+        self.assertEqual(self.kb.updates, 1)
+        self.assertEqual(relay.parse_document(self.kb.documents[7]), ARTICLE)
+        self.assertEqual(calls, [("channel-blog-submit", {"documentId": 7}, None),
+                                 ("channel-blog-submit", {"documentId": 7}, "oem-development")])
 
     def test_category_handoff_has_one_target_one_of_seven_and_the_fixed_command(self):
         ident = relay.save_source(self.kb, ARTICLE)

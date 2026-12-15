@@ -86,3 +86,70 @@ test('an isolated content task cannot create a second draft by changing its key'
   assert.equal(count, 0);
   assert.equal((await client.createDraft(input)).articleId, receipt.articleId);
 });
+test('website error codes and bounded explanations survive into BlogToolError and structured failure output', async () => {
+  const { formatBlogToolFailure } = await import('./client.mjs');
+  const serverMessage =
+    'Choose one of the seven categories (intent) for a new article; nothing was saved.';
+  let captured;
+  await assert.rejects(
+    createBlogToolClient(config, {
+      request: async () => ({
+        status: 400,
+        body: Buffer.from(
+          JSON.stringify({
+            ok: false,
+            error: { code: 'INVALID_REQUEST', message: serverMessage },
+          }),
+        ),
+      }),
+    }).createDraft(input),
+    (error) => {
+      captured = error;
+      return true;
+    },
+  );
+  assert.equal(captured.status, 400);
+  assert.equal(captured.code, 'INVALID_REQUEST');
+  assert.equal(captured.serverMessage, serverMessage);
+  assert.match(captured.message, /HTTP 400 INVALID_REQUEST/);
+  assert(captured.message.includes(serverMessage));
+  assert.deepEqual(formatBlogToolFailure(captured), {
+    ok: false,
+    state: 'operation-unconfirmed',
+    status: 400,
+    code: 'INVALID_REQUEST',
+    serverMessage,
+    message: captured.message,
+  });
+
+  // Control characters or oversized text are never echoed into the operator message.
+  for (const raw of ['bad\nline', 'bad\u009bline', 'x'.repeat(241)]) {
+    let unsafe;
+    await assert.rejects(
+      createBlogToolClient(config, {
+        request: async () => ({
+          status: 400,
+          body: Buffer.from(
+            JSON.stringify({
+              ok: false,
+              error: { code: 'bad-code', message: raw },
+            }),
+          ),
+        }),
+      }).createDraft(input),
+      (error) => {
+        unsafe = error;
+        return true;
+      },
+    );
+    assert(!unsafe.message.includes(raw));
+    assert.doesNotMatch(unsafe.message, /bad-code/);
+    assert.equal(formatBlogToolFailure(unsafe).code, undefined);
+    assert.equal(formatBlogToolFailure(unsafe).serverMessage, undefined);
+  }
+  assert.deepEqual(formatBlogToolFailure(new Error('private path /secret')), {
+    ok: false,
+    state: 'operation-unconfirmed',
+    message: '网站操作尚未确认，请保留原任务检查连接或凭证维护记录。',
+  });
+});

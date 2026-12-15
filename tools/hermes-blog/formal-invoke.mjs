@@ -1,7 +1,6 @@
 import { isAbsolute } from 'node:path';
 import { z } from 'zod';
-import { BlogToolError } from './client.mjs';
-import { createBlogToolClient } from './client.mjs';
+import { createBlogToolClient, formatBlogToolFailure } from './client.mjs';
 import { readPrivateJson } from './credential-file.mjs';
 import { completeImageJob } from './image-client.mjs';
 import { kbDraftRequest } from './kb-draft.mjs';
@@ -107,16 +106,6 @@ try {
     }
   }
 } catch (error) {
-  console.log(
-    JSON.stringify({
-      ok: false,
-      state: 'operation-unconfirmed',
-      ...(error instanceof BlogToolError && error.receipt ? error.receipt : {}),
-      message:
-        error instanceof BlogToolError
-          ? error.message
-          : '网站操作尚未确认，请保留原任务检查连接或凭证维护记录。',
-    }),
-  );
+  console.log(JSON.stringify(formatBlogToolFailure(error)));
   process.exitCode = 1;
 }
