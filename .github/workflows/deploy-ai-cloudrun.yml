@@ -198,6 +198,12 @@ jobs:
       - name: Unit tests, including the deployment contracts
         run: pnpm test
 
+      - name: Check document storage and both startup modes offline
+        if: inputs.storage == 'docstore-serve'
+        run: |
+          pnpm --filter @vibelingan-channel/ai-store --filter @vibelingan-channel/ai-bff --filter @vibelingan-channel/ai-worker build
+          bash scripts/chat-store-tests/run.sh
+
       # Engine, adapter, policy, store, BFF and worker. Root `pnpm test` leaves
       # out the ones that need a database; they run here, where one exists.
       - name: AI package tests
