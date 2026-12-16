@@ -1,5 +1,6 @@
 /** Run from the repo root with the BFF's tsx loader. Only loopback HTTP and synthetic inputs. */
 import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { mkdtemp, rm } from 'node:fs/promises';
@@ -7,6 +8,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as wait } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
 import { chromium } from '@playwright/test';
 import { createAiBffServer } from '../../apps/ai-bff/src/server.ts';
 import { processOne, runWorkerPool } from '../../apps/ai-worker/src/worker.ts';
@@ -22,6 +24,8 @@ const concurrency = Number(process.argv[2] ?? 1);
 const delayMs = Number(process.argv[3] ?? 1500);
 assert.ok(Number.isInteger(concurrency) && concurrency >= 1 && concurrency <= 8);
 assert.ok(Number.isInteger(delayMs) && delayMs >= 0 && delayMs <= 10000);
+const releaseProbe = process.argv[4] === '--release-probe';
+assert.ok(!process.argv[4] || releaseProbe);
 const host = '127.0.0.1';
 const fixture = memoryDatabase();
 const env = {
@@ -137,6 +141,20 @@ try {
   await once(server, 'listening');
   const proxy = `http://${host}:${server.address().port}`;
   web = await createServer({
+    plugins: releaseProbe
+      ? [
+          {
+            name: 'local-v1-chat-probe',
+            enforce: 'pre',
+            transform(code, id) {
+              if (!id.endsWith('/src/islands/ai/preview/legacy-feedback.tsx')) return;
+              // Exercise V1 across two loopback origins so even the preflights run.
+              assert.ok(code.includes('apiBase="/api/ai-test"'));
+              return code.replace('apiBase="/api/ai-test"', `apiBase={${JSON.stringify(proxy)}}`);
+            },
+          },
+        ]
+      : [],
     configFile: join(root, 'apps/site/assistant-preview.vite.ts'),
     root: join(root, 'apps/site'),
     cacheDir,
@@ -157,8 +175,6 @@ try {
   await web.listen();
   const origin = `http://${host}:${web.httpServer.address().port}`;
   origins.add(origin);
-  browser = await chromium.launch({ headless: true });
-  const visitors = await Promise.all(Array.from({ length: 10 }, () => prepare(browser, origin)));
   pool = runWorkerPool(
     {
       pollMs: config.pollMs,
@@ -168,6 +184,40 @@ try {
     },
     concurrency,
   );
+  if (releaseProbe) {
+    for (const args of [['--legacy'], []]) {
+      const { stdout } = await promisify(execFile)(
+        process.execPath,
+        [join(root, 'scripts/chat-store-tests/official-e2e.mjs'), '--self-test', ...args],
+        {
+          env: {
+            ...process.env,
+            LOCAL_PREVIEW_SITE: origin,
+            EXPECTED_CHAT_ORIGIN: args.length ? proxy : origin,
+          },
+        },
+      );
+      console.log(args.length ? 'v1' : 'v2', stdout.trim());
+    }
+    assert.equal(runs, 20);
+    assert.deepEqual(errors, []);
+  } else {
+    await loadTen(origin);
+  }
+} finally {
+  stop = true;
+  await browser?.close();
+  await web?.close();
+  await pool;
+  if (server.listening) await new Promise((resolve) => server.close(resolve));
+  await Promise.all([api.store.close(), jobs.store.close()]);
+  fixture.close();
+  await rm(cacheDir, { recursive: true, force: true });
+}
+
+async function loadTen(origin) {
+  browser = await chromium.launch({ headless: true });
+  const visitors = await Promise.all(Array.from({ length: 10 }, () => prepare(browser, origin)));
   await Promise.all(
     visitors.map(({ page }) => page.getByRole('button', { name: 'Send', exact: true }).click()),
   );
@@ -208,13 +258,4 @@ try {
     assert.deepEqual(r.requests, r.requests.length === 4 ? [201, 202, 200, 200] : [201, 202, 200]);
     assert.ok(r.thinking != null && r.thinking <= r.firstText && r.firstText <= r.done);
   }
-} finally {
-  stop = true;
-  await browser?.close();
-  await web?.close();
-  await pool;
-  if (server.listening) await new Promise((resolve) => server.close(resolve));
-  await Promise.all([api.store.close(), jobs.store.close()]);
-  fixture.close();
-  await rm(cacheDir, { recursive: true, force: true });
 }
