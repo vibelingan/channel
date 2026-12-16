@@ -115,7 +115,7 @@ A-1-5 空描述补写 11 款);其余:B-3 厂房两主体数字、15/60 天依据
 
 ### 复核方法
 
-- `packages/shared/src/catalog/storefront-copy.ts` 按完整行匹配两种厂家介绍、服务广告、公司宣传及导航占位行。保留不认识的段落。标题只处理明确前缀和多余空格，保留可能含品牌、删后残缺或无法识别商品类型的标题。规则版本随文案规则更新。
+- `packages/shared/src/catalog/storefront-copy.ts` 按完整行匹配两种厂家介绍、服务广告、公司宣传及导航占位行。保留不认识的段落。标题只处理明确促销前缀、多余空格和已确认粘连的完整单词。命中品牌词表、删后残缺或无法识别商品类型时保留原有前缀。仅在已核对的原句中把 avaliable 更正为 available，分段备注与功能栏同步更正。规则版本随文案规则更新。
 - `catalog-detail-staging.ts` 在现有私有回执中补记标题来源，沿用描述的来源标记。新商品走正常审批，网站继续只读已批准的版本。旧版缺标记时，必须是同一来源和同一商品，且字段与原文相同才能处理。没有批准记录的老式列表商品不改。相同字节不能证明历史上没人编辑过，明确记录为人工的字段优先保留。
 - 复核时从有权限的环境只读导出已发布、未归档的商品，每行一条 JSON。只取 `_id`、`published`、`archived`、`catalogDetailPublication`、`catalogDetailApprovalReceipt.{revision,supplierParts}`、`alibabaPrimarySourceKey`、`detailSourceOwner`、`detailSourceCandidate.{_id,name,descriptionText}`。输入输出放在仓库外的私有目录。执行 `apps/site/node_modules/.bin/tsx scripts/catalog-copy-review.ts "$INPUT" "$NEW_OUTPUT"`，按商品编号、批准版本和规则版本查看前后差异，再对照对应构建的搜索摘要。脚本不连接云端，不自动写回。新品第一批建议人工抽查 20 款。
 - 只在发布程序完整更新后台、公共接口和静态页面后核验官网。回退使用上一版程序与当前商品数据，不能覆盖后续人工编辑。

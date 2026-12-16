@@ -1,6 +1,6 @@
 import type { CatalogDetailPublication } from './public-version.ts';
 
-export const STOREFRONT_COPY_VERSION = '2026-12-17.1';
+export const STOREFRONT_COPY_VERSION = '2026-12-17.2';
 const manufacturer = 'Experienced Headphones Manufacturer';
 const company =
   'Channel Technology Ltd is engaged in the research, development, production, and sale of ';
@@ -56,6 +56,22 @@ const templates = [
   ['Related Products', 'WHY US', 'FAQ'],
 ];
 
+// Limit the correction to this supplier's known sentence. No substitutions
+// in arbitrary identifiers, product facts or compatibility claims.
+function fixSpelling(text: string) {
+  return text.replace(
+    /(connections to Phones, Tablets, TV and PC which (?:BT )?(?:is )?)avaliable\b/g,
+    '$1available',
+  );
+}
+
+const joinedWords = new Map([
+  ['WiredHeadset', 'Wired Headset'],
+  ['AudioHeadset', 'Audio Headset'],
+  ['ReductionSubwoofer', 'Reduction Subwoofer'],
+  ['EarphonesSupport', 'Earphones Support'],
+]);
+
 // Match whole lines only. Never cut everything after a heading or guess facts.
 function cleanDescription(text: string) {
   const lines = text.split(/\r?\n/);
@@ -75,7 +91,10 @@ function cleanDescription(text: string) {
     if (match[0] === factory[0] && lines[i - 1] === 'Related Products') removed.add(i - 1);
     for (let j = 0; j < match.length; j++) removed.add(i++);
   }
-  if (!removed.size) return;
+  if (!removed.size) {
+    const description = fixSpelling(text);
+    return description === text ? undefined : { description, keep: () => true };
+  }
   const kept = lines.filter((_, i) => !removed.has(i));
   if (kept[0] === 'Product Description') {
     removed.add(lines.indexOf('Product Description'));
@@ -107,7 +126,7 @@ function cleanDescription(text: string) {
     }
     return true;
   }
-  return { description, keep };
+  return { description: fixSpelling(description), keep };
 }
 
 export const storefrontBrand =
@@ -132,7 +151,11 @@ function cleanName(original: string) {
     )
   )
     return original;
-  return title;
+  const spaced = title
+    .split(' ')
+    .map((word) => joinedWords.get(word) ?? word)
+    .join(' ');
+  return spaced.length <= 1000 ? spaced : title;
 }
 
 function field(obj: unknown, key: string): unknown {
@@ -173,7 +196,23 @@ export function storefrontCopy(product: object, publication: CatalogDetailPublic
   return {
     ...publication,
     header: { ...base, name, ...(edit.description ? { descriptionText: edit.description } : {}) },
-    ...(content ? { content: { ...content, notes: content.notes.filter(edit.keep) } } : {}),
-    ...(noteBlocks ? { noteBlocks: noteBlocks.filter((block) => edit.keep(block.text)) } : {}),
+    ...(content
+      ? {
+          content: {
+            ...content,
+            notes: content.notes.filter(edit.keep).map(fixSpelling),
+            specifications: content.specifications.map((item) =>
+              item.name === 'Function' ? { ...item, value: fixSpelling(item.value) } : item,
+            ),
+          },
+        }
+      : {}),
+    ...(noteBlocks
+      ? {
+          noteBlocks: noteBlocks
+            .filter((block) => edit.keep(block.text))
+            .map((block) => ({ ...block, text: fixSpelling(block.text) })),
+        }
+      : {}),
   };
 }

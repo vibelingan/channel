@@ -162,3 +162,42 @@ test('hide a template-only description when approved specifications remain, incl
   assert.deepEqual(view.noteBlocks, []);
   assert.deepEqual(view.content?.notes, []);
 });
+
+test('literal spelling fixes stay consistent in structured and plain text without changing model tokens or manual copy', () => {
+  const raw = 'BT connections to Phones, Tablets, TV and PC which BT is avaliable';
+  const corrected = raw.replace('avaliable', 'available');
+  const source = {
+    ...header,
+    name: 'P2961 WiredHeadset AudioHeadset X-WiredHeadset-9',
+    descriptionText: raw,
+  };
+  const spec = { name: 'Function', value: raw };
+  const approved = {
+    ...publication,
+    header: source,
+    content: { ...publication.content, specifications: [spec], notes: [`Function — ${raw}`] },
+    noteBlocks: [{ kind: 'paragraph', text: `Function — ${raw}` }],
+  };
+  const doc = { ...linked, detailSourceCandidate: source, catalogDetailPublication: approved };
+  const v = read(doc);
+  assert.equal(v.header.name, 'P2961 Wired Headset Audio Headset X-WiredHeadset-9');
+  assert.equal(v.header.descriptionText, corrected);
+  assert.deepEqual(v.content?.specifications, [{ ...spec, value: corrected }]);
+  assert.equal(v.content?.notes[0], `Function — ${corrected}`);
+  assert.equal(v.noteBlocks?.[0]?.text, v.content?.notes[0]);
+  assert.deepEqual(
+    read({
+      ...doc,
+      catalogDetailApprovalReceipt: {
+        revision: 'r1',
+        supplierParts: { name: false, description: false },
+      },
+    }),
+    approved,
+  );
+  assert.equal(
+    read({ ...doc, detailSourceCandidate: { ...source, descriptionText: 'another' } }).header
+      .descriptionText,
+    raw,
+  );
+});
