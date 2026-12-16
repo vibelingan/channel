@@ -436,3 +436,51 @@ test('public row variants and change tracking use the same deterministic capped 
     before,
   );
 });
+
+test('approved supplier cleanup reaches text and sections readers without exposing the approval receipt', async () => {
+  const service = [
+    'Hot Sale Headphones Headsets',
+    '&hearts; Our services',
+    '1. Sample can be provided.',
+    '2. Small volume orders accepted.',
+    '3. OEM and ODM are welcome.',
+  ];
+  const spec = 'Driver: 40 mm';
+  const notes = [service.join(' ').replace('&hearts;', '♥'), spec];
+  const raw = {
+    ...header('linked'),
+    name: 'Hot Selling Studio Headset',
+    descriptionText: [...service, spec].join('\n'),
+  };
+  const product = approved('linked', {
+    alibabaPrimarySourceKey: 'private-link',
+    catalogDetailApprovalReceipt: {
+      revision: 'r1',
+      supplierParts: { name: true, description: true, gallery: false, descriptionImages: false },
+    },
+    catalogDetailPublication: {
+      state: 'approved',
+      revision: 'r1',
+      header: raw,
+      variantCount: 0,
+      variantStorage: 'immutable-v1',
+      content: { schemaVersion: 'catalog-content-v1', specifications: [], packaging: [], notes },
+      noteBlocks: notes.map((text) => ({ kind: 'paragraph', text })),
+    },
+  });
+  setAdapter(new ReadOnlyAdapter({ products: [product] }));
+  for (const sections of [false, true]) {
+    const result = await getProductDetail('linked', 1, 50, 'r1', sections, sections);
+    assert.ok(result.ok);
+    assert.equal(result.data.name, 'Studio Headset');
+    assert.equal(result.data.descriptionText, spec);
+    assert.doesNotMatch(
+      JSON.stringify(result),
+      /private-link|supplierParts|Our services|Hot Selling/,
+    );
+    if (sections) {
+      assert.ok('noteBlocks' in result.data);
+      assert.deepEqual(result.data.noteBlocks, [{ kind: 'paragraph', text: spec }]);
+    }
+  }
+});

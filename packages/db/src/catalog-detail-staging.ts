@@ -328,7 +328,17 @@ function supplierParts(product: CollectionDoc) {
   const before = field(product.catalogDetailApprovalReceipt, 'supplierParts');
   const header = field(product.catalogDetailPublication, 'header');
   const stillOwned = (key: string, unedited: boolean) => field(before, key) === true && unedited;
+  const sourceName = field(product.detailSourceCandidate, 'name');
   return {
+    ...(typeof product.alibabaPrimarySourceKey === 'string' &&
+    product.detailSourceOwner === `alibaba:${product.alibabaPrimarySourceKey}`
+      ? {
+          name:
+            typeof product.name === 'string' &&
+            (product.name === sourceName ||
+              stillOwned('name', product.name === field(header, 'name'))),
+        }
+      : {}),
     description:
       text(product.description) === text(supplierText) ||
       stillOwned(
