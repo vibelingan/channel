@@ -58,3 +58,7 @@
 | 操作文档与自主运营 (U2) | 甲方按文档完成一次改文案与一次新增商品（测试稿） | 待安排 | 须由甲方本人按 V1.1 第 13 天安排实操并归档结果 |
 | 访问统计与搜索数据 | GA4（另见独立 PR #96）与 Search Console 归属/报表核对 | 待甲方确认账号 | 不由本线程接管 GA4 或 SEO |
 | 询盘实测 (U3 / A-3) | 同一笔询盘的提交、后台保存与甲方收件凭据 | 原询盘线程负责 | 本线程不重复发测试询盘 |
+
+## 2026-12-17 商品文案后续
+
+原文案包中的“建议改动”容易被理解为“已经改库”。本次改为“本地试算的官网展示差异”。核对了 `detail-candidate.ts`、`catalog-detail-staging.ts`、`public-version.ts`、`public-projection.ts`、`catalog-detail.ts`、`CatalogSpecifications.tsx` 和 `product-page.ts`。阿里原始资料、网站编辑字段、批准原文仍分开保留。未调用模型生成新承诺。策略助手已复核 V1.1，业务例外待确认。验证方法见[总览](00-OVERVIEW.md)，实测结果记录在对应 PR。尚未合并或发布。

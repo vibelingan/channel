@@ -1883,3 +1883,64 @@ test('legacy staged approval rejects a returned image with another identity befo
   assert.deepEqual(result, { ok: false, code: 'MEDIA_NOT_READY' });
   assert.deepEqual(h.store(), before);
 });
+
+test('new Alibaba approvals preserve per-field copy ownership through later supplier changes and manual edits', async () => {
+  const supplier = {
+    schemaVersion: 'catalog-product-detail-v1',
+    _id: 'p',
+    name: 'Hot Selling U40 USB Headset',
+    images: ['/api/images/image'],
+    facts: [],
+    offers: [],
+    descriptionText: 'Cable 1 m',
+  };
+  const approve = async (extra: Record<string, unknown>) => {
+    const h = fixture(0, undefined, {
+      alibabaPrimarySourceKey: 'source',
+      name: supplier.name,
+      description: supplier.descriptionText,
+      detailSourceCandidate: supplier,
+      ...extra,
+    });
+    const begin = await h.run((tx) => beginStagedApproval(tx, 'admin', h.prepared));
+    assert.ok(begin.ok);
+    assert.ok((await h.run((tx) => finishStagedApproval(tx, 'admin', begin.jobId))).ok);
+    const saved = h.row('products', 'p');
+    const { resolvePublicVersion } = await import(
+      '@vibelingan-channel/shared/catalog-public-version'
+    );
+    const view = resolvePublicVersion(saved, { detailEnabled: true });
+    assert.equal(view.kind, 'approved');
+    assert.equal(saved.name, extra.name ?? supplier.name);
+    return view.publication.header;
+  };
+  assert.equal((await approve({})).name, 'U40 USB Headset');
+  assert.equal((await approve({ description: 'Manual copy' })).descriptionText, 'Manual copy');
+  assert.equal(
+    (await approve({ name: 'Hot Selling My Studio Headset' })).name,
+    'Hot Selling My Studio Headset',
+  );
+  assert.equal(
+    (
+      await approve({
+        catalogDetailApprovalReceipt: {
+          revision: 'old',
+          supplierParts: {
+            name: true,
+            description: true,
+            gallery: false,
+            descriptionImages: false,
+          },
+        },
+        catalogDetailPublication: {
+          state: 'approved',
+          revision: 'old',
+          header: supplier,
+          variantCount: 0,
+        },
+        detailSourceCandidate: { ...supplier, name: 'New supplier name' },
+      })
+    ).name,
+    'U40 USB Headset',
+  );
+});
