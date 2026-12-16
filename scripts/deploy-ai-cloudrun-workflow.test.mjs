@@ -484,3 +484,159 @@ test('plan uses the real offline planner with presence flags only, no cloud acce
   assert.notEqual(run({ AI_MODEL_API_KEY: '' }).status, 0);
   assert.equal(run({ AI_DOCSTORE_APIKEY: '' }).status, 0);
 });
+
+test('a failed or undelivered document worker leaves the public entrypoint untouched', async () => {
+  const script = readFileSync(new URL('./deploy-ai-cloudrun.mjs', import.meta.url), 'utf8');
+  const steps = script.slice(
+    script.indexOf('  const deployments = [];'),
+    script.indexOf('  const bff = deployments.find'),
+  );
+  const defs = [
+    { name: 'ai-bff', publicAccess: true },
+    { name: 'ai-worker', publicAccess: false },
+  ];
+  for (const fault of ['build', 'stale', 'partial', 'failed-repair', 'config', 'startup', null]) {
+    const history = [];
+    const check = runInNewContext(`(async () => { ${steps} })()`, {
+      defs,
+      backend: 'docstore',
+      usingDocuments: true,
+      ctx: { envId: 'test' },
+      env: {},
+      commit: 'fixture',
+      stagingRoot: 'fixture',
+      rmSync() {},
+      log() {},
+      currentDeployId: async () => '018',
+      stageService: ({ name }) => name,
+      cloudRunDeployArgs: ({ name }) => name,
+      cloudRunNetworkApiArgs: ({ name }) => name,
+      callTool(method, name) {
+        history.push(`${method}:${name}`);
+        return {};
+      },
+      async waitForDeploys(batch) {
+        if (fault === 'build') throw new Error('build');
+        for (const item of batch) {
+          item.detail = {
+            latestDeploy: { Status: 'normal', DeployId: '019', IsReleasing: false },
+            service: {
+              ServerConfig: {},
+              OnlineVersionInfos: [
+                {
+                  VersionName: item.def.name + (fault === 'stale' ? '-018' : '-019'),
+                  FlowRatio: fault === 'partial' ? '40' : '100',
+                },
+              ],
+            },
+          };
+        }
+      },
+      networkBindingProblems: () => (fault === 'failed-repair' ? ['network'] : []),
+      async waitForNetworkUpdates(batch) {
+        if (batch.length) throw new Error('repair');
+      },
+      deployedConfigProblems(def) {
+        history.push(`verified:${def.name}`);
+        return fault === 'config' ? ['config mismatch'] : [];
+      },
+      printProcessLog: () => [],
+      workerStartupVerdict: () => ({
+        verdict: fault === 'startup' ? 'database_unavailable' : 'unknown',
+      }),
+    });
+    if (fault) {
+      await assert.rejects(check);
+      assert.deepEqual(
+        history.filter((item) => item.startsWith('manageCloudRun:')),
+        ['manageCloudRun:ai-worker'],
+        fault,
+      );
+    } else {
+      await check;
+      assert.deepEqual(history, [
+        'manageCloudRun:ai-worker',
+        'verified:ai-worker',
+        'manageCloudRun:ai-bff',
+        'verified:ai-bff',
+      ]);
+    }
+  }
+});
+
+test('a document smoke timeout never submits a second billable question', async () => {
+  const source = readFileSync(new URL('./deploy-ai-cloudrun.mjs', import.meta.url), 'utf8');
+  const smoke = source.slice(
+    source.indexOf('async function smokeRoundTrip('),
+    source.indexOf('function summarize('),
+  );
+  let calls = 0;
+  await assert.rejects(
+    runInNewContext(`${smoke}\nsmokeRoundTrip('https://example.invalid','docstore')`, {
+      process: { execPath: 'node', env: {} },
+      join: () => 'smoke',
+      root: '.',
+      SMOKE_ATTEMPTS: 3,
+      log() {},
+      delay: async () => {},
+      execFileSync() {
+        calls++;
+        throw new Error('timeout');
+      },
+    }),
+    /post-deploy question/,
+  );
+  assert.equal(calls, 1);
+});
+
+test('the smoke checks a live database, keeps writes on the original host and requires an answer', async () => {
+  const smoke = readFileSync(new URL('./smoke-ai-bff.mjs', import.meta.url), 'utf8');
+  async function run(text, database) {
+    const requests = [];
+    await runInNewContext(`(async () => { ${smoke} })()`, {
+      process: {
+        argv: ['node', 'smoke', 'https://example.invalid'],
+        env: { AI_STORE_BACKEND: 'docstore' },
+      },
+      AbortController,
+      AbortSignal,
+      setTimeout,
+      clearTimeout,
+      TextDecoder,
+      crypto: globalThis.crypto,
+      console: { log() {} },
+      async fetch(url, options) {
+        requests.push(options.redirect);
+        const service = 'channel-ai-bff';
+        if (url.endsWith('/healthz')) return Response.json({ service, status: 'live' });
+        if (url.endsWith('/readyz'))
+          return Response.json({
+            service,
+            status: 'ready',
+            database: { database, isolation: 'snapshot' },
+          });
+        if (url.endsWith('/conversations'))
+          return Response.json({ conversationId: 'test', credential: 'fixture' }, { status: 201 });
+        if (url.endsWith('/messages')) return new Response('', { status: 202 });
+        assert.ok(url.endsWith('/events'));
+        return new Response(`data: ${JSON.stringify({ type: 'final', text })}\n\n`);
+      },
+    });
+    return requests;
+  }
+  await assert.rejects(run('  ', 'live'), /empty answer/);
+  await assert.rejects(run('Yes', 'unavailable'), /readiness contract/);
+  assert.deepEqual(await run('Yes', 'live'), Array(5).fill('error'));
+});
+
+test('publishing document storage runs the isolated storage and entrypoint tests before deployment', () => {
+  const step = verify.steps.find(({ run }) =>
+    run?.includes('bash scripts/chat-store-tests/run.sh'),
+  );
+  assert.equal(step?.if, "inputs.storage == 'docstore-serve'");
+  assert.match(
+    step.run,
+    /--filter @vibelingan-channel\/ai-bff .*--filter @vibelingan-channel\/ai-worker build\s+bash scripts\/chat-store-tests\/run.sh/,
+  );
+  assert.ok(!step.env, 'the isolated tests must not inherit database credentials');
+});
