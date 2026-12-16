@@ -78,13 +78,29 @@ node --import ./apps/ai-bff/node_modules/tsx/dist/loader.mjs scripts/chat-store-
 确认上海正式运行版本、两个服务就绪、集合独立、知识库和模型处理地域符合要求后，先从官网入口提交一条合成产品问题。核对内容正确、数据归属和运行日志，再从 Ask our AI 打开 10 个隔离浏览器会话，同时各提一个不含个人资料的问题，禁止提交询盘或发信。分别记录提交跨度、首个提示、第一段正文、后续正文、完成时间、超时、429 和 5xx。要求 10 个独立会话均收到各自正确回答，核对长答在完成前是否已有可见正文。若要求手动恢复或收到异常，记录服务端排队、模型耗时和限流，核对点击恢复没有再次提交问题，停止扩大负载。不得把 API 已受理或某个页面已显示 Thinking 算为完成。
 
 
-下列 scripts/chat-store-tests/official-e2e.mjs 命令只适用于确认启用了新版组件的页面。先核对服务实际运行的提交和官网调用的服务地址，再给本次命令设置 CONFIRMED_CHAT_RELEASE 为完整提交号、EXPECTED_CHAT_ORIGIN 为官网聊天接口的 HTTPS 来源。运行 node scripts/chat-store-tests/official-e2e.mjs --one，核对临时目录内的回答、会话和日志后再单独运行 --ten。脚本检查就绪状态和文档库隔离级别，拦截重复提交和询盘写入，记录显示耗时。报告里的提交号来自操作者输入，回答是否正确须对照产品资料。12 月 16 日脚本自身在本地完成 10 次隔离浏览器提问。官网正式 readyz 返回 503，数据库不可用，没有对线上发送模拟提问。
+正式验收先核对线上服务的完整提交号、网站实际调用的聊天地址和组件版本。把核对过的服务提交号放入 CONFIRMED_CHAT_RELEASE，服务来源放入 EXPECTED_CHAT_ORIGIN，只写 HTTPS 协议和主机。脚本记录提交号，不替操作人核实已部署的程序。
+
+| 页面 | 先测一人 | 核对回答和服务日志后再测十人 |
+| --- | --- | --- |
+| 现用旧版，路径 /api/ai/conversations | `node scripts/chat-store-tests/official-e2e.mjs --one --legacy` | `node scripts/chat-store-tests/official-e2e.mjs --ten --legacy` |
+| 新版，路径 /api/ai/v2/conversations | `node scripts/chat-store-tests/official-e2e.mjs --one` | `node scripts/chat-store-tests/official-e2e.mjs --ten` |
+
+只运行与实际网页匹配的一行。脚本先确认数据库可用且隔离方式符合要求。网页与聊天服务分属两个来源时，另向服务直接发送三次跨域预检，核对返回的允许来源、方法和请求头，再核对聊天写入的原始响应头。浏览器只允许点击后的新会话、指定提问和该会话的回答读取。错误来源、写入重定向、重复提问、串用会话和询盘写入均不能通过。旧版还会把网页显示的回答与结束事件中的原文比对。保留页面实读和时间记录，逐份核对产品事实，不凭网页显示完成就判定建议正确。
+
+本机可先运行以下两项。第二项只连接本机，旧版网页和接口分别使用两个地址，新版使用同源代理。只在本地预览中把旧版的测试接口地址指向本机服务，正式网页不变。
+
+```bash
+node --test scripts/chat-store-tests/release-guard.test.mjs
+node --import ./apps/ai-bff/node_modules/tsx/dist/loader.mjs scripts/chat-store-tests/browser-load.mjs 4 1500 --release-probe
+```
+
+12 月 16 日，4 项保护测试通过。浏览器旧版 10 人在 207 毫秒内提交，1.670 至 4.460 秒完成。新版 10 人在 243 毫秒内提交，1.840 至 4.650 秒完成。共 20 个独立会话，20 次模拟生成，逐份读回了相同的预设回答。隐藏正文后再查可见性，两版都识别为不可见。旧版还独立通过本机跨域预检。原有负载模式单独复跑 10 人也通过。原机记录在 output/acceptance/1216/release-check-final2/。这些结果验证了浏览器和脚本，模型为 FakeEngine，云库传输由内存数据库替代。不同问题的回答归属另见下方旧版逐条测试。官网就绪检查仍返回 503，未向正式页面提交问题。
 
 <a id="legacy-1216"></a>
 
 ### 12 月 16 日补测旧版页面
 
-本次对照 AssistantWidget.tsx、scripts/chat-store-tests/official-e2e.mjs 及官网公开脚本。更正“只有新版能续读”的说法。旧版也能循环读取。新版新增收到明确到时标记后再读一次。正式脚本只允许 /api/ai/v2 的新建和提问，还依赖新版完成提示，不能拿它直接验旧网页，不能仅放开请求路径就宣布通过。
+本次对照 AssistantWidget.tsx、scripts/chat-store-tests/official-e2e.mjs 及官网公开脚本。更正“只有新版能续读”的说法。旧版也能循环读取。新版新增收到明确到时标记后再读一次。发现当时的正式脚本只允许新版请求，还依赖新版完成提示。上方已补齐旧版验收，要求正文可见、输入框恢复可用、回答与服务端终稿一致。
 
 在 4b84072b 本机用 Chromium、实际旧组件、聊天接口、四路工作进程和 CloudBase SDK 1.4.3 复测。模型由 FakeEngine 模拟，文档库传输由内存 SQLite 代替。原机忽略目录 output/acceptance/1216/legacy-check/ 下的 run.sh 可传入下列模式，回执为同名 JSON，不进 Git。
 
