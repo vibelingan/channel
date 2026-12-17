@@ -15,3 +15,13 @@ export {
   type RunExecutionContext,
   type RunUsage,
 } from './store.ts';
+export { createDocumentStore } from './docstore-driver.ts';
+export {
+  type AiStorePort,
+  type DocumentBinding,
+  type DocumentStore,
+  type DocumentStoreFactory,
+  type RuntimeStore,
+  selectAiStore,
+  STORE_METHODS,
+} from './runtime.ts';

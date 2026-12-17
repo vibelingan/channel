@@ -50,6 +50,9 @@ importers:
 
   apps/ai-bff:
     dependencies:
+      '@cloudbase/node-sdk':
+        specifier: 3.18.3
+        version: 3.18.3
       '@vibelingan-channel/ai-contracts':
         specifier: workspace:*
         version: link:../../packages/ai-contracts
@@ -84,6 +87,9 @@ importers:
 
   apps/ai-worker:
     dependencies:
+      '@cloudbase/node-sdk':
+        specifier: 3.18.3
+        version: 3.18.3
       '@vibelingan-channel/ai-contracts':
         specifier: workspace:*
         version: link:../../packages/ai-contracts
@@ -535,6 +541,9 @@ importers:
 
   packages/ai-store:
     dependencies:
+      '@cloudbase/node-sdk':
+        specifier: 3.18.3
+        version: 3.18.3
       '@vibelingan-channel/ai-contracts':
         specifier: workspace:*
         version: link:../ai-contracts
@@ -1091,6 +1100,10 @@ packages:
 
   '@cloudbase/node-sdk@3.17.2':
     resolution: {integrity: sha512-74ekvRsdmeGch9hFHkQnjHPTEfk8k09iQFvI1aAo48ZsbLqK3czqj/3GoVpSkw5+eYe05tZV13Ct/kWiV5tuGg==}
+    engines: {node: '>=12'}
+
+  '@cloudbase/node-sdk@3.18.3':
+    resolution: {integrity: sha512-qluLOIyPhK8AWmUeS1Qt/S4cV/07pv/L79Cne8beFove775FL9Wi2tSsawZuwGUygIUySljqQaLPUl+lrJ4Leg==}
     engines: {node: '>=12'}
 
   '@cloudbase/signature-nodejs@1.1.0':
@@ -6946,6 +6959,28 @@ snapshots:
       - utf-8-validate
 
   '@cloudbase/node-sdk@3.17.2':
+    dependencies:
+      '@cloudbase/ai': 2.30.0
+      '@cloudbase/app': 2.32.0(@cloudbase/signature-nodejs@2.2.0)(jsonwebtoken@9.0.3)
+      '@cloudbase/database': 1.4.3
+      '@cloudbase/signature-nodejs': 2.2.0
+      '@cloudbase/types': 2.32.0
+      '@cloudbase/wx-cloud-client-sdk': 1.7.1
+      agentkeepalive: 4.6.0
+      axios: 0.27.2
+      form-data: 4.0.6
+      http-proxy-agent: 5.0.0
+      https-proxy-agent: 5.0.1
+      jsonwebtoken: 9.0.3
+      retry: 0.13.1
+      web-streams-polyfill: 4.3.0
+      xml2js: 0.6.2
+    transitivePeerDependencies:
+      - debug
+      - supports-color
+      - ws
+
+  '@cloudbase/node-sdk@3.18.3':
     dependencies:
       '@cloudbase/ai': 2.30.0
       '@cloudbase/app': 2.32.0(@cloudbase/signature-nodejs@2.2.0)(jsonwebtoken@9.0.3)

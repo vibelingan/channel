@@ -11,6 +11,7 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
+    "@cloudbase/node-sdk": "3.18.3",
     "@vibelingan-channel/ai-contracts": "workspace:*",
     "@vibelingan-channel/ai-engine": "workspace:*",
     "@vibelingan-channel/ai-engine-anythingllm": "workspace:*",

@@ -4,7 +4,8 @@ name: Deploy AI CloudRun
 # one commit, then asks them a real question (scripts/deploy-ai-cloudrun.mjs).
 # CloudRun builds both images from the commit itself.
 #
-# To deploy a commit, push a tag named ai-cloudrun-deploy-<anything> on it:
+# Shanghai document storage uses manual dispatch on an authorized branch.
+# Do not tag it. Legacy PostgreSQL deployments only, with no collection configured:
 #   git tag ai-cloudrun-deploy-20260915-1 <commit>
 #   git push origin ai-cloudrun-deploy-20260915-1
 # The "test" environment hands its secrets only to the branches and tags it
@@ -16,7 +17,23 @@ on:
   push:
     tags:
       - 'ai-cloudrun-deploy-*'
+  # For Shanghai, select an authorized branch already containing this revision.
+  # Never push a tag for a plan. Deploy tags retain their old PostgreSQL actions.
   workflow_dispatch:
+    inputs:
+      storage:
+        description: 'Preview Shanghai Document DB, publish to it, or run the legacy PostgreSQL action'
+        type: choice
+        required: true
+        default: docstore-plan
+        options:
+          - docstore-plan
+          - docstore-serve
+          - postgres
+      collection:
+        description: 'Exact test / AI_DOCSTORE_NAMESPACE for Shanghai. Leave empty for PostgreSQL.'
+        type: string
+        required: false
 
 permissions:
   contents: read
@@ -28,11 +45,94 @@ concurrency:
   queue: max
 
 jobs:
+  # No verify dependency here: even that job starts a PostgreSQL service.
+  # This job has no cloud credentials. Only presence flags reach the local planner.
+  plan:
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.storage == 'docstore-plan' && github.ref_type == 'branch' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment: test
+    env:
+      CI: 'true'
+      APP_ENV: ${{ vars.APP_ENV || 'test' }}
+      TCB_ENV_ID: ${{ vars.TCB_ENV_ID }}
+      TCB_REGION: ${{ vars.TCB_REGION || 'ap-shanghai' }}
+      AI_VPC_ID: ${{ vars.AI_VPC_ID }}
+      AI_CLOUDRUN_SUBNET_ID: ${{ vars.AI_CLOUDRUN_SUBNET_ID }}
+      CORS_ALLOWED_ORIGINS: ${{ vars.CORS_ALLOWED_ORIGINS }}
+      AI_SITE_ORIGIN: ${{ vars.AI_SITE_ORIGIN }}
+      AI_TRUST_PROXY: ${{ vars.AI_TRUST_PROXY }}
+      AI_ENGINE_ID: ${{ vars.AI_ENGINE_ID }}
+      AI_ENGINE_VERSION: ${{ vars.AI_ENGINE_VERSION }}
+      AI_ENGINE_PROVENANCE_KIND: ${{ vars.AI_ENGINE_PROVENANCE_KIND }}
+      AI_ENGINE_GIT_COMMIT: ${{ vars.AI_ENGINE_GIT_COMMIT }}
+      AI_ENGINE_GIT_REPOSITORY: ${{ vars.AI_ENGINE_GIT_REPOSITORY }}
+      AI_ENGINE_CONFIG_DIGEST: ${{ vars.AI_ENGINE_CONFIG_DIGEST }}
+      AI_ENGINE_IMAGE_DIGEST: ${{ vars.AI_ENGINE_IMAGE_DIGEST }}
+      AI_PROFILE_ID: ${{ vars.AI_PROFILE_ID }}
+      AI_WORKER_CONCURRENCY: ${{ vars.AI_WORKER_CONCURRENCY }}
+      AI_DOCSTORE_MODEL_PROFILE: ${{ vars.AI_DOCSTORE_MODEL_PROFILE }}
+      AI_WORKER_LEASE_SECONDS: ${{ vars.AI_WORKER_LEASE_SECONDS }}
+      AI_MAX_STREAM_DURATION_MS: ${{ vars.AI_MAX_STREAM_DURATION_MS }}
+      AI_MAX_OUTPUT_TOKENS: ${{ vars.AI_MAX_OUTPUT_TOKENS }}
+      AI_MAX_TOOL_CALLS: ${{ vars.AI_MAX_TOOL_CALLS }}
+      AI_APPROVED_SOURCE_PREFIX: ${{ vars.AI_APPROVED_SOURCE_PREFIX }}
+      AI_MODEL_BASE_URL: ${{ vars.AI_MODEL_BASE_URL }}
+      AI_MODEL_ID: ${{ vars.AI_MODEL_ID }}
+      AI_MODEL_THINKING_MODE: ${{ vars.AI_MODEL_THINKING_MODE }}
+      VIBEKB_MCP_URL: ${{ vars.VIBEKB_MCP_URL }}
+      AI_PUBLIC_CATALOG_ORIGIN: ${{ vars.AI_PUBLIC_CATALOG_ORIGIN }}
+      AI_INQUIRY_ENABLED: ${{ vars.AI_INQUIRY_ENABLED }}
+      AI_INQUIRY_BASE_URL: ${{ vars.AI_INQUIRY_BASE_URL }}
+      AI_INQUIRY_AUTH_MODE: ${{ vars.AI_INQUIRY_AUTH_MODE }}
+      SALES_CAM_UIN: ${{ vars.SALES_CAM_UIN }}
+      AI_STORE_BACKEND: docstore
+      AI_CHAT_START_MODE: serve
+      AI_CLOUDRUN_PLAN_ONLY: '1'
+      AI_DOCSTORE_ENV: ${{ vars.TCB_ENV_ID }}
+      AI_DOCSTORE_NAMESPACE: ${{ vars.AI_DOCSTORE_NAMESPACE }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22.13.0
+      - name: Validate Shanghai plan
+        env:
+          REQUESTED: ${{ inputs.collection }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_REF_TYPE" == branch && "$TCB_REGION" == ap-shanghai ]] || {
+            echo "::error::Choose an authorized branch and the Shanghai environment"; exit 1;
+          }
+          [[ "$AI_ENGINE_ID" == vibekb && -n "$TCB_ENV_ID" ]] || {
+            echo "::error::Shanghai requires VibeKB and a configured TCB_ENV_ID"; exit 1;
+          }
+          [[ "$REQUESTED" =~ ^[a-z][a-z0-9_]{1,31}$ && "$REQUESTED" == chat_* && "$REQUESTED" != chat_verify_* && "$REQUESTED" != chat_restore_* && "$REQUESTED" == "$AI_DOCSTORE_NAMESPACE" ]] || {
+            echo "::error::Select the exact approved chat collection in test / AI_DOCSTORE_NAMESPACE"; exit 1;
+          }
+      - name: Preview ai-bff and ai-worker without contacting services
+        env:
+          AI_DOCSTORE_APIKEY: ${{ secrets.AI_DOCSTORE_APIKEY != '' && 'configured' || '' }}
+          AI_IP_HASH_SECRET: ${{ secrets.AI_IP_HASH_SECRET != '' && 'configured' || '' }}
+          AI_MODEL_API_KEY: ${{ secrets.AI_MODEL_API_KEY != '' && 'configured' || '' }}
+          AI_DOCSTORE_GLM_API_KEY: ${{ secrets.AI_DOCSTORE_GLM_API_KEY != '' && 'configured' || '' }}
+          VIBEKB_PUBLIC_API_KEY: ${{ secrets.VIBEKB_PUBLIC_API_KEY != '' && 'configured' || '' }}
+          AI_INQUIRY_TOKEN: ${{ secrets.AI_INQUIRY_TOKEN != '' && 'configured' || '' }}
+          SALES_CAM_SECRET_ID: ${{ secrets.SALES_CAM_SECRET_ID != '' && 'configured' || '' }}
+          SALES_CAM_SECRET_KEY: ${{ secrets.SALES_CAM_SECRET_KEY != '' && 'configured' || '' }}
+        run: node scripts/deploy-ai-cloudrun.mjs --plan-only
+
   # CI runs these checks as well, but separately: a tag push neither waits for CI
   # nor stops when CI fails. Running them here, in a job the deploy needs, is
   # what makes a failing commit impossible to deploy.
   verify:
-    if: ${{ !startsWith(github.ref_name, 'ai-cloudrun-deploy-inspect-identity-') }}
+    if: >-
+      ${{ !startsWith(github.ref_name, 'ai-cloudrun-deploy-inspect-identity-') &&
+          (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' &&
+           (inputs.storage == 'postgres' || inputs.storage == 'docstore-serve'))) }}
     name: Test the commit
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -98,6 +198,12 @@ jobs:
       - name: Unit tests, including the deployment contracts
         run: pnpm test
 
+      - name: Check document storage and both startup modes offline
+        if: inputs.storage == 'docstore-serve'
+        run: |
+          pnpm --filter @vibelingan-channel/ai-store --filter @vibelingan-channel/ai-bff --filter @vibelingan-channel/ai-worker build
+          bash scripts/chat-store-tests/run.sh
+
       # Engine, adapter, policy, store, BFF and worker. Root `pnpm test` leaves
       # out the ones that need a database; they run here, where one exists.
       - name: AI package tests
@@ -107,7 +213,10 @@ jobs:
 
   deploy:
     # This tag is handled by the read-only IAM inspection workflow, never deploy.
-    if: ${{ !startsWith(github.ref_name, 'ai-cloudrun-deploy-inspect-identity-') }}
+    if: >-
+      ${{ !startsWith(github.ref_name, 'ai-cloudrun-deploy-inspect-identity-') &&
+          (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' &&
+           (inputs.storage == 'postgres' || inputs.storage == 'docstore-serve'))) }}
     name: Deploy and verify ai-bff and ai-worker
     needs: verify
     runs-on: ubuntu-latest
@@ -139,6 +248,8 @@ jobs:
       AI_ENGINE_CONFIG_DIGEST: ${{ vars.AI_ENGINE_CONFIG_DIGEST }}
       AI_ENGINE_IMAGE_DIGEST: ${{ vars.AI_ENGINE_IMAGE_DIGEST }}
       AI_PROFILE_ID: ${{ vars.AI_PROFILE_ID }}
+      AI_WORKER_CONCURRENCY: ${{ vars.AI_WORKER_CONCURRENCY }}
+      AI_DOCSTORE_MODEL_PROFILE: ${{ vars.AI_DOCSTORE_MODEL_PROFILE }}
       AI_WORKER_LEASE_SECONDS: ${{ vars.AI_WORKER_LEASE_SECONDS }}
       AI_MAX_STREAM_DURATION_MS: ${{ vars.AI_MAX_STREAM_DURATION_MS }}
       AI_MAX_OUTPUT_TOKENS: ${{ vars.AI_MAX_OUTPUT_TOKENS }}
@@ -164,6 +275,36 @@ jobs:
       SALES_CAM_UIN: ${{ vars.SALES_CAM_UIN }}
 
     steps:
+      - name: Validate storage selection before any online probe
+        id: storage
+        shell: bash
+        env:
+          CHOICE: ${{ inputs.storage }}
+          REQUESTED: ${{ inputs.collection }}
+          AI_DOCSTORE_NAMESPACE: ${{ vars.AI_DOCSTORE_NAMESPACE }}
+        run: |
+          set -euo pipefail
+          if [[ "$GITHUB_EVENT_NAME" == push || "$CHOICE" == postgres ]]; then
+            [[ -z "$AI_DOCSTORE_NAMESPACE" || "$AI_CLOUDRUN_INSPECT_ONLY" == 1 ]] || {
+              echo "::error::A chat collection is configured. Do not replace its services with the PostgreSQL deployment."; exit 1;
+            }
+            [[ -z "$REQUESTED" ]] || { echo "::error::PostgreSQL does not accept a collection"; exit 1; }
+            echo "backend=postgres" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          [[ "$GITHUB_EVENT_NAME" == workflow_dispatch && "$CHOICE" == docstore-serve ]] || exit 1
+          [[ "$AI_CLOUDRUN_INSPECT_ONLY" == 0 && "$AI_CLOUDRUN_NETWORK_ONLY" == 0 ]] || exit 1
+          [[ "$GITHUB_REF_TYPE" == branch && "$TCB_REGION" == ap-shanghai ]] || {
+            echo "::error::Choose an authorized branch and the Shanghai environment"; exit 1;
+          }
+          [[ "$AI_ENGINE_ID" == vibekb && -n "$TCB_ENV_ID" ]] || {
+            echo "::error::Shanghai requires VibeKB and a configured TCB_ENV_ID"; exit 1;
+          }
+          [[ "$REQUESTED" =~ ^[a-z][a-z0-9_]{1,31}$ && "$REQUESTED" == chat_* && "$REQUESTED" != chat_verify_* && "$REQUESTED" != chat_restore_* && "$REQUESTED" == "$AI_DOCSTORE_NAMESPACE" ]] || {
+            echo "::error::Select the exact approved chat collection in test / AI_DOCSTORE_NAMESPACE"; exit 1;
+          }
+          echo "backend=docstore" >> "$GITHUB_OUTPUT"
+
       - name: Checkout
         uses: actions/checkout@v4
 
@@ -197,10 +338,16 @@ jobs:
         env:
           TENCENTCLOUD_SECRETID: ${{ secrets.TENCENTCLOUD_SECRETID }}
           TENCENTCLOUD_SECRETKEY: ${{ secrets.TENCENTCLOUD_SECRETKEY }}
-          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          AI_STORE_BACKEND: ${{ steps.storage.outputs.backend }}
+          DATABASE_URL: ${{ steps.storage.outputs.backend == 'postgres' && secrets.DATABASE_URL || '' }}
+          AI_DOCSTORE_ENV: ${{ steps.storage.outputs.backend == 'docstore' && vars.TCB_ENV_ID || '' }}
+          AI_DOCSTORE_NAMESPACE: ${{ steps.storage.outputs.backend == 'docstore' && vars.AI_DOCSTORE_NAMESPACE || '' }}
+          AI_CHAT_START_MODE: ${{ steps.storage.outputs.backend == 'docstore' && 'serve' || '' }}
+          AI_DOCSTORE_APIKEY: ${{ steps.storage.outputs.backend == 'docstore' && secrets.AI_DOCSTORE_APIKEY || '' }}
           KB_API_KEY: ${{ secrets.KB_API_KEY }}
           AI_IP_HASH_SECRET: ${{ secrets.AI_IP_HASH_SECRET }}
-          AI_MODEL_API_KEY: ${{ secrets.AI_MODEL_API_KEY }}
+          AI_MODEL_API_KEY: ${{ vars.AI_DOCSTORE_MODEL_PROFILE == '' && secrets.AI_MODEL_API_KEY || '' }}
+          AI_DOCSTORE_GLM_API_KEY: ${{ steps.storage.outputs.backend == 'docstore' && vars.AI_DOCSTORE_MODEL_PROFILE == 'glm-5.3-cn-verified' && secrets.AI_DOCSTORE_GLM_API_KEY || '' }}
           VIBEKB_PUBLIC_API_KEY: ${{ secrets.VIBEKB_PUBLIC_API_KEY }}
           AI_INQUIRY_TOKEN: ${{ secrets.AI_INQUIRY_TOKEN }}
           SALES_CAM_SECRET_ID: ${{ secrets.SALES_CAM_SECRET_ID }}

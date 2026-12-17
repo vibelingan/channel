@@ -1,6 +1,7 @@
 import { createHash, createHmac, randomBytes, randomUUID } from 'node:crypto';
 import { type IncomingMessage, type Server, type ServerResponse, createServer } from 'node:http';
 import {
+  CHAT_WINDOW_END_COMMENT,
   PRODUCT_KINDS,
   isAnswerSuggestions,
   isInquirySuggestion,
@@ -27,11 +28,12 @@ import {
   provenanceFromEnv,
 } from '@vibelingan-channel/ai-engine/capabilities';
 import {
-  AiStore,
+  type AiStorePort,
   type EventRow,
   type SnapshotRow,
+  createDocumentStore,
   isDatabaseUnavailable,
-  waitForDatabase,
+  selectAiStore,
 } from '@vibelingan-channel/ai-store';
 import {
   type InquiryClient,
@@ -91,7 +93,7 @@ export interface AiBffServerOptions {
 }
 
 export function createAiBffServer(
-  store: AiStore,
+  store: AiStorePort,
   config: AiBffConfig,
   options: AiBffServerOptions = {},
 ): Server {
@@ -252,34 +254,8 @@ export function createAiBffServer(
           error(response, 400, 'BAD_REQUEST', 'Shorten the question and send it again', requestId);
           return;
         }
-        // A retry of a question already accepted is not a new question.
-        if (
-          config.questionLimits &&
-          !(await store.getChatTurn(route.conversationId, body.idempotencyKey))
-        ) {
-          const wait = await questionWait(
-            store,
-            config.questionLimits,
-            route.conversationId,
-            sourceKey,
-          );
-          if (wait) {
-            // Only the rule and the length are logged, never the question.
-            console.info(
-              JSON.stringify({
-                level: 'info',
-                requestId,
-                code: 'question_limited',
-                rule: wait.rule,
-                length: question.length,
-              }),
-            );
-            response.setHeader('Retry-After', String(wait.seconds));
-            error(response, 429, 'RATE_LIMITED', 'Too many questions', requestId);
-            return;
-          }
-        }
-        const accepted = await store.appendVisitorMessage({
+        const limits = config.questionLimits;
+        const input = {
           conversationId: route.conversationId,
           idempotencyKey: body.idempotencyKey,
           content: question,
@@ -287,7 +263,35 @@ export function createAiBffServer(
           engineVersion: config.engineVersion,
           ...(config.engineProvenance ? { provenance: config.engineProvenance } : {}),
           ...(v2 ? { strictReplay: true, catalogAction: body.catalogAction } : {}),
-        });
+        };
+        // A document-store transaction admits the turn and accounts for it once.
+        // Keep the existing check for stores without atomic admission.
+        const admit = async () => {
+          if (limits && store.appendVisitorMessageLimited)
+            return store.appendVisitorMessageLimited(input, { sourceKey, limits });
+          if (limits && !(await store.getChatTurn(input.conversationId, input.idempotencyKey))) {
+            const wait = await questionWait(store, limits, input.conversationId, sourceKey);
+            if (wait) return { wait };
+          }
+          return store.appendVisitorMessage(input);
+        };
+        const accepted = await admit();
+        if ('wait' in accepted) {
+          const { wait } = accepted;
+          // Only the rule and the length are logged, never the question.
+          console.info(
+            JSON.stringify({
+              level: 'info',
+              requestId,
+              code: 'question_limited',
+              rule: wait.rule,
+              length: question.length,
+            }),
+          );
+          response.setHeader('Retry-After', String(wait.seconds));
+          error(response, 429, 'RATE_LIMITED', 'Too many questions', requestId);
+          return;
+        }
         const payload: AppendMessageResponse = {
           messageId: accepted.messageId,
           runId: accepted.run?.id ?? null,
@@ -428,7 +432,7 @@ export function createAiBffServer(
  * by itself, so a visitor who was refused earlier is never blocked for good.
  */
 export async function questionWait(
-  store: Pick<AiStore, 'reserveRateLimit' | 'rateLimitHits' | 'idleAnswerStreak'>,
+  store: Pick<AiStorePort, 'reserveRateLimit' | 'rateLimitHits' | 'idleAnswerStreak'>,
   limits: QuestionLimits,
   conversationId: string,
   sourceKey: string,
@@ -503,7 +507,7 @@ function applyCors(
 
 async function authorizeConversation(
   request: IncomingMessage,
-  store: AiStore,
+  store: AiStorePort,
   conversationId: string,
 ): Promise<boolean> {
   const authorization = request.headers.authorization;
@@ -560,7 +564,7 @@ async function readJson(request: IncomingMessage, maxBytes = 16384): Promise<unk
 async function streamEvents(
   request: IncomingMessage,
   response: ServerResponse,
-  store: AiStore,
+  store: AiStorePort,
   conversationId: string,
   config: AiBffConfig,
   turn?: ChatTurnV2,
@@ -620,6 +624,7 @@ async function streamEvents(
     }
     await delay(config.ssePollMs, request);
   }
+  if (turn && !request.destroyed) response.write(`${CHAT_WINDOW_END_COMMENT}\n\n`);
   response.end();
 }
 
@@ -768,10 +773,9 @@ function numberEnv(name: string, fallback: number): number {
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {
-  const databaseUrl = process.env.DATABASE_URL;
-  if (!databaseUrl) throw new Error('DATABASE_URL is required');
   const config = configFromEnvironment();
-  const store = new AiStore(databaseUrl);
+  const runtime = selectAiStore(process.env, createDocumentStore);
+  const { store } = runtime;
   // Listen before waiting on the database. The platform then sees a live
   // process that is not ready yet, and visitors get "try again shortly"
   // instead of a refused connection, for as long as the outage lasts.
@@ -796,7 +800,7 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   process.once('SIGTERM', shutdown);
   process.once('SIGINT', shutdown);
   try {
-    await waitForDatabase(store, {
+    await runtime.ready({
       signal: stopping.signal,
       onRetry: (attempt, error) => {
         const code = error instanceof Error && 'code' in error ? String(error.code) : null;
@@ -805,8 +809,12 @@ if (import.meta.url === `file://${process.argv[1]}`) {
         );
       },
     });
-    ready = true;
-    console.log(JSON.stringify({ level: 'info', event: 'ready' }));
+    if (!stopping.signal.aborted) {
+      // Successful checks on a candidate do not authorize serving visitors.
+      ready = !runtime.candidate;
+      const event = runtime.candidate ? 'bff_candidate_checked' : 'ready';
+      console.log(JSON.stringify({ level: 'info', event }));
+    }
   } catch (error) {
     if (!stopping.signal.aborted) throw error;
   }

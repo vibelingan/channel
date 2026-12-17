@@ -1,3 +1,7 @@
+// Never accept an accidental switch to the other backend as a passing smoke.
+const backend = process.env.AI_STORE_BACKEND ?? 'postgres';
+if (!['postgres', 'docstore'].includes(backend)) throw new Error('Unknown AI_STORE_BACKEND');
+const expectedIsolation = backend === 'docstore' ? 'snapshot' : 'read committed';
 const baseUrl = (process.argv[2] ?? process.env.AI_WORKER_URL ?? 'http://localhost:58081').replace(
   /\/$/,
   '',
@@ -15,7 +19,7 @@ if (payload?.database !== undefined) {
 const readyResponse = await fetch(`${baseUrl}/readyz`, { signal: AbortSignal.timeout(10_000) });
 if (!readyResponse.ok) throw new Error(`AI worker readiness returned HTTP ${readyResponse.status}`);
 const readyPayload = await readyResponse.json();
-if (readyPayload?.database?.isolation !== 'read committed') {
+if (readyPayload?.database?.isolation !== expectedIsolation) {
   throw new Error('AI worker readiness contract mismatch');
 }
 console.log('AI worker smoke: PASS');
