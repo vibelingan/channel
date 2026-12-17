@@ -1,5 +1,6 @@
 name: Blog server HTTP acceptance
 on:
+  workflow_call:
   push:
     branches: [feat/seo-foundation]
   pull_request:
@@ -15,7 +16,7 @@ permissions:
   contents: read
 jobs:
   server-http:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 12
     env:
       SITE_URL: https://supplychainsai.com
@@ -43,7 +44,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: hermes-blog-content-kit-${{ github.sha }}
-          path: output/channel-blog-content-kit-2026-10-27.zip
+          path: output/channel-blog-content-kit-2026-12-17.zip
           if-no-files-found: error
       - name: Check KB replay and key rotation through the actual SDK offline transport
         run: pnpm --filter @vibelingan-channel/db exec tsx --test ../../tools/hermes-blog/kb-store.integration.mjs ../../tools/hermes-blog/image-store.integration.ts ../../tools/hermes-blog/publication.integration.ts
@@ -90,6 +91,11 @@ jobs:
           if-no-files-found: error
       - run: pnpm exec playwright install --with-deps chromium
       - run: pnpm --filter @vibelingan-channel/db exec tsx --test ../../scripts/blog/server-http.integration.ts
+      - name: Verify direct article media and retained proxy URLs with the same built program
+        env:
+          BLOG_MEDIA_DELIVERY: api
+          BLOG_SSR_BROWSER: '0'
+        run: pnpm --filter @vibelingan-channel/db exec tsx --test ../../scripts/blog/server-http.integration.ts
       - name: Keep the preview service blocked with the same built program
         env:
           BLOG_PREVIEW_ONLY: '1'

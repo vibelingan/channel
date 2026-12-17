@@ -1,0 +1,282 @@
+[
+  {
+    "path": "/",
+    "delayed": false,
+    "fcp": 128,
+    "loads": [
+      {
+        "name": "storefront-validation.CMBbcUma.js",
+        "initiator": "script",
+        "start": 184,
+        "end": 198,
+        "bytes": 67227
+      }
+    ]
+  },
+  {
+    "path": "/",
+    "delayed": true,
+    "fcp": 52,
+    "loads": [
+      {
+        "name": "storefront-validation.CMBbcUma.js",
+        "initiator": "script",
+        "start": 44,
+        "end": 350,
+        "bytes": 67227
+      }
+    ]
+  },
+  {
+    "path": "/",
+    "delayed": true,
+    "fcp": 60,
+    "loads": [
+      {
+        "name": "storefront-validation.CMBbcUma.js",
+        "initiator": "script",
+        "start": 46,
+        "end": 354,
+        "bytes": 67227
+      }
+    ]
+  },
+  {
+    "path": "/",
+    "delayed": false,
+    "fcp": 52,
+    "loads": [
+      {
+        "name": "storefront-validation.CMBbcUma.js",
+        "initiator": "script",
+        "start": 44,
+        "end": 49,
+        "bytes": 67227
+      }
+    ]
+  },
+  {
+    "path": "/",
+    "delayed": false,
+    "fcp": 48,
+    "loads": [
+      {
+        "name": "storefront-validation.CMBbcUma.js",
+        "initiator": "script",
+        "start": 40,
+        "end": 44,
+        "bytes": 67227
+      }
+    ]
+  },
+  {
+    "path": "/",
+    "delayed": true,
+    "fcp": 48,
+    "loads": [
+      {
+        "name": "storefront-validation.CMBbcUma.js",
+        "initiator": "script",
+        "start": 40,
+        "end": 346,
+        "bytes": 67227
+      }
+    ]
+  },
+  {
+    "path": "/",
+    "delayed": true,
+    "fcp": 60,
+    "loads": [
+      {
+        "name": "storefront-validation.CMBbcUma.js",
+        "initiator": "script",
+        "start": 11,
+        "end": 318,
+        "bytes": 67227
+      }
+    ]
+  },
+  {
+    "path": "/",
+    "delayed": false,
+    "fcp": 52,
+    "loads": [
+      {
+        "name": "storefront-validation.CMBbcUma.js",
+        "initiator": "script",
+        "start": 11,
+        "end": 15,
+        "bytes": 67227
+      }
+    ]
+  },
+  {
+    "path": "/",
+    "delayed": false,
+    "fcp": 48,
+    "loads": [
+      {
+        "name": "storefront-validation.CMBbcUma.js",
+        "initiator": "script",
+        "start": 40,
+        "end": 43,
+        "bytes": 67227
+      }
+    ]
+  },
+  {
+    "path": "/",
+    "delayed": true,
+    "fcp": 52,
+    "loads": [
+      {
+        "name": "storefront-validation.CMBbcUma.js",
+        "initiator": "script",
+        "start": 40,
+        "end": 350,
+        "bytes": 67227
+      }
+    ]
+  },
+  {
+    "path": "/ai-gadgets/",
+    "delayed": false,
+    "fcp": 28,
+    "loads": [
+      {
+        "name": "storefront-validation.CMBbcUma.js",
+        "initiator": "script",
+        "start": 26,
+        "end": 29,
+        "bytes": 67227
+      }
+    ]
+  },
+  {
+    "path": "/ai-gadgets/",
+    "delayed": true,
+    "fcp": 24,
+    "loads": [
+      {
+        "name": "storefront-validation.CMBbcUma.js",
+        "initiator": "script",
+        "start": 16,
+        "end": 322,
+        "bytes": 67227
+      }
+    ]
+  },
+  {
+    "path": "/ai-gadgets/",
+    "delayed": true,
+    "fcp": 24,
+    "loads": [
+      {
+        "name": "storefront-validation.CMBbcUma.js",
+        "initiator": "script",
+        "start": 18,
+        "end": 324,
+        "bytes": 67227
+      }
+    ]
+  },
+  {
+    "path": "/ai-gadgets/",
+    "delayed": false,
+    "fcp": 36,
+    "loads": [
+      {
+        "name": "storefront-validation.CMBbcUma.js",
+        "initiator": "script",
+        "start": 20,
+        "end": 23,
+        "bytes": 67227
+      }
+    ]
+  },
+  {
+    "path": "/ai-gadgets/",
+    "delayed": false,
+    "fcp": 40,
+    "loads": [
+      {
+        "name": "storefront-validation.CMBbcUma.js",
+        "initiator": "script",
+        "start": 12,
+        "end": 15,
+        "bytes": 67227
+      }
+    ]
+  },
+  {
+    "path": "/ai-gadgets/",
+    "delayed": true,
+    "fcp": 24,
+    "loads": [
+      {
+        "name": "storefront-validation.CMBbcUma.js",
+        "initiator": "script",
+        "start": 16,
+        "end": 322,
+        "bytes": 67227
+      }
+    ]
+  },
+  {
+    "path": "/ai-gadgets/",
+    "delayed": true,
+    "fcp": 40,
+    "loads": [
+      {
+        "name": "storefront-validation.CMBbcUma.js",
+        "initiator": "script",
+        "start": 12,
+        "end": 318,
+        "bytes": 67227
+      }
+    ]
+  },
+  {
+    "path": "/ai-gadgets/",
+    "delayed": false,
+    "fcp": 36,
+    "loads": [
+      {
+        "name": "storefront-validation.CMBbcUma.js",
+        "initiator": "script",
+        "start": 12,
+        "end": 15,
+        "bytes": 67227
+      }
+    ]
+  },
+  {
+    "path": "/ai-gadgets/",
+    "delayed": false,
+    "fcp": 44,
+    "loads": [
+      {
+        "name": "storefront-validation.CMBbcUma.js",
+        "initiator": "script",
+        "start": 10,
+        "end": 13,
+        "bytes": 67227
+      }
+    ]
+  },
+  {
+    "path": "/ai-gadgets/",
+    "delayed": true,
+    "fcp": 24,
+    "loads": [
+      {
+        "name": "storefront-validation.CMBbcUma.js",
+        "initiator": "script",
+        "start": 16,
+        "end": 320,
+        "bytes": 67227
+      }
+    ]
+  }
+]

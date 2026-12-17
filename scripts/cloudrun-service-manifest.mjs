@@ -28,11 +28,14 @@ export const CLOUDRUN_SERVICE_NAMES = ['ai-bff', 'ai-worker'];
  */
 export const SECRET_ENV_KEYS = [
   'DATABASE_URL',
+  'CLOUDBASE_APIKEY',
   'KB_API_KEY',
   'AI_IP_HASH_SECRET',
   'AI_MODEL_API_KEY',
   'VIBEKB_PUBLIC_API_KEY',
   'AI_INQUIRY_TOKEN',
+  'SALES_CAM_SECRET_ID',
+  'SALES_CAM_SECRET_KEY',
 ];
 
 /** The engines a deployment can run, each with the settings its worker needs. */
@@ -103,6 +106,11 @@ export function provenanceEnv(ctx) {
   throw new Error(`AI_ENGINE_PROVENANCE_KIND must be "oci" or "git", got: ${JSON.stringify(kind)}`);
 }
 
+// The operator may enable this one profile only after confirming the actual
+// processing and log locations. CloudRun's region alone does not prove either.
+export const GLM_PROFILE = 'glm-5.3-cn-verified';
+export const GLM_ENDPOINT = 'https://codingplan-staging.alayanew.com:26443/v1';
+
 /**
  * What the worker needs to reach its knowledge and its model, by engine.
  *
@@ -116,6 +124,13 @@ export function provenanceEnv(ctx) {
  */
 export function engineEnv(ctx) {
   const engine = ctx.engineId;
+  const profile = ctx.optionalEnv('AI_DOCSTORE_MODEL_PROFILE');
+  if (
+    profile &&
+    (profile !== GLM_PROFILE || engine !== 'vibekb' || ctx.storeBackend !== 'docstore')
+  ) {
+    throw new Error('Invalid AI_DOCSTORE_MODEL_PROFILE for the selected engine and storage');
+  }
   if (engine === 'anythingllm') {
     return {
       KB_BASE_URL: ctx.requireEnv('KB_BASE_URL'),
@@ -130,11 +145,21 @@ export function engineEnv(ctx) {
     };
   }
   if (engine === 'vibekb') {
+    const model = profile
+      ? {
+          AI_DOCSTORE_MODEL_PROFILE: profile,
+          AI_MODEL_BASE_URL: GLM_ENDPOINT,
+          AI_MODEL_ID: 'glm-5.3',
+          AI_MODEL_API_KEY: ctx.requireEnv('AI_DOCSTORE_GLM_API_KEY'),
+        }
+      : {
+          AI_MODEL_BASE_URL: ctx.requireEnv('AI_MODEL_BASE_URL'),
+          AI_MODEL_ID: ctx.requireEnv('AI_MODEL_ID'),
+          AI_MODEL_API_KEY: ctx.requireEnv('AI_MODEL_API_KEY'),
+          AI_MODEL_THINKING_MODE: ctx.optionalEnv('AI_MODEL_THINKING_MODE'),
+        };
     return {
-      AI_MODEL_BASE_URL: ctx.requireEnv('AI_MODEL_BASE_URL'),
-      AI_MODEL_ID: ctx.requireEnv('AI_MODEL_ID'),
-      AI_MODEL_API_KEY: ctx.requireEnv('AI_MODEL_API_KEY'),
-      AI_MODEL_THINKING_MODE: ctx.optionalEnv('AI_MODEL_THINKING_MODE'),
+      ...model,
       VIBEKB_MCP_URL: ctx.requireEnv('VIBEKB_MCP_URL'),
       // A read-only key the knowledge base binds to one public workspace. Which
       // documents are public is decided there, so nothing here lists them.
@@ -153,10 +178,45 @@ export function engineEnv(ctx) {
  */
 function inquiryEnv(ctx) {
   if (ctx.optionalEnv('AI_INQUIRY_ENABLED') !== '1') return {};
+  if (ctx.optionalEnv('AI_INQUIRY_AUTH_MODE') !== 'scf-cam')
+    throw new Error('AI_INQUIRY_AUTH_MODE must be scf-cam');
   return {
     AI_INQUIRY_ENABLED: '1',
     AI_INQUIRY_BASE_URL: ctx.requireEnv('AI_INQUIRY_BASE_URL'),
     AI_INQUIRY_TOKEN: ctx.requireEnv('AI_INQUIRY_TOKEN'),
+    AI_INQUIRY_AUTH_MODE: 'scf-cam',
+    SALES_CAM_SECRET_ID: ctx.requireEnv('SALES_CAM_SECRET_ID'),
+    SALES_CAM_SECRET_KEY: ctx.requireEnv('SALES_CAM_SECRET_KEY'),
+    SALES_CAM_UIN: ctx.requireEnv('SALES_CAM_UIN'),
+  };
+}
+
+/** Both services must start on the same collection, in the deployment environment.
+ * Only an explicitly supplied runtime credential may override managed identity. */
+function storeEnv(ctx) {
+  const backend = ctx.storeBackend ?? ctx.optionalEnv('AI_STORE_BACKEND') ?? 'postgres';
+  if (backend === 'postgres') {
+    return { AI_STORE_BACKEND: 'postgres', DATABASE_URL: ctx.requireEnv('DATABASE_URL') };
+  }
+  if (backend !== 'docstore') throw new Error('Invalid AI_STORE_BACKEND');
+  const environment = ctx.requireEnv('AI_DOCSTORE_ENV');
+  const namespace = ctx.requireEnv('AI_DOCSTORE_NAMESPACE');
+  const mode = ctx.requireEnv('AI_CHAT_START_MODE');
+  if (environment !== ctx.envId || !/^[a-z0-9][a-z0-9-]{1,63}$/.test(environment)) {
+    throw new Error('AI_DOCSTORE_ENV must match the selected TCB_ENV_ID');
+  }
+  if (!/^[a-z][a-z0-9_]{1,31}$/.test(namespace)) {
+    throw new Error('Invalid AI_DOCSTORE_NAMESPACE');
+  }
+  if (mode !== 'candidate' && mode !== 'serve') {
+    throw new Error('AI_CHAT_START_MODE must be candidate or serve');
+  }
+  return {
+    AI_STORE_BACKEND: 'docstore',
+    AI_DOCSTORE_ENV: environment,
+    AI_DOCSTORE_NAMESPACE: namespace,
+    AI_CHAT_START_MODE: mode,
+    CLOUDBASE_APIKEY: ctx.optionalEnv('AI_DOCSTORE_APIKEY'),
   };
 }
 
@@ -190,6 +250,12 @@ function databaseVpc(vpc) {
  */
 export function buildCloudRunServiceDefs(ctx) {
   const vpc = databaseVpc(ctx.vpc);
+  const storage = storeEnv(ctx);
+  // Keep the worker's default (one loop) unless the release explicitly opts in.
+  const concurrency = ctx.optionalEnv('AI_WORKER_CONCURRENCY');
+  if (concurrency !== undefined && !/^[1-8]$/.test(concurrency)) {
+    throw new Error('AI_WORKER_CONCURRENCY must be an integer from 1 to 8');
+  }
 
   return [
     {
@@ -202,7 +268,7 @@ export function buildCloudRunServiceDefs(ctx) {
       readyPath: '/api/ai/readyz',
       // Public: the widget in the visitor's browser calls this directly, on
       // this service's own hostname.
-      publicAccess: true,
+      publicAccess: storage.AI_CHAT_START_MODE !== 'candidate',
       vpc,
       cpu: 0.5,
       mem: 1,
@@ -215,7 +281,7 @@ export function buildCloudRunServiceDefs(ctx) {
         APP_ENV: ctx.appEnv,
         PORT: '8080',
         TCB_ENV: ctx.envId,
-        DATABASE_URL: ctx.requireEnv('DATABASE_URL'),
+        ...storage,
         CORS_ALLOWED_ORIGINS: ctx.siteOrigins,
         AI_ENGINE_ID: ctx.engineId,
         AI_ENGINE_VERSION: ctx.requireEnv('AI_ENGINE_VERSION'),
@@ -254,11 +320,12 @@ export function buildCloudRunServiceDefs(ctx) {
         APP_ENV: ctx.appEnv,
         PORT: '8080',
         TCB_ENV: ctx.envId,
-        DATABASE_URL: ctx.requireEnv('DATABASE_URL'),
+        ...storage,
         AI_ENGINE_ID: ctx.engineId,
         AI_ENGINE_VERSION: ctx.requireEnv('AI_ENGINE_VERSION'),
         ...provenanceEnv(ctx),
         AI_PROFILE_ID: ctx.requireEnv('AI_PROFILE_ID'),
+        AI_WORKER_CONCURRENCY: concurrency,
         AI_WORKER_LEASE_SECONDS: ctx.requireEnv('AI_WORKER_LEASE_SECONDS'),
         AI_MAX_STREAM_DURATION_MS: ctx.requireEnv('AI_MAX_STREAM_DURATION_MS'),
         AI_MAX_OUTPUT_TOKENS: ctx.requireEnv('AI_MAX_OUTPUT_TOKENS'),

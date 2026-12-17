@@ -1,6 +1,12 @@
 /** Server-only CloudBase persistence; no resource creation or publication side effects. */
 import { createHash } from 'node:crypto';
-import { parseArticleContent } from '@vibelingan-channel/articles';
+import {
+  type ArticleIntent,
+  ArticleIntentSchema,
+  effectiveArticleIntent,
+  legacyArticleIntents,
+  parseArticleContent,
+} from '@vibelingan-channel/articles';
 import {
   ArticleDraftError,
   type ArticleRepository,
@@ -26,7 +32,7 @@ interface ArticleDocumentReference {
   set(data: Record<string, unknown>): Promise<unknown>;
 }
 interface ArticleQuery {
-  where(condition: Record<string, unknown>): ArticleQuery;
+  where(condition: object): ArticleQuery;
   orderBy(field: string, direction: 'asc'): ArticleQuery;
   limit(count: number): ArticleQuery;
   field(projection: Record<string, boolean>): ArticleQuery;
@@ -34,7 +40,13 @@ interface ArticleQuery {
 }
 export interface ArticleDatabase {
   collection(name: string): ArticleQuery;
-  command: { gt(value: string): unknown };
+  command: {
+    gt(value: string): unknown;
+    or(...conditions: Record<string, unknown>[]): object;
+    in(values: string[]): unknown;
+    nin(values: string[]): unknown;
+    exists(value: boolean): unknown;
+  };
   RegExp: new (options: { regexp: string }) => unknown;
   runTransaction<T>(
     operation: (transaction: {
@@ -42,6 +54,35 @@ export interface ArticleDatabase {
     }) => Promise<T>,
   ): Promise<T>;
 }
+/** One of the seven, or content with neither a stored category nor a slug default. */
+export type ArticleIntentFilter = ArticleIntent | { uncategorized: true };
+// Apply visibility, title search and cursor to BOTH branches before the query limit.
+export function articleListFilter(
+  db: ArticleDatabase,
+  base: Record<string, unknown>,
+  path: 'draft.content' | 'publication.content',
+  filter?: ArticleIntentFilter,
+) {
+  if (!filter) return base;
+  const slugs = [...legacyArticleIntents.keys()];
+  if (typeof filter !== 'string')
+    return {
+      ...base,
+      [`${path}.intent`]: db.command.exists(false),
+      [`${path}.slug`]: db.command.nin(slugs),
+    };
+  return db.command.or(
+    { ...base, [`${path}.intent`]: filter },
+    {
+      ...base,
+      [`${path}.intent`]: db.command.exists(false),
+      [`${path}.slug`]: db.command.in(
+        slugs.filter((slug) => legacyArticleIntents.get(slug) === filter),
+      ),
+    },
+  );
+}
+
 type Transaction = Parameters<Parameters<ArticleDatabase['runTransaction']>[0]>[0];
 const MAX_RECORD_BYTES = 384 * 1024;
 const identity = z
@@ -70,6 +111,8 @@ const listProjection = {
   'draft.id': true,
   'draft.revision': true,
   'draft.content.title': true,
+  'draft.content.slug': true,
+  'draft.content.intent': true,
   'draft.content.excerpt': true,
   'draft.content.authorName': true,
   'draft.createdAt': true,
@@ -85,7 +128,13 @@ const listRowSchema = z
         id: identity,
         revision: z.number(),
         content: z
-          .object({ title: z.string(), excerpt: z.string(), authorName: z.string() })
+          .object({
+            title: z.string(),
+            slug: z.string(),
+            intent: ArticleIntentSchema.optional(),
+            excerpt: z.string(),
+            authorName: z.string(),
+          })
           .strict(),
         createdAt: z.string(),
         updatedAt: z.string(),
@@ -95,20 +144,41 @@ const listRowSchema = z
   })
   .strict();
 
-function decodeCursor(cursor: string | undefined, query: string): string {
+function decodeCursor(
+  cursor: string | undefined,
+  query: string,
+  filter?: ArticleIntentFilter,
+): string {
   if (cursor === undefined) return '';
   try {
     if (cursor.length > 1024 || Buffer.from(cursor, 'base64url').toString('base64url') !== cursor)
       throw internal();
     const decoded = z
-      .object({ afterId: identity, query: z.string().max(200) })
+      .object({
+        afterId: identity,
+        query: z.string().max(200),
+        intent: ArticleIntentSchema.optional(),
+        uncategorized: z.literal(true).optional(),
+      })
       .strict()
       .parse(JSON.parse(Buffer.from(cursor, 'base64url').toString('utf8')));
-    if (decoded.query !== query) throw internal();
+    if (
+      decoded.query !== query ||
+      JSON.stringify(cursorFilter(filter)) !==
+        JSON.stringify(
+          cursorFilter(
+            decoded.intent ?? (decoded.uncategorized ? { uncategorized: true } : undefined),
+          ),
+        )
+    )
+      throw internal();
     return decoded.afterId;
   } catch {
     throw new ArticleDraftError('VALIDATION_ERROR', 'Invalid article list cursor.');
   }
+}
+function cursorFilter(filter?: ArticleIntentFilter) {
+  return typeof filter === 'string' ? { intent: filter } : filter ? { uncategorized: true } : {};
 }
 
 function internal(): ArticleDraftError {
@@ -321,7 +391,11 @@ export function createCloudBaseArticleRepository(
         const actorId = identity.parse(input.actorId);
         const query = z.string().trim().max(100).parse(input.query).toLowerCase();
         const limit = z.number().int().min(1).max(50).parse(input.limit);
-        const afterId = decodeCursor(input.cursor, query);
+        if (input.intent && input.uncategorized)
+          throw new ArticleDraftError('VALIDATION_ERROR', 'Choose one article list filter.');
+        const intentFilter: ArticleIntentFilter | undefined =
+          input.intent ?? (input.uncategorized ? { uncategorized: true } : undefined);
+        const afterId = decodeCursor(input.cursor, query, intentFilter);
         await db.runTransaction((transaction) => requireAdmin(transaction, actorId));
         const filter: Record<string, unknown> = {};
         if (afterId) filter._id = db.command.gt(afterId);
@@ -331,7 +405,7 @@ export function createCloudBaseArticleRepository(
           });
         const result = await db
           .collection('articleDrafts')
-          .where(filter)
+          .where(articleListFilter(db, filter, 'draft.content', intentFilter))
           .orderBy('_id', 'asc')
           .limit(limit + 1)
           .field(listProjection)
@@ -347,7 +421,10 @@ export function createCloudBaseArticleRepository(
           return parseArticleDraftSummary({
             id: row.draft.id,
             revision: row.draft.revision,
-            ...row.draft.content,
+            title: row.draft.content.title,
+            authorName: row.draft.content.authorName,
+            excerpt: row.draft.content.excerpt,
+            ...withIntent(effectiveArticleIntent(row.draft.content)),
             createdAt: row.draft.createdAt,
             updatedAt: row.draft.updatedAt,
             published: row.draft.published,
@@ -361,7 +438,9 @@ export function createCloudBaseArticleRepository(
           items,
           nextCursor:
             summaries.length > limit && last
-              ? Buffer.from(JSON.stringify({ afterId: last.id, query })).toString('base64url')
+              ? Buffer.from(
+                  JSON.stringify({ afterId: last.id, query, ...cursorFilter(intentFilter) }),
+                ).toString('base64url')
               : null,
         };
       }),
@@ -407,4 +486,9 @@ export function createCloudBaseArticleRepository(
         }),
       ),
   };
+}
+
+/** Summaries omit the key when there is no category yet; stored rows never carry undefined. */
+function withIntent(intent: ArticleIntent | undefined) {
+  return intent ? { intent } : {};
 }

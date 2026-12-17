@@ -1,7 +1,17 @@
-import { type ArticleContent, ArticleContentSchema } from '@vibelingan-channel/articles';
+import {
+  type ArticleContent,
+  ArticleContentSchema,
+  type ArticleIntent,
+  ArticleIntentSchema,
+} from '@vibelingan-channel/articles';
 import type { ArticleDraft, PublishedArticleReference } from '@vibelingan-channel/articles/drafts';
 import { z } from 'zod';
 import { AdminApiError, call } from '../api.ts';
+import {
+  ARTICLE_INTENT_UI_ENABLED,
+  buildV1ArticleListPayload,
+  buildV2ArticleListPayload,
+} from './article-compat.ts';
 
 const id = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9:_-]{0,127}$/);
 const revision = z.number().int().positive().safe();
@@ -19,6 +29,8 @@ const summary = z
   .object({
     id,
     revision,
+    // Stored category or slug default; absent means "No category yet".
+    intent: ArticleIntentSchema.optional(),
     title: z.string(),
     excerpt: z.string(),
     authorName: z.string(),
@@ -28,7 +40,7 @@ const summary = z
   })
   .strict();
 const draft: z.ZodType<ArticleDraft, z.ZodTypeDef, unknown> = summary
-  .omit({ title: true, excerpt: true, authorName: true })
+  .omit({ intent: true, title: true, excerpt: true, authorName: true })
   .extend({
     content: ArticleContentSchema,
     createdBy: id,
@@ -50,15 +62,31 @@ export function readDraftResponse(value: unknown, articleId?: string): ArticleDr
     );
   return result.data;
 }
-export async function listArticleDrafts(query: string, cursor: string | null, signal: AbortSignal) {
+/** A list filter: one of the seven, or `none` for articles with no category yet. Never stored. */
+export type ArticleListFilter = ArticleIntent | 'none';
+export async function listArticleDrafts(
+  query: string,
+  cursor: string | null,
+  signal: AbortSignal,
+  filter?: ArticleListFilter,
+) {
+  const effectiveFilter = ARTICLE_INTENT_UI_ENABLED ? filter : undefined;
   const response = ArticleListSchema.safeParse(
     await call(
       'articleDrafts',
-      { operation: 'list', query, limit: 20, ...(cursor ? { cursor } : {}) },
+      ARTICLE_INTENT_UI_ENABLED
+        ? buildV2ArticleListPayload(query, cursor, effectiveFilter)
+        : buildV1ArticleListPayload(query, cursor),
       signal,
     ),
   );
-  if (!response.success)
+  if (
+    !response.success ||
+    (effectiveFilter &&
+      response.data.items.some(
+        (item) => item.intent !== (effectiveFilter === 'none' ? undefined : effectiveFilter),
+      ))
+  )
     throw new AdminApiError('INVALID_RESPONSE', 'The article list could not be read.');
   return response.data;
 }

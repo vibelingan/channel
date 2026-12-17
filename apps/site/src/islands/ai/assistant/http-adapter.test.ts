@@ -506,3 +506,70 @@ test('expired_session_is_not_silently_resubmitted and unknown_submission_survive
   assert.equal(sessionAssistantPersistence('s', storage).load(), null);
   assert.equal(bff.calls.inquiries.length, 2);
 });
+
+test('a planned stream rollover reads the same turn once, with its last verified event ID', async () => {
+  for (const scenario of [
+    'empty',
+    'partial',
+    'twice',
+    'abort',
+    'forget',
+    'stop',
+    'foreign',
+    'expired',
+  ]) {
+    const bff = fakeBff();
+    const request = {
+      conversationKey: 'view',
+      turnKey: randomUUID(),
+      idempotencyKey: randomUUID(),
+      message: 'Hi',
+    };
+    const offsets: string[] = [];
+    const seen: TurnEvent[] = [];
+    const controller = new AbortController();
+    let posts = 0;
+    const api: typeof fetch = async (input, init) => {
+      const url = new URL(String(input), 'http://site.test');
+      if (url.pathname.endsWith('/messages')) {
+        posts++;
+        const reply = await bff.api(input, init);
+        if (scenario === 'stop' && posts === 2)
+          return Response.json({ ...(await reply.json()), status: 'cancelled' });
+        return reply;
+      }
+      if (!url.pathname.endsWith('/events')) return bff.api(input, init);
+      assert.equal(init?.method, 'GET');
+      assert.equal(url.searchParams.get('turn'), request.idempotencyKey);
+      offsets.push(new Headers(init?.headers).get('Last-Event-ID') ?? 'missing');
+      assert.ok(offsets.length <= 2);
+      if (scenario === 'expired' && offsets.length === 2) return new Response('', { status: 401 });
+      const r = await bff.api(input, init);
+      const frame = await r.text();
+      bff.dropAfterFirstToken = false;
+      if (offsets.length === 1) {
+        if (scenario === 'abort') controller.abort();
+        if (scenario === 'forget') adapter.forget?.();
+        if (scenario === 'stop') await adapter.stop(request, new AbortController().signal);
+        return new Response(`${scenario === 'empty' ? '' : frame}: channel-v2-window-end\n\n`);
+      }
+      if (scenario === 'twice') return new Response(': channel-v2-window-end\n\n');
+      if (scenario === 'foreign')
+        return new Response(frame.replace(bff.conversationId, randomUUID()));
+      return new Response(frame);
+    };
+    const adapter = createHttpAssistantAdapter('', api);
+    const run = adapter.run(request, 0, (e) => seen.push(e), controller.signal);
+    if (scenario === 'expired' || scenario === 'foreign') await assert.rejects(run);
+    else await run;
+    const stopped = ['abort', 'forget', 'stop'].includes(scenario);
+    assert.equal(posts, scenario === 'stop' ? 2 : 1, scenario);
+    assert.equal(bff.calls.conversations, 1, scenario);
+    assert.deepEqual(offsets, stopped ? ['0'] : ['0', scenario === 'empty' ? '0' : '1'], scenario);
+    assert.equal(
+      seen.some((e) => e.type === 'finished'),
+      ['empty', 'partial'].includes(scenario),
+      scenario,
+    );
+  }
+});

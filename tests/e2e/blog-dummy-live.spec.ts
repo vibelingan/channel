@@ -2,6 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { type Page, expect, test } from '@playwright/test';
+import { chooseArticleCategory } from './helpers/article-editor-input.ts';
 const privateDirectory = process.env.BLOG_DUMMY_PRIVATE_DIR;
 const backendOnly = process.env.E2E_BLOG_DUMMY_BACKEND_ONLY === '1';
 const resumeAccepted = process.env.E2E_BLOG_DUMMY_RESUME_ACCEPTED === '1';
@@ -168,6 +169,7 @@ test(verifyAcceptedOnly
     });
   } else {
     await page.getByRole('button', { name: 'New article', exact: true }).click();
+    await chooseArticleCategory(page, 'Supplier Quality & Audits');
     slug = `dummy-live-${Date.now()}`;
     const title = backendOnly ? `Backend check ${slug}` : 'Dummy article A';
     await page.getByLabel('Title', { exact: true }).fill(title);

@@ -27,13 +27,29 @@ test('all manual modes select exactly one job and retain the existing shared tar
       'inputs',
       'startsWith',
       `return ${expression.slice(3, -2)}`,
-    )({ ref: policy.trustedRef }, { mode, action }, (x, p) => x.startsWith(p));
+    )(
+      {
+        ref: ['blog-server-stage', 'blog-server-update'].includes(mode)
+          ? 'refs/heads/test'
+          : policy.trustedRef,
+      },
+      { mode, action, variant: mode === 'image-api-update' ? 'public-api' : undefined },
+      (x, p) => x.startsWith(p),
+    );
   for (const mode of workflow.on.workflow_dispatch.inputs.mode.options) {
     const selected = Object.entries(workflow.jobs)
       .filter(([, job]) => run(job.if, mode))
       .map(([key]) => key);
+    if (mode === 'image-api-update') {
+      assert.deepEqual(selected, ['image_api_update']);
+      continue;
+    }
     if (mode === 'image-delivery-prepare') {
       assert.deepEqual(selected, ['image_delivery_prepare']);
+      continue;
+    }
+    if (mode === 'image-sizes-prepare') {
+      assert.deepEqual(selected, ['image_sizes_prepare']);
       continue;
     }
     if (mode === 'blog-publication-prepare') {
@@ -125,7 +141,7 @@ test('all manual modes select exactly one job and retain the existing shared tar
     queue: 'max',
   });
   assert.equal(workflow.jobs.functions.environment, 'test');
-  assert.equal(Object.keys(workflow.on.workflow_dispatch.inputs).length, 14);
+  assert.equal(Object.keys(workflow.on.workflow_dispatch.inputs).length, 15);
 });
 test('function workflow runs credentials only in the two function commands and archives before executing', () => {
   const job = workflow.jobs.functions;

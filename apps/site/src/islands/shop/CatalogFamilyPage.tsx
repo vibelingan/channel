@@ -1,4 +1,4 @@
-import { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
+import { type ReactNode, Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
 import type {
   CatalogContent,
   CatalogFamilyContent,
@@ -44,17 +44,39 @@ interface Props {
   previewContent?: SharedDetailContent;
   bootstrap?: CatalogPage;
   pageMetadata?: CategoryPageMetadata;
+  cardImageApiOrigin?: string;
 }
 
-const SharedCatalogPreview = lazy(() => import('./SharedCatalogPreview.tsx'));
+/** If the preview chunk fails to load (e.g. transient mobile network abort), keep plain card links working. */
+export function FallbackCatalogPreview({
+  renderList,
+}: {
+  renderList: (open?: (productId: string) => void, locationSearch?: string) => ReactNode;
+}) {
+  return <>{renderList(undefined)}</>;
+}
 
-function StaticCatalogPage({ content, family, bootstrap }: Props & { bootstrap: CatalogPage }) {
+const SharedCatalogPreview = lazy(async () => {
+  try {
+    return await import('./SharedCatalogPreview.tsx');
+  } catch {
+    return { default: FallbackCatalogPreview };
+  }
+});
+
+function StaticCatalogPage({
+  content,
+  family,
+  bootstrap,
+  cardImageApiOrigin,
+}: Props & { bootstrap: CatalogPage }) {
   const state = initialNumberedCatalogState(bootstrap);
   return (
     <CatalogFamilyGrid
       content={content}
       family={{ ...family, categories: [] }}
       state={state}
+      cardImageApiOrigin={cardImageApiOrigin}
       selectedCategories={[]}
       searchInput=""
       filtersDisabled
@@ -100,13 +122,19 @@ export function CatalogFamilyPage({
   previewContent,
   bootstrap,
   pageMetadata,
+  cardImageApiOrigin,
 }: Props) {
   if (SharedCatalogPreview && previewContent)
     return (
       <Suspense
         fallback={
           bootstrap ? (
-            <StaticCatalogPage content={content} family={family} bootstrap={bootstrap} />
+            <StaticCatalogPage
+              content={content}
+              family={family}
+              bootstrap={bootstrap}
+              cardImageApiOrigin={cardImageApiOrigin}
+            />
           ) : (
             <output>{content.list.loadingLabel}</output>
           )
@@ -124,6 +152,7 @@ export function CatalogFamilyPage({
               family={family}
               bootstrap={bootstrap}
               pageMetadata={pageMetadata}
+              cardImageApiOrigin={cardImageApiOrigin}
               onOpenProduct={open}
               locationSearch={locationSearch}
             />
@@ -138,6 +167,7 @@ export function CatalogFamilyPage({
       family={family}
       bootstrap={bootstrap}
       pageMetadata={pageMetadata}
+      cardImageApiOrigin={cardImageApiOrigin}
     />
   );
 }
@@ -177,7 +207,11 @@ function CatalogFamilyList(props: ListProps) {
             pending: true,
           },
     );
-    void fetchCatalogTaxonomy(family.key, controller.signal).then(
+    void fetchCatalogTaxonomy(
+      family.key,
+      controller.signal,
+      attempt === 0 ? 'reuse' : 'refresh',
+    ).then(
       (registry) => {
         if (controller.signal.aborted || taxonomyGenerationRef.current !== attempt) return;
         setLoaded({
@@ -222,6 +256,7 @@ function CatalogFamilyController({
   family,
   bootstrap,
   pageMetadata,
+  cardImageApiOrigin,
   onOpenProduct,
   locationSearch,
   registry,
@@ -236,7 +271,10 @@ function CatalogFamilyController({
 }) {
   const categoryKeys = family.categories.map((category) => category.key);
   const deliveredPageCount = catalogDeliveredPageCount(bootstrap);
-  const [selectedCategories, setSelectedCategories] = useState<string[]>(categoryKeys);
+  // Keep the unfiltered selection independent of when the category registry arrives.
+  const [categorySelection, setCategorySelection] =
+    useState<NumberedCatalogQuery['categories']>(null);
+  const selectedCategories = categorySelection ?? categoryKeys;
   const [searchInput, setSearchInput] = useState('');
   const [state, setState] = useState<NumberedCatalogState>(() =>
     initialNumberedCatalogState(bootstrap),
@@ -246,6 +284,7 @@ function CatalogFamilyController({
   const abortRef = useRef<AbortController | null>(null);
   const requestQueryRef = useRef<NumberedCatalogQuery | null>(null);
   const invalidSelectionRef = useRef(false);
+  const openedSharedDetailFromList = useRef(false);
   const listTopRef = useRef<HTMLDivElement>(null);
   const focusGenerationRef = useRef<number | null>(null);
   const [activeProductId, setActiveProductId] = useState<string | null>(null);
@@ -259,17 +298,10 @@ function CatalogFamilyController({
     setState(next);
   }, []);
 
-  const restoreInputs = useCallback(
-    (query: NumberedCatalogQuery) => {
-      setSearchInput(query.search);
-      setSelectedCategories(
-        query.categories === null
-          ? family.categories.map((category) => category.key)
-          : [...query.categories],
-      );
-    },
-    [family.categories],
-  );
+  const restoreInputs = useCallback((query: NumberedCatalogQuery) => {
+    setSearchInput(query.search);
+    setCategorySelection(query.categories);
+  }, []);
 
   const navigate = useCallback(
     async (
@@ -371,6 +403,10 @@ function CatalogFamilyController({
 
   const readLocation = useCallback(
     (event?: PopStateEvent) => {
+      if (openedSharedDetailFromList.current) {
+        if (detailIsOpen()) return;
+        openedSharedDetailFromList.current = false;
+      }
       const filteredTarget = catalogFilteredPathRedirect(window.location.href);
       if (filteredTarget) {
         window.location.replace(filteredTarget);
@@ -405,7 +441,7 @@ function CatalogFamilyController({
               ? error.message
               : content.list.errorLabel,
         });
-        setSelectedCategories([]);
+        setCategorySelection([]);
         return;
       }
       if (!hasFilters && !detailIsOpen()) {
@@ -527,11 +563,14 @@ function CatalogFamilyController({
     void navigate({ ...current.committed, page }, 'push', true);
   };
 
-  const handleFilters = (search: string, categories: string[], categoriesChanged = false) => {
+  const handleFilters = (
+    search: string,
+    categories: readonly string[],
+    categoriesChanged = false,
+  ) => {
     if (detailIsOpen() || (invalidSelectionRef.current && !categoriesChanged)) return;
     if (categories.some((category) => !categoryKeys.includes(category))) return;
     setSearchInput(search);
-    setSelectedCategories(categories);
     const current = stateRef.current;
     const query: NumberedCatalogQuery = {
       page: 1,
@@ -542,6 +581,7 @@ function CatalogFamilyController({
           : catalogQueryWithFilters(current.requested, search, categories, categoryKeys).categories
         : current.requested.categories,
     };
+    if (categoriesChanged) setCategorySelection(query.categories);
     if (invalidSelectionRef.current)
       writeCatalogHistory(query, 'replace', pageMetadata, deliveredPageCount);
     invalidSelectionRef.current = false;
@@ -552,8 +592,7 @@ function CatalogFamilyController({
   const handleClearFilters = () => {
     if (detailIsOpen()) return;
     const query: NumberedCatalogQuery = { page: 1, search: '', categories: null };
-    setSearchInput('');
-    setSelectedCategories(categoryKeys);
+    restoreInputs(query);
     writeCatalogHistory(query, 'replace', pageMetadata, deliveredPageCount);
     invalidSelectionRef.current = false;
     void navigate(query, 'push');
@@ -570,6 +609,9 @@ function CatalogFamilyController({
         if (current.committed) restoreInputs(current.committed);
       }
       if (onOpenProduct) {
+        // Opening a card already cancels its list refresh. Until Back, the
+        // preview's URL changes should not start a new hidden list request.
+        openedSharedDetailFromList.current = true;
         onOpenProduct(productId);
         return;
       }
@@ -638,6 +680,7 @@ function CatalogFamilyController({
           content={content}
           family={family}
           state={state}
+          cardImageApiOrigin={cardImageApiOrigin}
           selectedCategories={selectedCategories}
           searchInput={searchInput}
           onCategoriesChange={(categories) => handleFilters(searchInput, categories, true)}

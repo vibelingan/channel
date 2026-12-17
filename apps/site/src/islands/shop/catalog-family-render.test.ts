@@ -5,6 +5,10 @@ import { fileURLToPath } from 'node:url';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import ts from 'typescript';
+import {
+  catalogCardImagePreload,
+  catalogCardImageSizes,
+} from '../../catalog/presentation/responsive-images.ts';
 import type { CatalogContent, CatalogFamilyContent } from '../../i18n/catalog.ts';
 import {
   CatalogFamilyGrid,
@@ -58,6 +62,8 @@ const content = {
   list: {
     filterLabel: 'Categories',
     searchPlaceholder: 'Search products',
+    preparingSearchLabel: 'Preparing search and filters…',
+    searchRequiresJavaScriptLabel: 'Turn on JavaScript to search and filter.',
     loadingLabel: 'Loading products',
     errorLabel: 'Load failed',
     retryLabel: 'Try Again',
@@ -73,7 +79,10 @@ const firstQuery = { page: 1, search: '', categories: null };
 
 const readyState = () => ({ ...initialNumberedCatalogState(), committed: firstQuery });
 
-const renderGrid = (state: ReturnType<typeof initialNumberedCatalogState>) =>
+const renderGrid = (
+  state: ReturnType<typeof initialNumberedCatalogState>,
+  cardImageApiOrigin?: string,
+) =>
   renderToStaticMarkup(
     createElement(CatalogFamilyGrid, {
       content,
@@ -81,6 +90,7 @@ const renderGrid = (state: ReturnType<typeof initialNumberedCatalogState>) =>
       state,
       selectedCategories: ['wired'],
       searchInput: '',
+      cardImageApiOrigin,
       onCategoriesChange: () => undefined,
       onSearchInputChange: () => undefined,
       onRetry: () => undefined,
@@ -88,6 +98,67 @@ const renderGrid = (state: ReturnType<typeof initialNumberedCatalogState>) =>
       onPageChange: () => undefined,
     }),
   );
+
+test('the first numbered catalog HTML keeps filters unavailable until handlers can run', () => {
+  const html = renderGrid(readyState());
+  assert.match(html, /<input (?=[^>]*type="search")(?=[^>]*disabled="")/);
+  assert.match(html, /<input (?=[^>]*type="checkbox")(?=[^>]*disabled="")/);
+  assert.match(html, /placeholder="Preparing search and filters…"/);
+  assert.match(html, /<noscript>Turn on JavaScript to search and filter\.<\/noscript>/);
+});
+
+test('a numbered catalog can use the public website image route for known product pictures', () => {
+  const storageApi = 'https://catalog-images.example.com';
+  const source = `${storageApi}/api/images/catalog-photo`;
+  const state = {
+    ...readyState(),
+    products: [
+      { _id: 'gated', name: 'Gated photo', images: [source] },
+      {
+        _id: 'external',
+        name: 'External photo',
+        images: ['https://supplier.example.com/photo.webp'],
+      },
+    ],
+    total: 2,
+  };
+
+  assert.match(renderGrid(state, storageApi), /src="\/api\/images\/catalog-photo"/);
+  assert.match(renderGrid(state, storageApi), /src="https:\/\/supplier.example.com\/photo.webp"/);
+  assert.ok(renderGrid(state).includes(`src="${source}"`));
+});
+
+test('catalog preload and the first product card request the same responsive sizes', () => {
+  const origin = 'https://catalog-images.example.test';
+  const photo = `${origin}/api/images/first-card`;
+  const widths = [160, 640, 1280];
+  const presentation = {
+    [photo]: widths.map((width) => ({ url: `${photo}?w=${width}`, width, height: width })),
+  };
+  const state = {
+    ...readyState(),
+    products: [
+      { _id: 'front', name: 'First card', images: [' ', photo], imagePresentation: presentation },
+    ],
+    total: 1,
+  };
+  const preload = catalogCardImagePreload(state.products[0].images, presentation, origin);
+  assert.ok(preload);
+  const html = renderGrid(state, origin);
+  assert.ok(html.includes(`srcSet="${preload.srcSet}"`));
+  assert.ok(html.includes(`sizes="${catalogCardImageSizes}"`));
+  assert.equal(preload.sizes, catalogCardImageSizes);
+  assert.equal(catalogCardImagePreload([photo], undefined, origin), undefined);
+  assert.equal(catalogCardImagePreload([photo], presentation, undefined), undefined);
+  assert.equal(
+    catalogCardImagePreload(
+      ['https://supplier.example.test/photo.webp', photo],
+      presentation,
+      origin,
+    ),
+    undefined,
+  );
+});
 
 test('family catalog replaces twelve-card pages and rejects stale responses', () => {
   const initial = beginNumberedPage(initialNumberedCatalogState(), firstQuery);

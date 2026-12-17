@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import { z } from 'zod';
 import { fetchFully } from '../../scripts/smoke-http.mjs';
-import { publicationReceiptSchema } from './publication-contract.mjs';
+import { categoryReceiptSchema, publicationReceiptSchema } from './publication-contract.mjs';
 const siteOrigin = 'https://supplychainsai.com';
 const apiOrigin =
   'https://diversity-123-d9grnqfux221323bb-1443560658.ap-shanghai.app.tcloudbase.com';
@@ -20,11 +20,52 @@ const receiptSchema = z
   })
   .strict();
 export class BlogToolError extends Error {
-  constructor(message, status) {
+  constructor(message, status, detail = {}) {
     super(message);
     this.name = 'BlogToolError';
     this.status = status;
+    /** The website's own error code and message, when its reply carried them. */
+    this.code = detail.code;
+    this.serverMessage = detail.serverMessage;
   }
+}
+function safeServerMessage(value) {
+  return typeof value === 'string' &&
+    value.length > 0 &&
+    value.length <= 240 &&
+    [...value].every((ch) => {
+      const code = ch.charCodeAt(0);
+      return code >= 0x20 && code <= 0x7e;
+    })
+    ? value
+    : undefined;
+}
+/** The `{ ok: false, error: { code, message } }` reply of the website, or nothing if it is not one. */
+function failureDetail(body) {
+  try {
+    const value = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(body));
+    const error = value?.ok === false ? value.error : null;
+    return typeof error?.code === 'string' && typeof error?.message === 'string'
+      ? { code: error.code, serverMessage: error.message }
+      : {};
+  } catch {
+    return {};
+  }
+}
+export function formatBlogToolFailure(error) {
+  const isToolError = error instanceof BlogToolError;
+  const serverMessage = isToolError ? safeServerMessage(error.serverMessage) : undefined;
+  return {
+    ok: false,
+    state: 'operation-unconfirmed',
+    ...(isToolError && error.receipt ? error.receipt : {}),
+    ...(isToolError && error.status !== undefined ? { status: error.status } : {}),
+    ...(isToolError && typeof error.code === 'string' && /^[A-Z0-9_]{1,48}$/.test(error.code)
+      ? { code: error.code }
+      : {}),
+    ...(serverMessage ? { serverMessage } : {}),
+    message: isToolError ? error.message : '网站操作尚未确认，请保留原任务检查连接或凭证维护记录。',
+  };
 }
 export function readBlogToolConfig(env) {
   if (
@@ -102,20 +143,48 @@ export function createBlogToolClient(config, { request = fetchFully, pause = del
       if (attempt < 2) await pause(250 * (attempt + 1));
     }
     if (!response) throw new BlogToolError('保存结果尚未确认。请保留同一个请求号和正文后再重试。');
-    if (![200, 201].includes(response.status))
+    if (![200, 201].includes(response.status)) {
+      const detail = failureDetail(response.body);
+      const code =
+        typeof detail.code === 'string' && /^[A-Z0-9_]{1,48}$/.test(detail.code)
+          ? ` ${detail.code}`
+          : '';
+      const serverMessage = safeServerMessage(detail.serverMessage);
+      const explanation = serverMessage
+        ? `网站说明：${serverMessage}`
+        : '请检查凭证、内容或额度，不要换请求号重试。';
       throw new BlogToolError(
-        `网站拒绝了草稿请求（HTTP ${response.status}）。请检查凭证、内容或额度，不要换请求号重试。`,
+        `网站拒绝了草稿请求（HTTP ${response.status}${code}）。${explanation}`,
         response.status,
+        detail,
       );
+    }
     try {
       const envelope = z
         .object({
           ok: z.literal(true),
-          data: publication ? publicationReceiptSchema : receiptSchema,
+          data:
+            publication === 'category'
+              ? categoryReceiptSchema
+              : publication
+                ? publicationReceiptSchema
+                : receiptSchema,
         })
         .strict()
         .parse(JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(response.body)));
       const r = envelope.data;
+      if (publication === 'category') {
+        // An imported article keeps its derived identity; a URL target keeps its URL.
+        if (
+          response.status !== 200 ||
+          ('operationId' in input.target
+            ? r.articleId !== input.target.operationId.replace('article-import-', 'article-')
+            : r.slug !== input.target.slug) ||
+          r.intent !== input.intent
+        )
+          throw Error('Category response identity differs');
+        return r;
+      }
       if (
         r.operationId !== expectedOperation ||
         r.articleId !== expectedOperation.replace('article-import-', 'article-') ||
@@ -156,6 +225,18 @@ export function createBlogToolClient(config, { request = fetchFully, pause = del
         operationId,
         true,
       ),
+    /** Sets one of the seven categories on an imported article or on a published URL. */
+    setCategory: (input) => {
+      if (trusted.draftKey) throw new BlogToolError('隔离草稿连接没有改分类能力。');
+      const target = input?.target ?? {};
+      if (
+        'operationId' in target
+          ? !/^article-import-[a-f0-9]{64}$/.test(target.operationId ?? '')
+          : !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(target.slug ?? '')
+      )
+        throw new BlogToolError('文章编号或网址无效。');
+      return call('POST', `${root}/category`, input, null, 'category');
+    },
     syncSource: (operationId, input) =>
       call('POST', `${root}/${checkedOperation(operationId)}/source`, input, operationId, true),
     createDraft: async (input) => {

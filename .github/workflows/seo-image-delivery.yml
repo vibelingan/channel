@@ -8,17 +8,66 @@ on:
       expected_package:
         type: string
         required: true
+      responsive_batch:
+        type: string
+        default: ''
+      publish_responsive_html:
+        type: boolean
+        default: false
+      responsive_renderer_sha:
+        type: string
+        default: ''
 permissions:
   contents: read
   actions: read
 jobs:
-  prepare:
-    if: ${{ github.ref == 'refs/heads/feat/seo-foundation' && github.event_name == 'workflow_dispatch' && inputs.operation == 'prepare' }}
+  responsive:
+    if: ${{ github.ref == 'refs/heads/feat/seo-foundation' && github.event_name == 'workflow_dispatch' && inputs.operation == 'responsive' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     environment: test
     env:
-      IMAGE_DELIVERY_CONFIRM: PREPARE_WEB_IMAGES_AND_PUBLIC_API_ONLY
+      CATALOG_RESPONSIVE_CONFIRM: PREPARE_SELECTED_SIZES_ONLY
+      IMAGE_RESPONSIVE_BATCH: ${{ inputs.responsive_batch }}
+      IMAGE_EXPECTED_PROGRAM: ${{ inputs.expected_package }}
+      TCB_ENV_ID: diversity-123-d9grnqfux221323bb
+      CLOUDBASE_REGION: ap-shanghai
+    steps:
+      - name: Require a pinned renderer for website publication
+        if: ${{ inputs.publish_responsive_html }}
+        env:
+          APPROVED_RENDERER_SHA: ${{ inputs.responsive_renderer_sha }}
+        run: |
+          if [[ ! "$APPROVED_RENDERER_SHA" =~ ^[a-f0-9]{40}$ ]]; then
+            echo "Image publication requires the full SHA of an approved website renderer." >&2
+            exit 1
+          fi
+      - uses: actions/checkout@v4
+        with: {ref: '${{ github.sha }}', persist-credentials: false}
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with: {node-version: '22.13.0', cache: pnpm}
+      - run: pnpm install --frozen-lockfile
+      - name: Add verified sizes only to the reviewed existing photographs
+        run: ./packages/db/node_modules/.bin/tsx scripts/images/prepare-responsive-ci.ts
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          TENCENTCLOUD_SECRETID: ${{ secrets.TENCENTCLOUD_SECRETID }}
+          TENCENTCLOUD_SECRETKEY: ${{ secrets.TENCENTCLOUD_SECRETKEY }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: responsive-image-preparation-${{ github.run_id }}-${{ github.run_attempt }}
+          path: output/responsive-image-preparation/
+          if-no-files-found: ignore
+          retention-days: 90
+  prepare:
+    if: ${{ github.ref == 'refs/heads/feat/seo-foundation' && github.event_name == 'workflow_dispatch' && (inputs.operation == 'prepare' || inputs.operation == 'api-only') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: test
+    env:
+      IMAGE_DELIVERY_CONFIRM: ${{ inputs.operation == 'api-only' && 'UPDATE_PUBLIC_API_ONLY' || 'PREPARE_WEB_IMAGES_AND_PUBLIC_API_ONLY' }}
       IMAGE_EXPECTED_PACKAGE: ${{ inputs.expected_package }}
       TCB_ENV_ID: diversity-123-d9grnqfux221323bb
       CLOUDBASE_REGION: ap-shanghai
@@ -34,7 +83,18 @@ jobs:
         run: pnpm --filter @vibelingan-channel/fn-public-api build
         env: {CHANNEL_BUILD_SHA: '${{ github.sha }}'}
       - run: node scripts/images/package-public-api.mjs
-      - name: Archive originals, prepare the selected web images and update only public-api
+      - name: Select the actual function runtime for the independent package check
+        if: ${{ inputs.operation == 'api-only' }}
+        uses: actions/setup-node@v4
+        with: {node-version: '20.19.0'}
+      - name: Check the actual package under Node 20 without calling pnpm
+        if: ${{ inputs.operation == 'api-only' }}
+        run: node --input-type=module -e "import {readFileSync} from 'node:fs'; import {checkFunctionArchive} from './scripts/release/function-archive.mjs'; checkFunctionArchive(readFileSync('output/image-delivery-package/function.zip'), {smoke:true});"
+      - name: Restore Node 22 for the existing deployment tools
+        if: ${{ inputs.operation == 'api-only' }}
+        uses: actions/setup-node@v4
+        with: {node-version: '22.13.0'}
+      - name: Archive public-api and apply only the explicitly selected operation
         uses: actions/github-script@v7
         env:
           GITHUB_TOKEN: ${{ github.token }}

@@ -41,3 +41,36 @@ export const publicationReceiptSchema = z
         r.publishedContentHash === null &&
         r.publishedModifiedAt === null,
   );
+const category = z.enum([
+  'oem-development',
+  'private-label',
+  'costs-quotes',
+  'quality',
+  'supply-chain',
+  'wholesale',
+  'specs-certifications',
+]);
+export const categoryReceiptSchema = z
+  .object({
+    articleId: z.string().regex(/^article-[a-f0-9]{64}$/),
+    slug: z.string().max(120),
+    intent: category,
+    previousIntent: category.nullable(),
+    changed: z.boolean(),
+    revision: z.number().int().positive().safe(),
+    state: z.enum(['ready', 'published', 'withdrawn']),
+    publicUrl: z
+      .string()
+      .regex(/^https:\/\/supplychainsai\.com\/blog\/[a-z0-9]+(?:-[a-z0-9]+)*\/$/)
+      .nullable(),
+    outcome: z.enum(['unchanged', 'published', 'saved-to-draft', 'release-in-progress']),
+    visibleNow: z.boolean(),
+    replayed: z.boolean(),
+  })
+  .strict()
+  .refine(
+    (r) =>
+      (r.state === 'published') === (r.publicUrl !== null) &&
+      (r.outcome !== 'published' || (r.state === 'published' && r.visibleNow)) &&
+      (r.outcome === 'unchanged') === !r.changed,
+  );

@@ -5,6 +5,7 @@ import { signSession } from '@vibelingan-channel/auth/jwt';
 import {
   type AdapterListQuery,
   type DbAdapter,
+  catalogImagePresentationQuery,
   incrementField,
   nextCounterValue,
   setAdapter,
@@ -21,6 +22,7 @@ import {
   compareBySort,
   matchesFilter,
 } from '@vibelingan-channel/shared';
+import { getCatalogImage } from './handler.ts';
 import { type HttpResponse, handlePublicApiEvent } from './http-adapter.ts';
 
 type Store = Record<string, CollectionDoc[]>;
@@ -979,6 +981,61 @@ test('gateway-normalized path cannot hide an unsafe original rawPath', async () 
   assert.equal(response.statusCode, 404);
 });
 
+function assertCatalogListTimings(response: HttpResponse, names: readonly string[]): void {
+  const header = response.headers['Server-Timing'];
+  assert.ok(header, 'successful product list includes Server-Timing');
+  const metrics = header.split(', ').map((entry) => {
+    const match = /^(cl-[a-z]+);dur=(\d+\.\d)$/.exec(entry);
+    assert.ok(match, `unexpected Server-Timing metric: ${entry}`);
+    assert.ok(Number(match[2]) <= 120_000);
+    return match[1];
+  });
+  assert.deepEqual(metrics.sort(), [...names].sort());
+}
+
+test('product list timing keeps the public body and private cache for guests and members', async () => {
+  setup();
+  const path = '/api/products?pageSize=1';
+  const config = { jwtSecret: JWT_SECRET };
+  const guest = await handlePublicApiEvent({ httpMethod: 'GET', path }, config);
+  const member = await handlePublicApiEvent(authEvent(path, await memberToken()), config);
+  const payload = body(guest) as { ok: true; data: { items: CollectionDoc[] } };
+  const memberPayload = body(member) as typeof payload;
+
+  assert.deepEqual(Object.keys(payload).sort(), ['data', 'ok']);
+  assert.deepEqual(Object.keys(payload.data).sort(), ['items', 'page', 'pageSize', 'total']);
+  assert.equal(payload.data.items[0]?._id, 'p-1');
+  assert.equal(Object.hasOwn(payload.data.items[0] ?? {}, 'vipPrice'), false);
+  assert.deepEqual(memberPayload, {
+    ...payload,
+    data: {
+      ...payload.data,
+      items: [{ ...payload.data.items[0], vipPrice: 8 }],
+    },
+  });
+  for (const response of [guest, member]) {
+    assert.equal(response.statusCode, 200);
+    assert.equal(response.headers['Cache-Control'], 'private, no-cache');
+    assert.equal(response.headers.Vary, 'Origin, Authorization');
+    assertCatalogListTimings(response, ['cl-list', 'cl-variants', 'cl-total']);
+  }
+});
+
+test('product list timing is absent on failed requests, preflight, and neighboring routes', async () => {
+  setup();
+  for (const [method, path, status] of [
+    ['GET', '/api/products?productFamily=garden', 400],
+    ['GET', '/api/products?productFamily=headphones&subcategoryIds=valid-but-unavailable', 400],
+    ['OPTIONS', '/api/products', 204],
+    ['GET', '/api/products/p-1', 200],
+    ['GET', '/api/overstock', 200],
+  ] as const) {
+    const response = await handlePublicApiEvent({ httpMethod: method, path }, {});
+    assert.equal(response.statusCode, status, path);
+    assert.equal(response.headers['Server-Timing'], undefined, path);
+  }
+});
+
 test('catalog responses Vary on Authorization so a shared cache never leaks VIP data', async () => {
   setup();
   for (const path of ['/api/products?pageSize=1', '/api/products/p-1']) {
@@ -1272,6 +1329,90 @@ test('storage-backed image with refCount 0 returns 404 (canonical, no scan)', as
   assert.equal((await imageReq('storage-zero')).statusCode, 404);
 });
 
+test('catalog timing preserves legacy bytes and storage transport; rejected reads expose no timings', async () => {
+  setup();
+  const optionsSeen: unknown[] = [];
+  setMediaStorage({
+    ...fakeMediaStorage,
+    async getObjectAsBase64(id, options) {
+      optionsSeen.push(options);
+      return fakeMediaStorage.getObjectAsBase64(id, options);
+    },
+  });
+  const direct = await getCatalogImage('storage-active');
+  const response = await imageReq('storage-active');
+  assert.ok(direct.ok && 'body' in direct);
+  assert.equal('timings' in direct, false, 'Existing direct calls do not request measurement');
+  assert.equal(response.body, direct.body);
+  assert.deepEqual(
+    optionsSeen,
+    [undefined, undefined],
+    'Measurement must not change legacy transport',
+  );
+  assert.match(response.headers['Server-Timing'] ?? '', /ci-record;dur=\d+\.\d/);
+  assert.match(response.headers['Server-Timing'] ?? '', /ci-storage;dur=\d+\.\d/);
+  assert.match(response.headers['Server-Timing'] ?? '', /ci-total;dur=\d+\.\d/);
+  assert.equal(response.headers['Timing-Allow-Origin'], undefined);
+  for (const path of [
+    '/api/images/storage-zero',
+    '/api/images/missing',
+    '/api/images/storage-active?w=320',
+  ]) {
+    const rejected = await handlePublicApiEvent({ httpMethod: 'GET', path }, {});
+    assert.equal(rejected.headers['Server-Timing'], undefined);
+  }
+  assert.equal(optionsSeen.length, 2, 'Rejected requests do not read storage');
+});
+
+test('a verified small original reuses bytes only while its published identity matches', async () => {
+  const store = seedStore();
+  const source = store.images?.find((image) => image._id === 'storage-active');
+  assert.ok(source);
+  let data = Buffer.from('small verified original');
+  Object.assign(source, {
+    storageFileId: 'cloud://verified-original',
+    checksumSha256: createHash('sha256').update(data).digest('hex'),
+    byteSize: data.length,
+  });
+  setup(store);
+  let reads = 0;
+  setMediaStorage({
+    ...fakeMediaStorage,
+    async getObjectAsBase64(id, options) {
+      assert.equal(id, source.storageFileId);
+      assert.equal(options, undefined);
+      reads += 1;
+      return { body: data.toString('base64'), byteSize: data.length };
+    },
+  });
+
+  const first = await imageReq(source._id);
+  const again = await imageReq(source._id);
+  assert.equal(first.statusCode, 200);
+  assert.equal(again.statusCode, 200);
+  assert.equal(again.body, first.body);
+  assert.equal(again.headers['Content-Type'], first.headers['Content-Type']);
+  assert.equal(again.headers['Cache-Control'], first.headers['Cache-Control']);
+  assert.match(again.headers['Server-Timing'] ?? '', /ci-storage;dur=0\.0/);
+  assert.equal(reads, 1);
+
+  source.publishedRefCount = 0;
+  assert.equal((await imageReq(source._id)).statusCode, 404);
+  assert.equal(reads, 1);
+
+  source.publishedRefCount = 1;
+  data = Buffer.from('updated verified original');
+  source.checksumSha256 = createHash('sha256').update(data).digest('hex');
+  source.byteSize = data.length;
+  assert.equal((await imageReq(source._id)).body, data.toString('base64'));
+  assert.equal(reads, 2);
+
+  source.checksumSha256 = 'f'.repeat(64);
+  assert.equal((await imageReq(source._id)).body, data.toString('base64'));
+  assert.equal((await imageReq(source._id)).body, data.toString('base64'));
+  assert.equal(reads, 4, 'Mismatched bytes keep the existing response but are never reused');
+});
+
 test('pending storage-backed image returns 404 even with refCount>0', async () => {
   setup();
   assert.equal((await imageReq('storage-pending')).statusCode, 404);
@@ -1536,6 +1677,44 @@ async function listItems(config: Record<string, unknown>) {
   return (body(response) as { data: { items: CollectionDoc[] } }).data.items;
 }
 
+test('product list timing includes only stages run for approved products', async () => {
+  const adapter = setup(versionStore());
+  const plain = await handlePublicApiEvent(
+    { httpMethod: 'GET', path: '/api/products' },
+    versionConfig,
+  );
+  assert.equal(plain.statusCode, 200);
+  assertCatalogListTimings(plain, ['cl-list', 'cl-total']);
+
+  const enhanced = await handlePublicApiEvent(
+    { httpMethod: 'GET', path: '/products?media=responsive-v1' },
+    {
+      ...versionConfig,
+      catalogPages: {
+        siteOrigin: 'https://fixture.example',
+        read: async (ids) => {
+          assert.deepEqual(ids, ['manual-1', 'synced-1']);
+          return new Map([['synced-1', true]]);
+        },
+      },
+    },
+  );
+  assert.equal(enhanced.statusCode, 200);
+  assertCatalogListTimings(enhanced, ['cl-list', 'cl-availability', 'cl-images', 'cl-total']);
+  assert.equal(
+    adapter.listQueries.some((query) => query.collection === 'productVariants'),
+    false,
+  );
+  const payload = body(enhanced) as { data: { items: CollectionDoc[] } };
+  assert.deepEqual(
+    payload.data.items.map((item) => [item._id, item.publicPageReady]),
+    [
+      ['manual-1', false],
+      ['synced-1', true],
+    ],
+  );
+});
+
 test('approved products project their approved name, photos, description, price summary and MOQ', async () => {
   setup(versionStore());
   const item = (await listItems(versionConfig)).find((doc) => doc._id === 'synced-1');
@@ -1682,7 +1861,8 @@ test('public web image delivery serves exact verified bytes after the existing p
     byteSize: 5_000_000,
     checksumSha256: 'a'.repeat(64),
   });
-  const bytes = Buffer.from('prepared-webp-bytes');
+  // Keep this fixture above the cache limit to exercise storage on every request.
+  const bytes = Buffer.alloc(64 * 1024 + 1, 1);
   const checksumSha256 = createHash('sha256').update(bytes).digest('hex');
   const storagePath = catalogWebImagePath(
     source._id,
@@ -1708,14 +1888,20 @@ test('public web image delivery serves exact verified bytes after the existing p
   setup(store);
   const calls: string[] = [];
   let corrupt = false;
+  let invalidTiming = false;
   setMediaStorage({
     ...fakeMediaStorage,
     async getObjectAsBase64(id, options) {
       calls.push(id);
-      assert.deepEqual(options, { maxBytes: bytes.length, timeoutMs: 15000 });
+      assert.deepEqual(options, { maxBytes: bytes.length, timeoutMs: 15000, measure: true });
       return {
         body: (corrupt ? Buffer.from('corrupt') : bytes).toString('base64'),
         byteSize: bytes.length,
+        timings: {
+          lookupMs: invalidTiming ? Number.NaN : 12.25,
+          downloadMs: invalidTiming ? Number.POSITIVE_INFINITY : 34.75,
+          privateUrl: 'secret.invalid',
+        },
       };
     },
   });
@@ -1723,13 +1909,27 @@ test('public web image delivery serves exact verified bytes after the existing p
   assert.equal(res.statusCode, 200);
   assert.equal(res.headers['Content-Type'], 'image/webp');
   assert.equal(res.body, bytes.toString('base64'));
+  assert.match(res.headers['Server-Timing'] ?? '', /ci-url;dur=12\.3/);
+  assert.match(res.headers['Server-Timing'] ?? '', /ci-download;dur=34\.8/);
+  assert.equal(res.headers['Server-Timing']?.includes('secret'), false);
   assert.deepEqual(calls, [web.storageFileId]);
+  invalidTiming = true;
+  const invalid = await imageReq(source._id);
+  assert.equal(invalid.statusCode, 200);
+  assert.equal(invalid.body, res.body);
+  assert.doesNotMatch(
+    invalid.headers['Server-Timing'] ?? '',
+    /ci-url|ci-download|NaN|Infinity|secret/,
+  );
+  assert.match(invalid.headers['Server-Timing'] ?? '', /ci-total;dur=/);
   corrupt = true;
-  assert.equal((await imageReq(source._id)).statusCode, 503);
-  assert.equal(calls.length, 2);
+  const failed = await imageReq(source._id);
+  assert.equal(failed.statusCode, 503);
+  assert.equal(failed.headers['Server-Timing'], undefined);
+  assert.equal(calls.length, 3);
   source.publishedRefCount = 0;
   assert.equal((await imageReq(source._id)).statusCode, 404);
-  assert.equal(calls.length, 2);
+  assert.equal(calls.length, 3);
 });
 test('an oversized original without a prepared derivative returns a retryable response before storage reads', async () => {
   const store = seedStore();
@@ -1747,4 +1947,219 @@ test('an oversized original without a prepared derivative returns a retryable re
   assert.equal(res.statusCode, 503);
   assert.equal(res.headers['Retry-After'], '30');
   assert.equal(res.isBase64Encoded, false);
+});
+
+test('width requests serve only exact ready sizes and preserve publication gates and bounded reads', async () => {
+  const store = seedStore();
+  const source = store.images?.find((image) => image._id === 'storage-active');
+  assert.ok(source);
+  Object.assign(source, {
+    storageFileId: 'cloud://active/source.png',
+    storagePath: 'source.png',
+    mimeType: 'image/png',
+    byteSize: 5_000_000,
+    checksumSha256: 'a'.repeat(64),
+  });
+  const files = new Map<string, Buffer>();
+  const descriptor = (width: number, suffix = '') => {
+    const bytes = Buffer.from(`verified-webp-width-${width}${suffix}`);
+    const checksumSha256 = createHash('sha256').update(bytes).digest('hex');
+    const storagePath = catalogWebImagePath(
+      source._id,
+      String(source.checksumSha256),
+      checksumSha256,
+    );
+    const storageFileId = `cloud://active/${storagePath}`;
+    files.set(storageFileId, bytes);
+    return {
+      schemaVersion: 1,
+      sourceDigest: storedCatalogImageInputDigest(source),
+      storageProvider: 'cloudbase-storage',
+      storagePath,
+      storageFileId,
+      mimeType: 'image/webp',
+      byteSize: bytes.length,
+      width,
+      height: width / 2,
+      checksumSha256,
+    };
+  };
+  const original = descriptor(800);
+  const small = descriptor(160);
+  const medium = descriptor(640);
+  Object.assign(source, {
+    catalogWebImage: original,
+    catalogWebVariants: { '160': small, '640': medium },
+  });
+  setup(store);
+  const reads: string[] = [];
+  setMediaStorage({
+    ...fakeMediaStorage,
+    async getObjectAsBase64(id, options) {
+      reads.push(id);
+      const bytes = files.get(id);
+      assert.ok(bytes);
+      assert.deepEqual(options, { maxBytes: bytes.length, timeoutMs: 15000, measure: true });
+      const lookupMs = Array.from(files.keys()).indexOf(id) + 1;
+      await new Promise<void>((done) => setImmediate(done));
+      return { body: bytes.toString('base64'), timings: { lookupMs, downloadMs: 5 } };
+    },
+  });
+  const request = (query = '') =>
+    handlePublicApiEvent({ httpMethod: 'GET', path: `/api/images/${source._id}${query}` }, {});
+  for (const [query, expected] of [
+    ['', original],
+    ['', original],
+    ['?w=1280', original],
+  ] as const) {
+    const response = await request(query);
+    assert.equal(response.statusCode, 200, query);
+    assert.equal(response.headers['Content-Type'], 'image/webp');
+    assert.equal(response.body, files.get(expected.storageFileId)?.toString('base64'));
+    assert.equal(reads.at(-1), expected.storageFileId);
+  }
+  assert.equal(reads.length, 1, 'Default prepared bytes and their width alias share one read');
+  const overlapping = await Promise.all([request('?w=160'), request('?w=640')]);
+  assert.match(overlapping[0]?.headers['Server-Timing'] ?? '', /ci-url;dur=2\.0/);
+  assert.match(overlapping[1]?.headers['Server-Timing'] ?? '', /ci-url;dur=3\.0/);
+  assert.equal(overlapping[0]?.body, files.get(small.storageFileId)?.toString('base64'));
+  assert.equal(overlapping[1]?.body, files.get(medium.storageFileId)?.toString('base64'));
+  assert.equal(reads.length, 3, 'Cold requests retain their own measurements and bytes');
+
+  const reused = await request('?w=640');
+  assert.equal(reused.statusCode, 200);
+  assert.equal(reused.body, overlapping[1]?.body);
+  assert.equal(reused.headers['Cache-Control'], overlapping[1]?.headers['Cache-Control']);
+  assert.equal(reads.length, 3, 'A repeat of the same verified variant skips object storage');
+  assert.match(reused.headers['Server-Timing'] ?? '', /ci-storage;dur=0\.0/);
+  assert.doesNotMatch(reused.headers['Server-Timing'] ?? '', /ci-url|ci-download/);
+
+  for (const query of [
+    '?w=320',
+    '?w=0',
+    '?w=160&w=160',
+    '?w=160&w=640',
+    '?w=',
+    '?w=0640',
+    '?w=160.0',
+  ])
+    assert.equal((await request(query)).statusCode, 400, query);
+  assert.equal(reads.length, 3, 'Invalid sizes do not fetch any image bytes');
+  source.publishedRefCount = 0;
+  for (const query of ['', '?w=160', '?w=640', '?w=1280'])
+    assert.equal((await request(query)).statusCode, 404);
+  assert.equal(
+    reads.length,
+    3,
+    'Prepared or previously cached sizes do not expose a private image',
+  );
+  source.publishedRefCount = 1;
+  source.catalogWebVariants = { '160': small };
+  const unavailable = await request('?w=640');
+  assert.equal(unavailable.statusCode, 503);
+  assert.equal(unavailable.headers['Retry-After'], '30');
+  assert.equal(reads.length, 3, 'An unprepared size never falls back to a larger body');
+  const replacement = descriptor(640, '-replaced');
+  source.catalogWebVariants = { '160': small, '640': replacement };
+  const updated = await request('?w=640');
+  assert.equal(updated.statusCode, 200);
+  assert.equal(updated.body, files.get(replacement.storageFileId)?.toString('base64'));
+  assert.equal(reads.length, 4, 'A changed source does not reuse prior bytes');
+  const replacementDefault = descriptor(800, '-replaced-default');
+  source.catalogWebImage = replacementDefault;
+  const updatedDefault = await request();
+  assert.equal(updatedDefault.statusCode, 200);
+  assert.equal(
+    updatedDefault.body,
+    files.get(replacementDefault.storageFileId)?.toString('base64'),
+  );
+  assert.equal(reads.length, 5, 'A replaced default does not reuse the old default bytes');
+  source.catalogWebImage = original;
+  source.catalogWebVariants = { '160': small, '640': medium };
+  const presentationProduct: CollectionDoc = {
+    _id: 'presentation-product',
+    name: 'Ready photo product',
+    productFamily: 'headphones',
+    published: true,
+    archived: false,
+    imageIds: [source._id],
+  };
+  store.products ??= [];
+  store.products.push(presentationProduct);
+  const product = (query = '') =>
+    handlePublicApiEvent(
+      { httpMethod: 'GET', path: `/api/products/presentation-product${query}` },
+      {},
+    );
+  const ordinary = JSON.parse((await product()).body).data;
+  assert.equal(
+    ordinary.imagePresentation,
+    undefined,
+    'Old requests keep their strict original response',
+  );
+  const enhancedResponse = await product('?media=responsive-v1');
+  assert.equal(enhancedResponse.statusCode, 200);
+  const enhanced = JSON.parse(enhancedResponse.body).data;
+  const { imagePresentation, ...unchanged } = enhanced;
+  assert.deepEqual(unchanged, ordinary);
+  assert.deepEqual(
+    imagePresentation[`/api/images/${source._id}`].map((value: { width: number }) => value.width),
+    [160, 640, 800],
+  );
+  assert.equal(enhancedResponse.body.includes('cloud://'), false);
+  assert.equal((await product('?media=responsive-v1&media=responsive-v1')).statusCode, 400);
+  assert.equal(reads.length, 5, 'Product metadata does not download any original/derivative bytes');
+
+  store.products = [
+    presentationProduct,
+    { _id: 'second-product', name: 'Second product', published: true },
+  ];
+  const responsiveList = () =>
+    handlePublicApiEvent(
+      { httpMethod: 'GET', path: '/api/products?media=responsive-v1&pageSize=1' },
+      {},
+    );
+  const fallback = setup(store);
+  const fallbackList = await responsiveList();
+  assert.equal(fallbackList.statusCode, 200);
+  const fallbackData = JSON.parse(fallbackList.body).data;
+  assert.equal(fallbackData.total, 2);
+  assert.equal(fallbackData.items.length, 1);
+  assert.deepEqual(fallbackData.items[0].imagePresentation, imagePresentation);
+  const fallbackQuery = fallback.listQueries.find((query) => query.collection === 'images');
+  assert.ok(fallbackQuery);
+
+  const imageReads = new MemoryAdapter(store);
+  let failImageRead = false;
+  class RowsOnlyAdapter extends MemoryAdapter {
+    async readCatalogImagePresentationRows(imageIds: readonly string[]): Promise<CollectionDoc[]> {
+      if (failImageRead) throw Error('Image sizes are unavailable');
+      return (await imageReads.list(catalogImagePresentationQuery(imageIds))).items;
+    }
+  }
+  const adapter = new RowsOnlyAdapter(store);
+  setAdapter(adapter);
+  const optimized = await responsiveList();
+  assert.equal(optimized.statusCode, 200);
+  assert.equal(optimized.body, fallbackList.body);
+  assert.deepEqual(imageReads.listQueries, [fallbackQuery]);
+  assert.equal(adapter.listQueries.filter((query) => query.collection === 'products').length, 1);
+  assert.equal(
+    adapter.listQueries.some((query) => query.collection === 'images'),
+    false,
+  );
+
+  const detail = await product('?media=responsive-v1');
+  assert.equal(detail.body, enhancedResponse.body);
+  assert.equal(adapter.listQueries.filter((query) => query.collection === 'images').length, 1);
+  assert.deepEqual(imageReads.listQueries, [fallbackQuery]);
+
+  failImageRead = true;
+  const withoutHints = await responsiveList();
+  assert.equal(withoutHints.statusCode, 200);
+  assert.deepEqual(JSON.parse(withoutHints.body).data, {
+    ...fallbackData,
+    items: [ordinary],
+  });
+  assert.equal(adapter.listQueries.filter((query) => query.collection === 'images').length, 1);
 });

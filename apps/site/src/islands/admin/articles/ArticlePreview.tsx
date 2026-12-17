@@ -1,6 +1,12 @@
-import { type ArticleDocument, renderArticle } from '@vibelingan-channel/articles';
+import {
+  type ArticleDocument,
+  type ArticleIntent,
+  articleIntentLabels,
+  renderArticle,
+} from '@vibelingan-channel/articles';
 import { useEffect, useId, useState } from 'react';
 import { useModalDialog } from '../use-modal-dialog.ts';
+import { ARTICLE_INTENT_UI_ENABLED } from './article-compat.ts';
 import { useArticlePreviewImages } from './useArticleMedia.ts';
 
 type Preview = {
@@ -9,6 +15,7 @@ type Preview = {
   body: ArticleDocument;
   mediaIds: string[];
   title: string;
+  intent: ArticleIntent | undefined;
 };
 export function ArticlePreview({
   preview,
@@ -89,6 +96,11 @@ export function ArticlePreview({
           </button>
         </header>
         <div className="p-5">
+          {ARTICLE_INTENT_UI_ENABLED && preview.intent && (
+            <p className="mb-2 text-sm font-semibold text-brand-700">
+              {articleIntentLabels[preview.intent]}
+            </p>
+          )}
           <h3 className="mb-4 break-words text-2xl font-semibold text-slate-900">
             {preview.title || 'Untitled article'}
           </h3>

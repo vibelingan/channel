@@ -38,6 +38,23 @@ upload/cleanup timings for making a deploy faster: the project skill
   only writer: on 2026-11-01 the SEO static canary deployed `public-api`
   from `feat/seo-foundation`, which `test` did not contain, so a plain
   `test` deploy would have rolled that work back.
+- For a new article format, run the [Blog release procedure](../blog/README.zh-CN.md#现有-blog-服务如何从-test-发布)
+  first. On `test`, dispatch `seo-module-1.yml` for an offline build, then
+  `seo-static-canary.yml` with `mode=blog-server-update` on the same commit.
+  Wait for the actual Cloud Run rollout. A preload only adds browser assets.
+  Check the assets before running the update again for the candidate.
+  Verify the public version and sitemap before starting Deploy Test.
+  The ordinary site deploy leaves this service in place.
+- With `BLOG_SERVER_ENABLED=1`, check the live `/blog/` header
+  `X-Channel-Blog-Article-Version` (absent means 1) before the optional COS
+  renderer archive and again in the deploy job. For manual uploads run
+  `SITE_URL=https://supplychainsai.com ./apps/site/node_modules/.bin/tsx scripts/blog/article-version.mjs`
+  before any write. Check actual topic links as well as the unfiltered index.
+- Rollback: once any article stores a category, never deploy or switch back
+  to a function, admin or Blog page service build older than
+  `ARTICLE_CONTENT_VERSION` 2. Older builds reject the field: admin open and
+  save, single-article reads and `/blog/` fail. The deploy check above only
+  guards the forward direction.
 - API base: `https://diversity-123-d9grnqfux221323bb.service.tcloudbase.com`.
 
 ## Deploy timing and failure modes

@@ -38,6 +38,7 @@ async function setup(t: TestContext) {
     content: {
       title: 'Release me',
       slug: 'release-me',
+      intent: 'quality',
       authorName: 'Sean',
       excerpt: '',
       seoTitle: '',

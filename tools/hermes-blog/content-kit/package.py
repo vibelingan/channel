@@ -15,7 +15,7 @@ def build(output):
         "skills/channel-blog-writing/SKILL.md": (source.parent / "skills/channel-blog-writing/SKILL.md").read_bytes(),
     }
     manifest = {
-        "version": "2026-10-27-content-4-images",
+        "version": "2026-12-17-content-7-markdown-rules",
         "targetAgentId": "xianqu-agent1",
         "credentialIncluded": False,
         "websiteToolsIncluded": False,
@@ -25,7 +25,7 @@ def build(output):
     buffer = io.BytesIO()
     with zipfile.ZipFile(buffer, "w", compression=zipfile.ZIP_DEFLATED) as archive:
         for name, data in sorted(files.items()):
-            info = zipfile.ZipInfo(name, (2026, 10, 27, 0, 0, 0))
+            info = zipfile.ZipInfo(name, (2026, 12, 17, 0, 0, 0))
             info.compress_type = zipfile.ZIP_DEFLATED
             info.external_attr = 0o100644 << 16
             archive.writestr(info, data)
@@ -46,4 +46,4 @@ def build(output):
 
 if __name__ == "__main__":
     root = Path(__file__).resolve().parents[3]
-    print(json.dumps(build(root / "output/channel-blog-content-kit-2026-10-27.zip")))
+    print(json.dumps(build(root / "output/channel-blog-content-kit-2026-12-17.zip")))

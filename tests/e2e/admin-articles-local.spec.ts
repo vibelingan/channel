@@ -1,10 +1,41 @@
-import { readFile } from 'node:fs/promises';
-import { type Page, expect, test } from '@playwright/test';
+import { readFile, rm } from 'node:fs/promises';
+import { join } from 'node:path';
+import { type Page, test as base, expect } from '@playwright/test';
 import { appendArticleParagraph } from './helpers/article-editor-input.ts';
 import { signInAdminThroughUi } from './helpers/ui-admin-login.ts';
 
 const database = process.env.E2E_CATALOG_LOCAL_DB;
 const site = process.env.E2E_SITE_URL;
+// The local server allows 10 sign-ins per source per minute (fixed window), and every request
+// from this browser comes from 127.0.0.1. Signing in once per test exceeded it. Each worker signs
+// in once through the real form and its tests reuse that browser storage; only the draft-link
+// test signs in again, in its own fresh context. A run therefore signs in workers + 1 times.
+const test = base.extend<object, { adminStorage: string }>({
+  storageState: ({ adminStorage }, use) => use(adminStorage),
+  adminStorage: [
+    async ({ browser }, use, workerInfo) => {
+      const file = join(
+        workerInfo.project.outputDir,
+        `.admin-articles-storage-${workerInfo.parallelIndex}.json`,
+      );
+      if (!site) throw Error('The local runner must provide its owned site.');
+      // Start signed out, whatever the default context options hold.
+      const context = await browser.newContext({
+        baseURL: site,
+        storageState: { cookies: [], origins: [] },
+      });
+      try {
+        await signInAdminThroughUi(await context.newPage(), 'admin@channel.local', 'admin');
+        await context.storageState({ path: file });
+      } finally {
+        await context.close();
+      }
+      await use(file);
+      await rm(file, { force: true });
+    },
+    { scope: 'worker' },
+  ],
+});
 // @skip-when No disposable local runner was requested; production mutation suites must not run this fixture lane.
 test.skip(
   process.env.E2E_CATALOG_LOCAL_SEED !== '1',
@@ -20,16 +51,35 @@ function ownedLabel(value: string) {
   const { retry, repeatEachIndex } = test.info();
   return retry || repeatEachIndex ? `${value}--retry${retry}-repeat${repeatEachIndex}` : value;
 }
-async function login(page: Page) {
-  await signInAdminThroughUi(page, 'admin@channel.local', 'admin');
+async function openArticles(page: Page) {
+  await page.goto('/admin', { waitUntil: 'domcontentloaded' });
   await page.getByRole('button', { name: 'Articles', exact: true }).click();
+}
+// A new article has no category until the editor chooses one of the seven.
+async function chooseCategory(page: Page, name = 'Supplier Quality & Audits') {
+  await selectTrigger(page, 'Category').click();
+  await page.getByRole('option', { name, exact: true }).click();
+  await expect(selectTrigger(page, 'Category')).toHaveText(name);
 }
 async function create(page: Page, title: string) {
   await page.getByRole('button', { name: 'New article', exact: true }).click();
+  await chooseCategory(page);
   await page.getByLabel('Title', { exact: true }).fill(ownedLabel(title));
   await page.getByRole('textbox', { name: 'Article body' }).fill('Acceptance body');
   await page.getByRole('button', { name: 'Save draft', exact: true }).click();
   await expect(page.getByText('Saved · revision 1', { exact: true })).toBeVisible();
+}
+// A Select mounted by the client shows its native <select> for about one frame before its first
+// effect swaps in the trigger. Playwright keeps the element it resolved, so a lookup in that frame
+// stays on the hidden <select> under the label. Address the trigger a user operates.
+function selectTrigger(page: Page, name: string) {
+  return page.getByRole('combobox', { name, exact: true }).and(page.locator('button'));
+}
+// Option labels without the check mark the selected option carries.
+function optionLabels(page: Page) {
+  return page
+    .getByRole('option')
+    .evaluateAll((options) => options.map((option) => option.firstElementChild?.textContent));
 }
 async function open(page: Page, title: string) {
   await page
@@ -43,7 +93,7 @@ async function open(page: Page, title: string) {
 test('real editor saves formatted content to disk, previews, reopens and survives refresh', async ({
   page,
 }) => {
-  await login(page);
+  await openArticles(page);
   await create(page, 'Blog local persistence');
   await page.getByRole('textbox', { name: 'Article body' }).press('ControlOrMeta+End');
   await page.getByRole('button', { name: 'Bold', exact: true }).click();
@@ -118,7 +168,7 @@ test('two real tabs conflict without overwriting either author input', async ({
   page,
   context,
 }) => {
-  await login(page);
+  await openArticles(page);
   await create(page, 'Blog revision collision');
   const other = await context.newPage();
   await other.goto('/admin');
@@ -143,8 +193,9 @@ test('failed connection preserves the draft and retries the same creation withou
   page,
   context,
 }) => {
-  await login(page);
+  await openArticles(page);
   await page.getByRole('button', { name: 'New article', exact: true }).click();
+  await chooseCategory(page);
   await page.getByLabel('Title', { exact: true }).fill(ownedLabel('Blog offline retry'));
   await page.getByRole('textbox', { name: 'Article body' }).fill('Kept offline');
   await context.setOffline(true);
@@ -166,8 +217,9 @@ test('failed connection preserves the draft and retries the same creation withou
 test('discard protection covers available navigation and narrow screens have no overflow', async ({
   page,
 }) => {
-  await login(page);
+  await openArticles(page);
   await page.getByRole('button', { name: 'New article', exact: true }).click();
+  await chooseCategory(page);
   await page.getByLabel('Title', { exact: true }).fill('Do not discard');
   page.once('dialog', (dialog) => dialog.dismiss());
   if (process.env.PUBLIC_BLOG_WORKSPACE === '1') {
@@ -187,8 +239,9 @@ test('discard protection covers available navigation and narrow screens have no 
 test('a lost acknowledgement retries real create and save without duplicate revisions', async ({
   page,
 }) => {
-  await login(page);
+  await openArticles(page);
   await page.getByRole('button', { name: 'New article', exact: true }).click();
+  await chooseCategory(page);
   await page.getByLabel('Title', { exact: true }).fill(ownedLabel('Blog lost acknowledgement'));
   await page.getByRole('textbox', { name: 'Article body' }).fill('Stored even if reply is lost');
   let dropped = false;
@@ -235,7 +288,7 @@ test('the real Tiptap schema round-trips every enabled node without losing saved
 }) => {
   const { editorContractDocument } = await import('../fixtures/article-document.ts');
   const { fromTiptapJSON } = await import('../../packages/articles/src/index.ts');
-  await login(page);
+  await openArticles(page);
   const token = await page.evaluate(() => localStorage.getItem('channel.token'));
   const api = process.env.E2E_API_URL || site;
   if (!api || !['localhost', '127.0.0.1'].includes(new URL(api).hostname))
@@ -250,6 +303,7 @@ test('the real Tiptap schema round-trips every enabled node without losing saved
         content: {
           title: ownedLabel('Editor schema contract'),
           slug: '',
+          intent: 'quality',
           body: {
             ...editorContractDocument,
             document: {
@@ -279,7 +333,12 @@ test('the real Tiptap schema round-trips every enabled node without losing saved
         operation: 'save',
         articleId: record.data.id,
         expectedRevision: 1,
-        content: { title: ownedLabel('Editor schema contract'), slug: '', body: document },
+        content: {
+          title: ownedLabel('Editor schema contract'),
+          slug: '',
+          intent: 'quality',
+          body: document,
+        },
       },
     },
   });
@@ -311,8 +370,9 @@ test('the real Tiptap schema round-trips every enabled node without losing saved
 test('common formatting controls, private preview and desktop/mobile layout remain usable', async ({
   page,
 }) => {
-  await login(page);
+  await openArticles(page);
   await page.getByRole('button', { name: 'New article', exact: true }).click();
+  await chooseCategory(page);
   await page.getByLabel('Title', { exact: true }).fill(ownedLabel('Editorial workspace'));
   const body = page.getByRole('textbox', { name: 'Article body' });
   await body.fill('A clear place to write, revise, and save private drafts.');
@@ -442,8 +502,9 @@ async function apiUpload(page: Page, token: string, articleId: string) {
 test('real private image upload locks save, preserves bytes, previews and reopens without storage URLs', async ({
   page,
 }) => {
-  await login(page);
+  await openArticles(page);
   await page.getByRole('button', { name: 'New article', exact: true }).click();
+  await chooseCategory(page);
   await page.getByLabel('Title', { exact: true }).fill(ownedLabel('Private image acceptance'));
   await page.getByRole('textbox', { name: 'Article body' }).fill('Image acceptance body');
   let release = () => {};
@@ -560,7 +621,7 @@ test('image response loss retries the same upload and replacement/removal releas
       return originalRevoke(url);
     };
   });
-  await login(page);
+  await openArticles(page);
   await create(page, 'Image retry and replacement');
   let loseOnce = true;
   await page.route('**/api/admin', async (route) => {
@@ -629,8 +690,7 @@ test('a private draft link survives sign-in and opens the same editor after refr
   page,
   browser,
 }) => {
-  test.setTimeout(120000);
-  await login(page);
+  await openArticles(page);
   await create(page, 'Assistant draft link');
   await page.getByRole('button', { name: '← Articles', exact: true }).click();
   const row = page.getByRole('row').filter({
@@ -639,42 +699,28 @@ test('a private draft link survives sign-in and opens the same editor after refr
   const id = await row.getAttribute('data-article-id');
   if (!id || !site) throw Error('Owned draft was not found');
   const path = `/admin/?${new URLSearchParams({ section: 'articles', article: id })}`;
-  const fresh = await browser.newContext({ baseURL: site });
+  // A signed-out browser: none of the worker's stored session.
+  const fresh = await browser.newContext({
+    baseURL: site,
+    storageState: { cookies: [], origins: [] },
+  });
   try {
     const editor = await fresh.newPage();
     await editor.goto(path);
     await expect(editor).toHaveURL(/\/login\?returnTo=/);
     await editor.getByLabel('Email', { exact: true }).fill('admin@channel.local');
     await editor.getByLabel('Password', { exact: true }).fill('admin');
-    const loginReply = editor.waitForResponse(
-      (response) =>
-        response.url().endsWith('/api/admin') &&
-        response.request().postDataJSON()?.action === 'login',
-    );
     await editor.getByRole('button', { name: 'Sign in', exact: true }).click();
-    const firstLogin = await loginReply;
-    // A successful login immediately replaces the document and its response body.
+    // A successful login replaces the document at once; a refusal stays on the form.
     await expect
       .poll(async () =>
         new URL(editor.url()).pathname.replace(/\/$/, '') === '/admin'
           ? 'opened'
           : (await editor.locator('form p.text-red-700').isVisible())
-            ? 'rejected'
+            ? `refused: ${await editor.locator('form p.text-red-700').innerText()}`
             : 'waiting',
       )
-      .not.toBe('waiting');
-    if (new URL(editor.url()).pathname === '/login') {
-      const firstBody = await firstLogin.json();
-      expect(firstLogin.status() === 429 || firstBody.error?.code === 'RATE_LIMITED').toBe(true);
-      const seconds = Number(
-        firstLogin.headers()['retry-after'] ?? firstBody.error.retryAfterSeconds,
-      );
-      expect(Number.isSafeInteger(seconds) && seconds > 0 && seconds <= 60).toBe(true);
-      // Respect the actual server cooldown; this suite deliberately performs eleven sign-ins.
-      await new Promise((resolve) => setTimeout(resolve, seconds * 1000 + 100));
-      await editor.getByRole('button', { name: 'Sign in', exact: true }).click();
-    }
-
+      .toBe('opened');
     await expect(editor).toHaveURL(new URL(path, site).href);
     await expect(editor.getByLabel('Title', { exact: true })).toHaveValue(
       ownedLabel('Assistant draft link'),
@@ -709,7 +755,7 @@ for (const viewport of [
   test(`long article preview opens in the viewport and returns to editing at ${viewport.width}px`, async ({
     page,
   }) => {
-    await login(page);
+    await openArticles(page);
     await create(page, `Long preview ${viewport.width}`);
     await page.setViewportSize(viewport);
     const body = page.getByRole('textbox', { name: 'Article body' });
@@ -775,3 +821,332 @@ for (const viewport of [
     ).toBe(2);
   });
 }
+
+test('the category survives preview, reopen and filtering, and changes without ever clearing', async ({
+  page,
+}) => {
+  await openArticles(page);
+  const title = 'Selecting a supplier for inspection';
+  const selected = ownedLabel(title);
+  const filter = selectTrigger(page, 'Filter by category');
+  const filterBy = async (name: string) => {
+    await filter.click();
+    await page.getByRole('option', { name, exact: true }).click();
+    await expect(filter).toHaveText(name);
+  };
+  await filter.click();
+  await expect
+    .poll(() => optionLabels(page))
+    .toEqual([
+      'All categories',
+      'OEM Development',
+      'Private Label & Customization',
+      'Costs & Quotes',
+      'Supplier Quality & Audits',
+      'Supply Chain Strategy',
+      'Wholesale & Product Selection',
+      'Specifications & Certification',
+      'No category yet',
+    ]);
+  await filter.press('Escape');
+  await filterBy('Supplier Quality & Audits');
+  await page.getByRole('button', { name: 'New article', exact: true }).click();
+  const intent = selectTrigger(page, 'Category');
+  await expect(intent).toHaveText('Supplier Quality & Audits');
+  await intent.click();
+  // The placeholder cannot be chosen; the seven are the only values.
+  await expect
+    .poll(() => optionLabels(page))
+    .toEqual([
+      'Choose a category',
+      'OEM Development',
+      'Private Label & Customization',
+      'Costs & Quotes',
+      'Supplier Quality & Audits',
+      'Supply Chain Strategy',
+      'Wholesale & Product Selection',
+      'Specifications & Certification',
+    ]);
+  await expect(page.getByRole('option', { name: 'Choose a category' })).toBeDisabled();
+  await intent.press('Escape');
+  await expect(intent).toHaveAttribute('aria-expanded', 'false');
+  await page.getByLabel('Title', { exact: true }).fill(selected);
+  await page.getByRole('textbox', { name: 'Article body' }).fill('Check a sample before ordering.');
+  await page.getByRole('button', { name: 'Preview', exact: true }).click();
+  await expect(page.getByRole('region', { name: 'Draft preview' })).toContainText(
+    'Supplier Quality & Audits',
+  );
+  await page.getByRole('button', { name: 'Close preview' }).click();
+  const back = page.getByRole('button', { name: '← Articles', exact: true });
+  await back.click();
+  await page.getByLabel('Search titles').fill(selected);
+  await expect(filter).toHaveText('Supplier Quality & Audits');
+  const row = page.getByRole('row').filter({ hasText: selected });
+  await expect(row).toContainText('Supplier Quality & Audits');
+  await filterBy('Wholesale & Product Selection');
+  await expect(page.getByText('No matching articles.')).toBeVisible();
+  await expect(row).toHaveCount(0);
+  await filterBy('Supplier Quality & Audits');
+  await expect(row).toBeVisible();
+  if (process.env.E2E_BLOG_SCREENSHOTS === '1')
+    await page.screenshot({ path: 'output/blog-intents/admin.png', fullPage: true });
+  await page.setViewportSize({ width: 390, height: 844 });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  if (process.env.E2E_BLOG_SCREENSHOTS === '1')
+    await page.screenshot({ path: 'output/blog-intents/admin-mobile.png', fullPage: true });
+  await open(page, title);
+  await expect(intent).toHaveText('Supplier Quality & Audits');
+  if (process.env.E2E_BLOG_SCREENSHOTS === '1')
+    await page.screenshot({ path: 'output/blog-intents/editor-mobile.png', fullPage: true });
+  // Keep the pointer over the opening menu. Hover must not undo keyboard selection.
+  const trigger = await intent.boundingBox();
+  if (!trigger) throw Error('Category must be visible');
+  await page.mouse.move(trigger.x + 24, trigger.y + trigger.height + 32);
+  await intent.press('End');
+  await expect(
+    page.getByRole('option', { name: 'Specifications & Certification' }),
+  ).toBeInViewport();
+  await expect(intent).toHaveAttribute('aria-activedescendant', /-option-7$/);
+  await intent.press('Enter');
+  await expect(intent).toHaveText('Specifications & Certification');
+  await page.getByRole('button', { name: 'Save draft', exact: true }).click();
+  await expect(page.getByText('Saved · revision 2', { exact: true })).toBeVisible();
+  await back.click();
+  await expect(page.getByText('No matching articles.')).toBeVisible();
+  await filterBy('Specifications & Certification');
+  await expect(row).toBeVisible();
+  await filterBy('No category yet');
+  await expect(row).toHaveCount(0);
+  const data = JSON.parse(await readFile(database ?? '', 'utf8'));
+  const stored = data.articleDrafts.find(
+    (x: { draft: { content: { title: string } } }) => x.draft.content.title === selected,
+  ).draft;
+  expect(stored.content.intent).toBe('specs-certifications');
+  expect(stored.published).toBeNull();
+});
+
+test('a new article cannot be saved until a category is chosen, in the page or at the server', async ({
+  page,
+}) => {
+  await openArticles(page);
+  await page.getByRole('button', { name: 'New article', exact: true }).click();
+  const intent = selectTrigger(page, 'Category');
+  await expect(intent).toHaveText('Choose a category');
+  const title = ownedLabel('Category required before saving');
+  await page.getByLabel('Title', { exact: true }).fill(title);
+  await page.getByRole('textbox', { name: 'Article body' }).fill('No category yet.');
+  await page.getByRole('button', { name: 'Save draft', exact: true }).click();
+  await expect(page.getByRole('alert')).toHaveText('Choose a category before saving this article.');
+  await expect(page.getByText('Unsaved changes', { exact: true })).toBeVisible();
+  const token = await page.evaluate(() => localStorage.getItem('channel.token'));
+  const api = process.env.E2E_API_URL;
+  if (!api || !token) throw Error('Owned loopback API and session required');
+  for (const content of [
+    {
+      title,
+      slug: 'category-required',
+      body: { schemaVersion: 1, document: { type: 'doc', content: [] } },
+    },
+    {
+      title,
+      slug: 'category-required',
+      intent: 'unclassified',
+      body: { schemaVersion: 1, document: { type: 'doc', content: [] } },
+    },
+  ]) {
+    const refused = await page.request.post(`${api}/api/admin`, {
+      data: {
+        action: 'articleDrafts',
+        token,
+        data: { operation: 'create', requestId: crypto.randomUUID(), content },
+      },
+    });
+    expect((await refused.json()).error.code).toBe('VALIDATION_ERROR');
+  }
+  let store = JSON.parse(await readFile(database ?? '', 'utf8'));
+  const rows = () =>
+    store.articleDrafts.filter(
+      (x: { draft: { content: { title: string } } }) => x.draft.content.title === title,
+    );
+  expect(rows()).toHaveLength(0);
+  await chooseCategory(page, 'Costs & Quotes');
+  await page.getByRole('button', { name: 'Save draft', exact: true }).click();
+  await expect(page.getByText('Saved · revision 1', { exact: true })).toBeVisible();
+  store = JSON.parse(await readFile(database ?? '', 'utf8'));
+  expect(rows()).toHaveLength(1);
+  expect(rows()[0].draft.content.intent).toBe('costs-quotes');
+});
+
+test('drafts stored before categories were required: slug default, no-op re-pick and "No category yet"', async ({
+  page,
+}) => {
+  await openArticles(page);
+  const token = await page.evaluate(() => localStorage.getItem('channel.token'));
+  const api = process.env.E2E_API_URL;
+  if (!api || !token || !database) throw Error('Owned loopback API, session and database required');
+  const plain = ownedLabel('Pre-category draft');
+  const live = ownedLabel('Pre-category live guide');
+  const ids: string[] = [];
+  for (const [title, slug] of [
+    [plain, 'pre-category-draft'],
+    [live, 'one-month-from-invisible-to-google-one'],
+  ] as const) {
+    const created = await page.request.post(`${api}/api/admin`, {
+      data: {
+        action: 'articleDrafts',
+        token,
+        data: {
+          operation: 'create',
+          requestId: crypto.randomUUID(),
+          content: {
+            title,
+            slug,
+            intent: 'quality',
+            body: {
+              schemaVersion: 1,
+              document: {
+                type: 'doc',
+                content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Older text.' }] }],
+              },
+            },
+          },
+        },
+      },
+    });
+    ids.push((await created.json()).data.id);
+  }
+  // Recreate content as it was stored before categories existed. The local API reloads this
+  // whole-file store at the start of every transaction; this suite runs in one worker.
+  const { rename, writeFile } = await import('node:fs/promises');
+  const before = JSON.parse(await readFile(database, 'utf8'));
+  // JSON.stringify drops the key, as in content saved before the field existed.
+  for (const row of before.articleDrafts)
+    if (ids.includes(row._id)) row.draft.content.intent = undefined;
+  await writeFile(`${database}.pre-category`, JSON.stringify(before));
+  await rename(`${database}.pre-category`, database);
+  await page.reload();
+  await page.getByRole('button', { name: 'Articles', exact: true }).click();
+  const filter = selectTrigger(page, 'Filter by category');
+  const filterBy = async (name: string) => {
+    await filter.click();
+    await page.getByRole('option', { name, exact: true }).click();
+    await expect(filter).toHaveText(name);
+  };
+  const plainRow = page.getByRole('row').filter({ hasText: plain });
+  const liveRow = page.getByRole('row').filter({ hasText: live });
+  await page.getByLabel('Search titles').fill(ownedLabel('Pre-category'));
+  await filterBy('No category yet');
+  await expect(plainRow).toContainText('No category yet');
+  await expect(liveRow).toHaveCount(0);
+  await filterBy('Supply Chain Strategy');
+  await expect(liveRow).toContainText('Supply Chain Strategy');
+  await expect(plainRow).toHaveCount(0);
+
+  // The slug default is shown; picking it again stores nothing by itself.
+  await open(page, 'Pre-category live guide');
+  const intent = selectTrigger(page, 'Category');
+  const save = page.getByRole('button', { name: 'Save draft', exact: true });
+  await expect(intent).toHaveText('Supply Chain Strategy');
+  await expect(page.getByText('Saved · revision 1', { exact: true })).toBeVisible();
+  await intent.click();
+  await page.getByRole('option', { name: 'Supply Chain Strategy', exact: true }).click();
+  await expect(page.getByText('Saved · revision 1', { exact: true })).toBeVisible();
+  await expect(save).toBeDisabled();
+  const stored = async (id: string) =>
+    JSON.parse(await readFile(database, 'utf8')).articleDrafts.find(
+      (row: { _id: string }) => row._id === id,
+    ).draft;
+  expect(Object.hasOwn((await stored(ids[1] ?? '')).content, 'intent')).toBe(false);
+  // Any save writes the category shown.
+  await page.getByRole('textbox', { name: 'Article body' }).fill('Edited text.');
+  await save.click();
+  await expect(page.getByText('Saved · revision 2', { exact: true })).toBeVisible();
+  expect((await stored(ids[1] ?? '')).content.intent).toBe('supply-chain');
+
+  // With no category and no slug default the editor must choose before the next save.
+  await page.getByRole('button', { name: '← Articles', exact: true }).click();
+  await filterBy('No category yet');
+  await open(page, 'Pre-category draft');
+  await expect(intent).toHaveText('Choose a category');
+  await page.getByRole('textbox', { name: 'Article body' }).fill('Edited older text.');
+  await save.click();
+  await expect(page.getByRole('alert')).toHaveText('Choose a category before saving this article.');
+  expect((await stored(ids[0] ?? '')).revision).toBe(1);
+  await chooseCategory(page, 'Wholesale & Product Selection');
+  await save.click();
+  await expect(page.getByText('Saved · revision 2', { exact: true })).toBeVisible();
+  expect((await stored(ids[0] ?? '')).content.intent).toBe('wholesale');
+  await page.getByRole('button', { name: '← Articles', exact: true }).click();
+  await expect(filter).toHaveText('No category yet');
+  await expect(plainRow).toHaveCount(0);
+});
+
+test('keys keep the highlighted category on screen and leave a menu that fits where it is', async ({
+  page,
+}) => {
+  await openArticles(page);
+  const scrollPositions = () =>
+    page.evaluate(() => [
+      window.scrollY,
+      ...Array.from(document.querySelectorAll('main'), (main) => main.scrollTop),
+    ]);
+  const menu = page.getByRole('listbox');
+  const menuBottom = async () => {
+    const box = await menu.boundingBox();
+    return (box?.y ?? 0) + (box?.height ?? 0);
+  };
+  // The highlighted option must be fully inside both the viewport and the menu's own frame.
+  const activeOptionShown = async (trigger: ReturnType<typeof selectTrigger>) => {
+    await expect(trigger).toHaveAttribute('aria-activedescendant', /-option-\d+$/);
+    const id = await trigger.getAttribute('aria-activedescendant');
+    return menu.evaluate((element, optionId) => {
+      const option = document.getElementById(optionId ?? '')?.getBoundingClientRect();
+      const frame = element.getBoundingClientRect();
+      return (
+        !!option &&
+        option.top >= 0 &&
+        option.bottom <= innerHeight &&
+        option.top >= frame.top &&
+        option.bottom <= frame.bottom
+      );
+    }, id);
+  };
+  // When the open menu reaches past the screen, the page scrolls the least needed to reveal it.
+  const revealsActiveOption = async (trigger: ReturnType<typeof selectTrigger>) => {
+    await expect(trigger).toBeVisible();
+    await trigger.focus();
+    await trigger.press('ArrowDown');
+    // The menu must reach past the bottom of the viewport for this check to mean anything.
+    expect(await menuBottom()).toBeGreaterThan(page.viewportSize()?.height ?? 0);
+    await expect.poll(() => activeOptionShown(trigger)).toBe(true);
+    for (const key of ['End', 'Home']) {
+      await trigger.press(key);
+      await expect.poll(() => activeOptionShown(trigger)).toBe(true);
+    }
+    await trigger.press('Escape');
+  };
+  // When the whole menu already fits, nothing needs revealing and nothing scrolls.
+  const keepsScroll = async (trigger: ReturnType<typeof selectTrigger>) => {
+    await expect(trigger).toBeVisible();
+    await trigger.focus();
+    const before = await scrollPositions();
+    await trigger.press('ArrowDown');
+    expect(await menuBottom()).toBeLessThanOrEqual(page.viewportSize()?.height ?? 0);
+    for (const key of ['End', 'Home']) {
+      await trigger.press(key);
+      await expect.poll(() => activeOptionShown(trigger)).toBe(true);
+    }
+    expect(await scrollPositions()).toEqual(before);
+    await trigger.press('Escape');
+  };
+  await page.setViewportSize({ width: 1280, height: 420 });
+  await revealsActiveOption(selectTrigger(page, 'Filter by category'));
+  await page.setViewportSize({ width: 390, height: 500 });
+  await revealsActiveOption(selectTrigger(page, 'Filter by category'));
+  await page.getByRole('button', { name: 'New article', exact: true }).click();
+  await revealsActiveOption(selectTrigger(page, 'Category'));
+  await page.setViewportSize({ width: 1280, height: 1600 });
+  await keepsScroll(selectTrigger(page, 'Category'));
+  await page.getByRole('button', { name: '← Articles', exact: true }).click();
+  await keepsScroll(selectTrigger(page, 'Filter by category'));
+});

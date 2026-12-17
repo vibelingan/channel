@@ -9,11 +9,11 @@
  * .github/workflows/deploy-ai-cloudrun.yml runs it with every setting and a
  * knowledge-base proof recorded minutes earlier (AI_KB_EVIDENCE_FILE). In order:
  *   1. check every setting and the proof, before anything in the cloud changes
- *   2. start both deploys and wait until both have finished
+ *   2. for document storage, deploy and check the private worker first
  *   3. read each service's configuration back and compare it with the manifest
- *   4. wait until the BFF reports ready, which needs PostgreSQL
+ *   4. wait until the BFF reports ready, which checks the selected database
  *   5. ask the assistant one real question through the BFF; the answer only
- *      arrives if the worker reached both PostgreSQL and the knowledge base
+ *      arrives if the worker reached both the selected database and the knowledge base
  */
 import { execFileSync } from 'node:child_process';
 import { appendFileSync, copyFileSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
@@ -24,6 +24,9 @@ import { fileURLToPath } from 'node:url';
 import {
   GITHUB_SECRETS,
   STAGING_EXCLUDES,
+  approvedChatModelEndpoint,
+  assertServiceMutationAllowed,
+  bffReady,
   cloudRunDeployArgs,
   cloudRunNetworkApiArgs,
   cloudRunNetworkUpdateArgs,
@@ -37,6 +40,7 @@ import {
   publicUrl,
   redactValues,
   requireSetting,
+  selectedStoreBackend,
   withVpcInventory,
   workerStartupVerdict,
 } from './ai-cloudrun-deploy-plan.mjs';
@@ -62,7 +66,12 @@ const MCP_CALL_TIMEOUT_MS = 540_000;
 // The process running the call outlives it, so the call's own error is the one reported.
 const MCP_PROCESS_TIMEOUT_MS = 600_000;
 
-const secretValues = [...GITHUB_SECRETS].map((name) => process.env[name]);
+// Do not read or forward an obsolete DSN when the document store was selected.
+const usingDocuments = process.env.AI_STORE_BACKEND?.trim() === 'docstore';
+if (usingDocuments) Reflect.deleteProperty(process.env, 'DATABASE_URL');
+const secretValues = [...GITHUB_SECRETS]
+  .filter((name) => !usingDocuments || name !== 'DATABASE_URL')
+  .map((name) => process.env[name]);
 const safe = (text) => redactValues(text, secretValues);
 const log = (message) => console.log(safe(message));
 
@@ -109,11 +118,19 @@ function callTool(tool, args, { attempts = 3 } = {}) {
       );
       const result = parseToolOutput(output);
       if (result.success !== false && !result.error) return result;
+      if (usingDocuments) {
+        failure = 'provider rejected the request';
+        continue;
+      }
       failure = safe(JSON.stringify({ error: result.error, message: result.message })).slice(
         0,
         1500,
       );
     } catch (error) {
+      if (usingDocuments) {
+        failure = 'provider command failed';
+        continue;
+      }
       // Never error.message: it embeds the full command line, settings included.
       failure = `exit ${error.status ?? error.signal ?? 'unknown'}: ${error.stdout ?? ''}${error.stderr ?? ''}`;
       // Redact before truncation: a partial credential cannot match its full value.
@@ -177,7 +194,7 @@ function printProcessLog(name) {
   try {
     const lines = callTool('queryCloudRun', { action: 'getProcessLog', detailServerName: name })
       .data?.processLogs;
-    log(`${name} deploy log:\n${(lines ?? []).join('\n')}`);
+    if (!usingDocuments) log(`${name} deploy log:\n${(lines ?? []).join('\n')}`);
     return lines ?? [];
   } catch (error) {
     log(`${name} deploy log unavailable: ${error.message}`);
@@ -337,20 +354,25 @@ async function waitForDeploys(deployments) {
   }
 }
 
-async function waitForReady(url) {
+async function waitForReady(url, backend) {
   const deadline = Date.now() + READY_TIMEOUT_MS;
   let last = 'no response yet';
   while (Date.now() < deadline) {
     try {
-      const response = await fetch(url, { signal: AbortSignal.timeout(10_000) });
+      const response = await fetch(url, { redirect: 'error', signal: AbortSignal.timeout(10_000) });
       const body = await response.json().catch(() => ({}));
-      if (response.ok && body.status === 'ready') return;
+      if (response.ok && bffReady(body, backend)) return;
       last = `HTTP ${response.status} ${body.status ?? ''}`.trim();
     } catch (error) {
       last = error instanceof Error ? error.message : String(error);
     }
     log(`BFF not ready yet (${last})`);
     await delay(10_000);
+  }
+  if (backend === 'docstore') {
+    throw new Error(
+      'The BFF did not report a live document store. Check the collection, indexes, identity and startup mode.',
+    );
   }
   throw new Error(
     `The BFF never became ready (${last}). It reports "starting" while it cannot reach PostgreSQL: check DATABASE_URL, and that the database security group admits the CloudRun subnet.`,
@@ -376,19 +398,26 @@ async function waitForNetworkUpdates(deployments) {
   }
 }
 
-async function smokeRoundTrip(url) {
-  for (let attempt = 1; attempt <= SMOKE_ATTEMPTS; attempt += 1) {
+async function smokeRoundTrip(url, backend) {
+  // A timed-out stream can still have an accepted, billable job. Relaunching
+  // the smoke creates a new conversation and a new idempotency key.
+  const attempts = backend === 'docstore' ? 1 : SMOKE_ATTEMPTS;
+  for (let attempt = 1; attempt <= attempts; attempt += 1) {
     try {
       execFileSync(process.execPath, [join(root, 'scripts/smoke-ai-bff.mjs'), url], {
         cwd: root,
         stdio: 'inherit',
         timeout: 3 * 60 * 1000,
         // Only what the smoke needs. It has no use for the deploy's secrets.
-        env: { PATH: process.env.PATH, AI_SMOKE_STREAM_TIMEOUT_MS: '90000' },
+        env: {
+          PATH: process.env.PATH,
+          AI_STORE_BACKEND: backend,
+          AI_SMOKE_STREAM_TIMEOUT_MS: '90000',
+        },
       });
       return;
     } catch {
-      if (attempt === SMOKE_ATTEMPTS) break;
+      if (attempt === attempts) break;
       log(
         `Round trip attempt ${attempt} failed; the worker may still be starting. Retrying in 30s.`,
       );
@@ -396,7 +425,7 @@ async function smokeRoundTrip(url) {
     }
   }
   throw new Error(
-    'The BFF reached PostgreSQL, but the post-deploy question did not pass. ' +
+    'The BFF reached the configured database, but the post-deploy question did not pass. ' +
       'Check the error category above: an answer rejected by the publication policy does not ' +
       'mean the worker stopped processing. If the stream timed out, also inspect worker startup ' +
       'and database/knowledge connectivity before retrying the deployment.',
@@ -410,7 +439,24 @@ function summarize(lines) {
 
 async function main() {
   const env = { ...process.env };
-  if (env.CI === 'true') {
+  const backend = selectedStoreBackend(env);
+  const planOnly = env.AI_CLOUDRUN_PLAN_ONLY === '1' || process.argv.includes('--plan-only');
+  if (process.argv.slice(2).some((arg) => arg !== '--plan-only'))
+    throw new Error('Unsupported deploy argument');
+  if (env.AI_CLOUDRUN_PLAN_ONLY !== undefined && !['0', '1'].includes(env.AI_CLOUDRUN_PLAN_ONLY)) {
+    throw new Error('Invalid AI_CLOUDRUN_PLAN_ONLY');
+  }
+  if (planOnly && (env.AI_CLOUDRUN_INSPECT_ONLY === '1' || env.AI_CLOUDRUN_NETWORK_ONLY === '1')) {
+    throw new Error('Plan only cannot be combined with other actions');
+  }
+  if (backend === 'docstore') {
+    const target = requireSetting(env, 'TCB_ENV_ID');
+    for (const name of ['CLOUDBASE_ENV_ID', 'TCB_ENV', 'AI_DOCSTORE_ENV']) {
+      const selected = env[name]?.trim();
+      if (selected && selected !== target) throw new Error(`${name} conflicts with TCB_ENV_ID`);
+    }
+  }
+  if (env.CI === 'true' && !planOnly) {
     requireSetting(env, 'TENCENTCLOUD_SECRETID');
     requireSetting(env, 'TENCENTCLOUD_SECRETKEY');
   }
@@ -447,7 +493,10 @@ async function main() {
           // and database checks below from being read.
           try {
             const response = await fetch(`${url}${path}`, { signal: AbortSignal.timeout(15_000) });
-            const body = await response.json();
+            const payload = await response.json();
+            const body = usingDocuments
+              ? { status: payload?.status, isolation: payload?.database?.isolation }
+              : payload;
             log(JSON.stringify({ url: `${url}${path}`, httpStatus: response.status, body }));
           } catch (error) {
             log(JSON.stringify({ url: `${url}${path}`, failed: error?.name ?? 'error' }));
@@ -475,7 +524,7 @@ async function main() {
       }
       printRuntimeSignals(name);
     }
-    printDatabaseNetwork(env);
+    if (backend === 'postgres') printDatabaseNetwork(env);
     return;
   }
   // Only the AnythingLLM path ships a recorded proof of its workspace; the
@@ -485,6 +534,23 @@ async function main() {
   // here, before either service has changed.
   const ctx = deployContextFromEnv(env);
   const baseDefs = buildCloudRunServiceDefs(ctx);
+  if (planOnly) {
+    const services = baseDefs.map(({ name, publicAccess, envVariables }) => ({
+      modelEndpointApproved: approvedChatModelEndpoint({ name, envVariables }),
+      name,
+      publicAccess,
+      backend,
+      startup: envVariables.AI_CHAT_START_MODE ?? 'serve',
+      environment: envVariables.TCB_ENV,
+      collection: envVariables.AI_DOCSTORE_NAMESPACE,
+      workerConcurrency:
+        name === 'ai-worker' ? Number(envVariables.AI_WORKER_CONCURRENCY ?? 1) : undefined,
+      keys: Object.keys(envVariables).sort(),
+    }));
+    log(JSON.stringify({ planOnly: true, services }));
+    return;
+  }
+  for (const def of baseDefs) assertServiceMutationAllowed(def);
   const region = requireSetting(env, 'TCB_REGION');
   const vpcs = callTool('callCloudApi', {
     service: 'vpc',
@@ -508,6 +574,49 @@ async function main() {
   log(`Deploying ${defs.map((def) => def.name).join(' and ')} from ${commit} to ${ctx.envId}`);
 
   const deployments = [];
+  function verifyBatch(batch) {
+    for (const { def, detail } of batch) {
+      const problems = deployedConfigProblems(def, detail?.service?.ServerConfig);
+      if (problems.length > 0) {
+        throw new Error(
+          `${def.name} is not configured as the manifest says:\n- ${problems.join('\n- ')}`,
+        );
+      }
+
+      if (usingDocuments) {
+        // A successful build can still leave visitors on the previous revision.
+        const latest = detail?.latestDeploy;
+        const online = detail?.service?.OnlineVersionInfos;
+        if (
+          !latest?.DeployId ||
+          latest.Status !== 'normal' ||
+          latest.IsReleasing === true ||
+          !Array.isArray(online) ||
+          !online.some(
+            (version) =>
+              version.VersionName === `${def.name}-${latest.DeployId}` &&
+              Number(version.FlowRatio) === 100,
+          )
+        )
+          throw new Error(`${def.name}: the new version does not have all traffic`);
+      }
+      if (!def.publicAccess) {
+        // Best effort: CloudRun's deploy log sometimes carries the container's own
+        // start-up lines, and when it does they name the problem exactly.
+        const { verdict } = workerStartupVerdict(printProcessLog(def.name));
+        if (verdict === 'knowledge_base_unreachable' || verdict === 'database_unavailable') {
+          throw new Error(
+            `ai-worker is running but has not started work: ${verdict}. ${
+              verdict === 'knowledge_base_unreachable'
+                ? 'It cannot reach the knowledge base from CloudRun.'
+                : 'It cannot reach the configured database from CloudRun.'
+            }`,
+          );
+        }
+      }
+    }
+  }
+
   if (env.AI_CLOUDRUN_NETWORK_ONLY === '1') {
     for (const def of defs) {
       const previousDeployId = await currentDeployId(def.name);
@@ -522,72 +631,60 @@ async function main() {
       deployments.push({ def, previousDeployId, detail: undefined });
     }
     await waitForNetworkUpdates(deployments);
+    verifyBatch(deployments);
   } else {
+    // The public API starts taking questions immediately. Do not switch it to
+    // a new collection while the private worker is building or needs repairs.
+    const groups = usingDocuments
+      ? [defs.filter((def) => !def.publicAccess), defs.filter((def) => def.publicAccess)]
+      : [defs];
     try {
-      for (const def of defs) {
-        const previousDeployId = await currentDeployId(def.name);
-        const targetPath = stageService(def, commit);
-        // One attempt only: repeating a deploy that did start queues a second one.
-        const started = callTool('manageCloudRun', cloudRunDeployArgs(def, targetPath), {
-          attempts: 1,
-        });
-        log(
-          `${def.name}: ${previousDeployId ? 'update' : 'first deploy'} started. ${started.message ?? ''}`,
+      for (const group of groups) {
+        const batch = [];
+        for (const def of group) {
+          const previousDeployId = await currentDeployId(def.name);
+          const targetPath = stageService(def, commit);
+          // One attempt only: repeating a deploy that did start queues a second one.
+          const started = callTool('manageCloudRun', cloudRunDeployArgs(def, targetPath), {
+            attempts: 1,
+          });
+          log(
+            `${def.name}: ${previousDeployId ? 'update' : 'first deploy'} started. ${usingDocuments ? '' : (started.message ?? '')}`,
+          );
+          batch.push({ def, previousDeployId, lastStatus: undefined, detail: undefined });
+        }
+        await waitForDeploys(batch);
+
+        // manageCloudRun 2.34.3 drops CIDRs at its schema boundary.
+        // Repair the actual network binding and then re-read the service.
+        const repairs = batch.filter(
+          ({ def, detail }) =>
+            networkBindingProblems(def, detail?.service?.ServerConfig).length > 0,
         );
-        deployments.push({ def, previousDeployId, lastStatus: undefined, detail: undefined });
+        for (const deployment of repairs) {
+          await currentDeployId(deployment.def.name);
+          callTool('callCloudApi', cloudRunNetworkApiArgs(deployment.def, ctx.envId), {
+            attempts: 1,
+          });
+          deployment.detail = undefined;
+        }
+        await waitForNetworkUpdates(repairs);
+        verifyBatch(batch);
+        deployments.push(...batch);
       }
-      await waitForDeploys(deployments);
     } finally {
       rmSync(stagingRoot, { recursive: true, force: true });
-    }
-  }
-
-  // New services and source updates also need an actual network read-back.
-  // manageCloudRun 2.34.3 drops CIDRs at its schema boundary, even if the
-  // caller supplies them, so repair through the raw API before acceptance.
-  if (env.AI_CLOUDRUN_NETWORK_ONLY !== '1') {
-    const repairs = deployments.filter(
-      ({ def, detail }) => networkBindingProblems(def, detail?.service?.ServerConfig).length > 0,
-    );
-    for (const deployment of repairs) {
-      await currentDeployId(deployment.def.name);
-      callTool('callCloudApi', cloudRunNetworkApiArgs(deployment.def, ctx.envId), { attempts: 1 });
-      deployment.detail = undefined;
-    }
-    await waitForNetworkUpdates(repairs);
-  }
-
-  for (const { def, detail } of deployments) {
-    const problems = deployedConfigProblems(def, detail?.service?.ServerConfig);
-    if (problems.length > 0) {
-      throw new Error(
-        `${def.name} is not configured as the manifest says:\n- ${problems.join('\n- ')}`,
-      );
     }
   }
   log('Both services are configured as the manifest says.');
 
   const bff = deployments.find(({ def }) => def.publicAccess);
-  const worker = deployments.find(({ def }) => !def.publicAccess);
   const url = publicUrl(bff.detail);
   log(`AI BFF address: ${url}`);
-  await waitForReady(`${url}${bff.def.readyPath}`);
-  log('The BFF is ready: it reached PostgreSQL.');
+  await waitForReady(`${url}${bff.def.readyPath}`, backend);
+  log('The BFF confirmed the selected database.');
 
-  // Best effort: CloudRun's deploy log sometimes carries the container's own
-  // start-up lines, and when it does they name the problem exactly.
-  const { verdict } = workerStartupVerdict(printProcessLog(worker.def.name));
-  if (verdict === 'knowledge_base_unreachable' || verdict === 'database_unavailable') {
-    throw new Error(
-      `ai-worker is running but has not started work: ${verdict}. ${
-        verdict === 'knowledge_base_unreachable'
-          ? 'It cannot reach the knowledge base from CloudRun.'
-          : 'It cannot reach PostgreSQL from CloudRun.'
-      }`,
-    );
-  }
-
-  await smokeRoundTrip(url);
+  await smokeRoundTrip(url, backend);
   summarize([
     '### AI CloudRun deploy',
     `- Commit: \`${commit}\``,

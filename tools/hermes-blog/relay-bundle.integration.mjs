@@ -5,6 +5,7 @@ import { join, resolve } from 'node:path';
 import test from 'node:test';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
+import { draftInput } from './input.mjs';
 for (const role of ['content', 'publisher']) {
   test(`standalone ${role} MCP bundle runs without source dependencies or website credentials`, async (t) => {
     const root = await mkdtemp(join(tmpdir(), 'relay-standalone-'));
@@ -30,7 +31,31 @@ for (const role of ['content', 'publisher']) {
       await rm(root, { recursive: true });
     });
     await client.connect(transport, { timeout: 10000 });
-    const names = (await client.listTools()).tools.map((x) => x.name).sort();
+    const { tools } = await client.listTools();
+    if (role === 'content') {
+      const save = tools.find((tool) => tool.name === 'channel_blog_save_draft');
+      const article = save.inputSchema.properties.article;
+      assert.deepEqual(article.properties.intent.enum, draftInput.shape.intent.unwrap().options);
+      assert.match(article.properties.intent.description, /验厂与品质/);
+      assert(!article.required.includes('intent'));
+      assert.match(article.properties.intent.description, /新文章必须选一个/);
+    }
+    const category = tools.find((tool) => tool.name === 'channel_blog_set_category');
+    assert.deepEqual(
+      category.inputSchema.properties.category.enum,
+      draftInput.shape.intent.unwrap().options,
+    );
+    for (const name of [
+      'OEM／一站式开发',
+      '贴牌与定制',
+      '成本与报价',
+      '验厂与品质',
+      '供应链观点',
+      '批发与选品',
+      '规格与认证',
+    ])
+      assert(category.description.includes(name), name);
+    const names = tools.map((x) => x.name).sort();
     assert.deepEqual(
       names,
       role === 'content'
@@ -38,6 +63,7 @@ for (const role of ['content', 'publisher']) {
             'channel_blog_attach_images',
             'channel_blog_request_publication',
             'channel_blog_save_draft',
+            'channel_blog_set_category',
             'channel_blog_submit_document',
           ]
         : [
@@ -45,6 +71,7 @@ for (const role of ['content', 'publisher']) {
             'channel_blog_get_import',
             'channel_blog_get_publication',
             'channel_blog_publish_document',
+            'channel_blog_set_category',
             'channel_blog_withdraw_document',
           ],
     );

@@ -4,13 +4,14 @@ import { parseArticleContent } from './article.ts';
 import { ArticleValidationError } from './document.ts';
 import { ArticleDraftError, parseArticleDraft } from './draft-repository.ts';
 import { type ArticleCandidate, prepareArticlePublication } from './drafts.ts';
+import { effectiveArticleIntent } from './intents.ts';
 import {
   type ActiveArticleMedia,
   ArticleMediaRecordSchema,
   articleIdentity,
   articleImageIds,
 } from './media.ts';
-import { articleMediaPath, parsePublishedArticle } from './publication.ts';
+import { articleMediaPath, parsePublishedArticle, publicationModifiedAt } from './publication.ts';
 import {
   ArticleReleaseControlSchema,
   type ArticleReleaseRequest,
@@ -392,6 +393,12 @@ export function createArticleReleaseStore(
               );
             throw error;
           }
+          // Only new publish requests are checked; already frozen candidates stay readable.
+          if (!effectiveArticleIntent(frozen.content))
+            throw new ArticleDraftError(
+              'VALIDATION_ERROR',
+              'Choose one of the seven categories before publishing this article.',
+            );
         }
         if (head && frozen && frozen.content.slug !== head.stableSlug)
           conflict('Changing a published URL requires a redirect plan.');
@@ -436,6 +443,23 @@ export function createArticleReleaseStore(
           });
           media.push(image);
         }
+        // CloudBase requires all reads before the first write, including updates of
+        // the accepted row. A failed commit exposes neither content nor success.
+        const acceptedRow =
+          mode === 'server' || (frozen && head?.published)
+            ? await row(store, 'articleAccepted', draft.id)
+            : null;
+        // The publication visitors see now, when it is the one the head refers to.
+        const shown =
+          frozen && head?.published && acceptedRow?.publication
+            ? parsePublishedArticle(acceptedRow.publication)
+            : null;
+        const current =
+          shown &&
+          shown.revision === head?.published?.revision &&
+          shown.contentHash === head?.published?.contentHash
+            ? shown
+            : null;
         const sequence = count.parse((head?.sequence ?? 0) + 1);
         const task = taskSchema.parse({
           id,
@@ -452,16 +476,13 @@ export function createArticleReleaseStore(
           contentHash: frozen?.contentHash ?? head?.published?.contentHash,
           slug,
           publishedAt: head?.firstPublishedAt ?? time,
-          modifiedAt: time,
+          modifiedAt: frozen ? publicationModifiedAt(current, draft.content, time) : time,
           media,
           attempt: 0,
           workerId: null,
           leaseUntil: 0,
           receipt: null,
         });
-        // CloudBase requires all reads before the first write, including updates of
-        // the accepted row. A failed commit exposes neither content nor success.
-        if (mode === 'server') await row(store, 'articleAccepted', draft.id);
         const publication =
           mode === 'server'
             ? publishedProjection(task, frozen, `publication-${digest([id, sequence])}`, time)

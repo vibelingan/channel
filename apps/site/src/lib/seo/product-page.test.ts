@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { test } from 'node:test';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
@@ -7,10 +9,20 @@ import { parseDocument } from 'yaml';
 import { detailFixture } from '../../catalog/testing/detail-fixture.ts';
 import type { CatalogContent, SharedDetailContent } from '../../i18n/catalog.ts';
 import { ProductLanding } from '../../islands/shop/ProductLanding.tsx';
-import { SkuDetailView } from '../../islands/shop/SkuDetailPage.tsx';
+import { LegacySkuDetailPage, SkuDetailView } from '../../islands/shop/SkuDetailPage.tsx';
 import { isPlainProductClick, productPath } from './product-identity.ts';
-import { duplicateProductTitleIds, productPageDescriptor } from './product-page.ts';
-import type { ProductSnapshotEntry } from './product-snapshot.ts';
+import {
+  duplicateProductTitleIds,
+  productBreadcrumbs,
+  productPageDescriptor,
+} from './product-page.ts';
+import { conflictingProductPhotoPaths, productPreviewImage } from './product-preview-image.ts';
+import {
+  type ProductSnapshotEntry,
+  collectProductSnapshotWithImages,
+  decodeProductSnapshot,
+  readProductSnapshot,
+} from './product-snapshot.ts';
 
 const source = readFileSync(
   new URL('../../i18n/content/catalog/en-US.md', import.meta.url),
@@ -27,20 +39,226 @@ test('initial HTML uses the existing detail view for both canonical and no-slug 
     undefined,
     { ...detailFixture(), revision: 'approved-r1', descriptionText: 'Approved public body.' },
   ]) {
-    const html = renderToStaticMarkup(
-      createElement(ProductLanding, {
-        product,
-        bootstrap,
-        content,
-        copy: content.sharedDetail,
-        canonicalPath: productPath(product._id),
-      }),
-    );
+    const canonicalPath = productPath(product._id);
+    const view = bootstrap
+      ? createElement(ProductLanding, { bootstrap, copy: content.sharedDetail, canonicalPath })
+      : createElement(LegacySkuDetailPage, {
+          initialProduct: product,
+          productId: product._id,
+          content,
+          canonicalPath,
+        });
+    const html = renderToStaticMarkup(view);
     assert.match(html, /<h1[^>]*>Headset<\/h1>/);
     assert.match(html, bootstrap ? /Approved public body\./ : /Legacy public body\./);
     assert.doesNotMatch(html, /Loading product|data-catalog-schema/);
   }
 });
+
+test('initial product HTML links back to the catalog category shown in its breadcrumbs', () => {
+  for (const { productFamily, href } of [
+    { productFamily: 'headphones', href: '/headphones/' },
+    { productFamily: 'toys', href: '/toys/' },
+    { productFamily: undefined, href: '/electronics-toys/' },
+  ] as const) {
+    const entry = productFamily ? { ...product, productFamily } : product;
+    const catalogHref = productBreadcrumbs(entry).at(-2)?.href;
+    const html = renderToStaticMarkup(
+      createElement(ProductLanding, {
+        bootstrap: { ...detailFixture(), revision: 'approved-r1' },
+        copy: content.sharedDetail,
+        canonicalPath: productPath(product._id),
+        catalogHref,
+      }),
+    );
+    const backLink = html.match(
+      /<a href="([^"]+)"[^>]*><span aria-hidden="true">←<\/span>Back to catalog<\/a>/,
+    );
+    assert.equal(backLink?.[1], href);
+  }
+});
+
+test('capture, save and initial HTML retain configuration-photo sizes separately from the strict legacy content snapshot', async (t) => {
+  const general = '/api/images/general-photo';
+  const source = '/api/images/configuration-photo';
+  const candidates = [{ url: `${source}?w=640`, width: 640, height: 400 }];
+  const fixture = detailFixture(1);
+  const publicProduct = {
+    ...product,
+    images: [general],
+    imagePresentation: { [general]: [{ url: `${general}?w=160`, width: 160, height: 100 }] },
+  };
+  const detail = {
+    ...fixture,
+    images: [source],
+    imagePresentation: { [source]: candidates },
+    variants: {
+      ...fixture.variants,
+      items: fixture.variants.items.map((variant) => ({ ...variant, images: [source] })),
+    },
+  };
+  const requests: URL[] = [];
+  const capture = await collectProductSnapshotWithImages(
+    'https://example.com',
+    'https://example.com',
+    async (input) => {
+      const url = new URL(String(input));
+      requests.push(url);
+      return Response.json({
+        ok: true,
+        data: url.pathname.endsWith('/detail')
+          ? detail
+          : { items: [publicProduct], page: 1, pageSize: 48, total: 1 },
+      });
+    },
+  );
+  assert.equal(requests.length, 4, 'no extra image acquisition requests');
+  assert.equal(
+    requests.filter(
+      (url) =>
+        url.pathname.endsWith('/detail') && url.searchParams.get('media') === 'responsive-v1',
+    ).length,
+    1,
+  );
+  assert.equal(capture.snapshot.products[0]?.detail?.imagePresentation, undefined);
+  assert.deepEqual(
+    decodeProductSnapshot(capture.snapshot, 'https://example.com'),
+    capture.snapshot,
+  );
+  const directory = mkdtempSync(join(tmpdir(), 'snapshot-images-'));
+  const previous = process.env.SEO_CATALOG_SNAPSHOT;
+  t.after(() => {
+    rmSync(directory, { recursive: true, force: true });
+    if (previous === undefined) Reflect.deleteProperty(process.env, 'SEO_CATALOG_SNAPSHOT');
+    else process.env.SEO_CATALOG_SNAPSHOT = previous;
+  });
+  const file = join(directory, 'products.json');
+  writeFileSync(file, JSON.stringify(capture.snapshot));
+  writeFileSync(`${file}.images.json`, JSON.stringify(capture.images));
+  process.env.SEO_CATALOG_SNAPSHOT = file;
+  const rendered = (await readProductSnapshot('https://example.com')).products[0];
+  assert.ok(rendered?.detail);
+  const html = renderToStaticMarkup(
+    createElement(ProductLanding, {
+      bootstrap: rendered.detail,
+      imagePresentation: rendered.product.imagePresentation,
+      copy: content.sharedDetail,
+      canonicalPath: productPath(product._id),
+    }),
+  );
+  assert.match(html, /srcSet="[^"]*configuration-photo\?w=640 640w/);
+  assert.doesNotMatch(html, /general-photo\?w=160/);
+});
+test('a product preview uses the initially visible configuration photo at its largest suitable size', () => {
+  const fixture = detailFixture(1);
+  const general = fixture.images[0] ?? '';
+  const specific = '/api/images/configuration-photo';
+  const detail = {
+    ...fixture,
+    revision: 'approved-r1',
+    variants: {
+      ...fixture.variants,
+      items: fixture.variants.items.map((variant) => ({ ...variant, images: [specific] })),
+    },
+  };
+  const entry: ProductSnapshotEntry = {
+    product: {
+      ...product,
+      imagePresentation: {
+        [general]: [{ url: `${general}?w=1280`, width: 1280, height: 800 }],
+        [specific]: [{ url: `${specific}?w=640`, width: 640, height: 400 }],
+      },
+    },
+    detail: {
+      ...detail,
+      imagePresentation: {
+        [specific]: [
+          { url: `${specific}?w=1280`, width: 1200, height: 700 },
+          { url: `${specific}?w=640`, width: 640, height: 400 },
+        ],
+      },
+    },
+    revision: detail.revision,
+  };
+  const origin = 'https://catalog-api.example';
+  const image = productPreviewImage(entry, origin);
+  assert.deepEqual(image, {
+    path: `${specific}?w=1280`,
+    alt: 'Headset',
+    width: 1200,
+    height: 700,
+    mimeType: 'image/webp',
+  });
+  const wrongSize = {
+    ...entry.detail,
+    ...detail,
+    imagePresentation: {
+      [specific]: [
+        { url: `${specific}?w=1280`, width: 1280, height: 330 },
+        { url: `${specific}?w=640`, width: 640, height: 330 },
+      ],
+    },
+  };
+  assert.equal(
+    productPreviewImage({ ...entry, detail: wrongSize }, origin)?.path,
+    `${specific}?w=640`,
+  );
+  assert.equal(
+    productPreviewImage({ ...entry, product: { ...entry.product, published: false } }, origin),
+    undefined,
+  );
+  assert.equal(
+    productPreviewImage({ ...entry, revision: 'different-revision' }, origin),
+    undefined,
+  );
+  assert.equal(productPreviewImage(entry, undefined), undefined);
+});
+
+test('product previews do not use third-party images or an unverified gallery size', () => {
+  const detail = { ...detailFixture(), revision: 'approved-r1' };
+  const foreign = 'https://cdn.example/api/images/foreign';
+  const thirdPartyDetail = {
+    ...detail,
+    images: [foreign],
+    imagePresentation: {
+      [foreign]: [{ url: `${foreign}?w=1280`, width: 1280, height: 900 }],
+    },
+  };
+  const origin = 'https://catalog-api.example';
+  assert.equal(
+    productPreviewImage({ product, detail, revision: detail.revision }, origin),
+    undefined,
+  );
+  assert.equal(
+    productPreviewImage({ product, detail: thirdPartyDetail, revision: detail.revision }, origin),
+    undefined,
+  );
+});
+
+test('an image shared by different public product names stays out of previews', () => {
+  const source = '/api/images/image-1';
+  const origin = 'https://catalog-api.example';
+  const detail = {
+    ...detailFixture(),
+    revision: 'approved-r1',
+    imagePresentation: { [source]: [{ url: `${source}?w=640`, width: 640, height: 400 }] },
+  };
+  const entry = { product, detail, revision: detail.revision };
+  const alias = {
+    product: { ...product, _id: 'same-product', name: ' headset ', images: [origin + source] },
+    revision: 'legacy-r1',
+  };
+  const conflict = {
+    ...alias,
+    product: { ...alias.product, _id: 'different-product', name: 'In-ear earbuds' },
+  };
+  const allowed = conflictingProductPhotoPaths([entry, alias], origin);
+  assert.equal(productPreviewImage(entry, origin, allowed)?.path, `${source}?w=640`);
+  const rejected = conflictingProductPhotoPaths([entry, alias, conflict], origin);
+  assert.deepEqual([...rejected], [source]);
+  assert.equal(productPreviewImage(entry, origin, rejected), undefined);
+});
+
 test('one stable identity drives metadata schema and breadcrumbs without inferring variant-wide offers', () => {
   const detail = {
     ...detailFixture(51),
@@ -153,14 +371,13 @@ test('the real long imported name and summary fit display budgets without changi
   assert.ok(characters(page.title) <= 65);
   assert.ok(characters(page.description) <= 160);
   assert.equal(page.title, 'High Quality Foldable Headband Headphones Wireless Headset…');
-  assert.match(page.description, /…$/u);
-  assert.doesNotMatch(page.description, /we exp(?:…|$)/u);
-  assert.ok(summary.includes(page.description.slice(name.length + 2, -1)));
+  assert.match(page.description, /View product specifications, photos and quotation options\.$/);
+  assert.doesNotMatch(page.description, /Experienced Headphones Manufacturer/);
   const html = renderToStaticMarkup(
-    createElement(ProductLanding, {
-      product: entry.product,
+    createElement(LegacySkuDetailPage, {
+      initialProduct: entry.product,
+      productId: entry.product._id,
       content,
-      copy: content.sharedDetail,
       canonicalPath: productPath(entry.product._id),
     }),
   );
@@ -173,6 +390,63 @@ test('the real long imported name and summary fit display budgets without changi
   const breadcrumbs = page.schemaNodes.find((node) => node['@type'] === 'BreadcrumbList');
   assert.ok(Array.isArray(breadcrumbs?.itemListElement));
   assert.equal(breadcrumbs.itemListElement.at(-1)?.name, name);
+});
+
+test('a repeated supplier introduction yields to a visible product specification', () => {
+  const entry = metadataEntry('specific', 'Headset');
+  const descriptionText =
+    'Experienced Headphones Manufacturer\nChannel Technology Ltd is engaged in the research, development, production, and sale of headphones.';
+  const detail = {
+    ...detailFixture(),
+    revision: entry.revision,
+    descriptionText,
+    facts: [
+      { name: 'Material', value: 'Leather' },
+      { name: 'Material:', value: 'Plastic' },
+      { name: 'Battery Charging Time', value: '1–3 hours' },
+      { name: 'Driver Size', value: '40 mm' },
+    ],
+  };
+  assert.equal(metadata({ ...entry, detail }).description, 'Headset. Driver Size: 40 mm.');
+  assert.equal(
+    metadata({
+      ...entry,
+      detail: { ...detail, descriptionText: 'A compact headset for daily calls.' },
+    }).description,
+    'Headset. A compact headset for daily calls.',
+  );
+});
+
+test('shared supplier copy or an empty description yields to an approved product specification', () => {
+  const entry = metadataEntry('clock', 'World Map Wall Clock');
+  const detail = {
+    ...detailFixture(),
+    _id: entry.product._id,
+    name: entry.product.name,
+    revision: entry.revision,
+    facts: [{ name: 'material', value: 'Resin' }],
+  };
+
+  for (const descriptionText of [
+    'Research & DevelopmentOne-Stop OEM solution makes your idea to product trouble-free.',
+    '',
+  ]) {
+    assert.equal(
+      metadata({ ...entry, detail: { ...detail, descriptionText } }).description,
+      'World Map Wall Clock. material: Resin.',
+    );
+  }
+
+  assert.equal(
+    metadata({
+      ...entry,
+      detail: {
+        ...detail,
+        descriptionText: 'Research & development inspired this clock for map readers.',
+      },
+    }).description,
+    'World Map Wall Clock. Research & development inspired this clock for map readers.',
+  );
 });
 
 test('identical names retain each complete UUID within the title budget', () => {

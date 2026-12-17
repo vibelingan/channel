@@ -6,6 +6,13 @@ import { DefaultArtifactClient } from '@actions/artifact';
 import CloudBase from '@cloudbase/manager-node';
 import COS from 'cos-nodejs-sdk-v5';
 import { productPath } from '../apps/site/src/lib/seo/product-identity.ts';
+import {
+  assertRetainedProductImageWidths,
+  decodeProductSnapshotImages,
+  galleryOnlyProductSnapshotImages,
+  readProductSnapshotImages,
+} from '../apps/site/src/lib/seo/product-snapshot-images.ts';
+import { ARTICLE_CONTENT_VERSION } from '../packages/articles/src/article.ts';
 import { prepareArticleBuild } from '../packages/articles/src/build.ts';
 import { articleReleaseBuildInput } from '../packages/articles/src/release-build.ts';
 import type { ClaimedArticleRelease } from '../packages/articles/src/release-store.ts';
@@ -31,6 +38,12 @@ import { guardCatalogHostingAdapters, type prepareCatalogRefresh } from './catal
 import { createCatalogRegionalClient } from './catalog-regional-client.mjs';
 import { auditHostingContract } from './hosting-contract.mjs';
 import { createReleaseRegionalClient } from './release-regional-client.mjs';
+import {
+  assertIsolatedV1SiteBuild,
+  assertRendererArticleCompatibility,
+  assertRestoredArtifactArticleCompatibility,
+  resolveBlogArticleCompatibility,
+} from './release/blog-article-compat.mjs';
 import { createCanaryProvider } from './release/canary-provider.mjs';
 import {
   activateAcceptedCatalogRegistration,
@@ -110,10 +123,20 @@ await createSiteGithubSource({ token: env.GITHUB_TOKEN }).requireCI(codeSha, {
   runId: env.GITHUB_RUN_ID,
   workflowRef: env.GITHUB_WORKFLOW_REF,
 });
-assertBlogDeliveryOwnership(
-  blogServer,
-  (await readFunctionRuntimeState(policy.envId, 'admin')).articleDeliveryMode,
-);
+const adminRuntime = await readFunctionRuntimeState(policy.envId, 'admin');
+assertBlogDeliveryOwnership(blogServer, adminRuntime.articleDeliveryMode);
+const blogArticleCompat =
+  blogServer && env.SITE_DELIVERY_BUILT_INPUT !== '1' && env.SITE_DELIVERY_MODE !== 'initialize'
+    ? await resolveBlogArticleCompatibility({
+        siteOrigin: policy.siteOrigin,
+        required: ARTICLE_CONTENT_VERSION,
+        liveAdminVersion: adminRuntime.articleContentVersion,
+        liveAdminReleaseId: adminRuntime.releaseId,
+        repository: policy.repository,
+        githubToken: env.GITHUB_TOKEN ?? null,
+        allowSiteOnlyIsolation: true,
+      })
+    : null;
 const manager = new CloudBase({
   envId: policy.envId,
   region: policy.region,
@@ -240,6 +263,13 @@ if (env.SITE_RENDERER_SHA || env.SITE_PRODUCT_SOURCE === 'refresh') {
     directory: rendererRoot,
   });
   renderer = { root: rendererRoot, proof };
+  if (blogArticleCompat) {
+    assertRendererArticleCompatibility({
+      rendererRoot: renderer.root,
+      rendererSha: renderer.proof.codeSha,
+      compat: blogArticleCompat,
+    });
+  }
 }
 let catalog: Awaited<ReturnType<typeof prepareCatalogRefresh>> | undefined;
 const worker = createCloudBaseArticleReleaseWorker(db);
@@ -531,6 +561,26 @@ try {
   if (automatic && baseline?.envelope.codeSha !== codeSha)
     throw Error('The content executor must match the currently accepted website code');
   const productFile = join(directory, 'product-snapshot.json');
+  const acceptedProductImagePresentation = () => {
+    if (!baseline) return null;
+    const value = JSON.parse(
+      readObject(baseline.directory, 'compatibility.json').toString(),
+    ).productImagePresentation;
+    if (value === undefined) return null;
+    const snapshot = JSON.parse(
+      readObject(baseline.directory, baseline.envelope.snapshotPath).toString(),
+    );
+    return decodeProductSnapshotImages(value, snapshot);
+  };
+  // Work on a copy: the verified recovery package must remain byte-for-byte intact.
+  const acceptedProductInput = async () => {
+    if (!baseline) throw Error('Accepted site input is required');
+    const file = join(directory, 'accepted-product-snapshot.json');
+    await writeFile(file, readObject(baseline.directory, 'product-snapshot.json'), { flag: 'wx' });
+    const images = acceptedProductImagePresentation();
+    if (images) await writeFile(`${file}.images.json`, JSON.stringify(images), { flag: 'wx' });
+    return file;
+  };
   const built =
     env.SITE_DELIVERY_BUILT_INPUT === '1'
       ? readBuiltSite({
@@ -652,6 +702,7 @@ try {
       snapshot: JSON.parse(
         readObject(baseline.directory, baseline.envelope.snapshotPath).toString(),
       ),
+      productImagePresentation: acceptedProductImagePresentation(),
       objectProofs: baseline.staticManifest.entries.flatMap((entry: SiteObjectEntry) =>
         entry.objectVersion ? [{ ...entry, ...entry.objectVersion }] : [],
       ),
@@ -699,6 +750,9 @@ try {
     if (!/^[A-Za-z0-9:_-]{1,200}$/.test(sourceRunId))
       throw Error('Exact accepted site run required');
     const target = await loadAccepted(await coordinator.runStatus(sourceRunId));
+    if (blogArticleCompat) {
+      assertRestoredArtifactArticleCompatibility({ artifact: target, compat: blogArticleCompat });
+    }
     if (!blogServer) assertSameAcceptedBlog(target, baseline);
     const failedCandidates = [];
     let failedRunId = status.target.dirtyRunId;
@@ -910,7 +964,7 @@ try {
         join(root, 'apps/site/node_modules/.bin/tsx'),
         [
           'apps/site/scripts/refresh-product-seo.ts',
-          join(baseline.directory, 'product-snapshot.json'),
+          await acceptedProductInput(),
           headsFile,
           productFile,
         ],
@@ -921,6 +975,16 @@ try {
       await writeFile(productFile, await readFile('output/seo-release/product-snapshot.json'), {
         flag: 'wx',
       });
+      try {
+        await writeFile(
+          `${productFile}.images.json`,
+          await readFile('output/seo-release/product-snapshot.json.images.json'),
+          { flag: 'wx' },
+        );
+      } catch (error) {
+        if (!(error && typeof error === 'object' && 'code' in error && error.code === 'ENOENT'))
+          throw error;
+      }
     } else if (env.SITE_PRODUCT_SOURCE === 'accepted') {
       const pathsFile = join(directory, 'reuse-public-paths.json');
       await writeFile(pathsFile, JSON.stringify(await readPublicProductPaths()), { flag: 'wx' });
@@ -928,7 +992,7 @@ try {
         join(root, 'apps/site/node_modules/.bin/tsx'),
         [
           'apps/site/scripts/reuse-product-seo.ts',
-          join(baseline.directory, 'product-snapshot.json'),
+          await acceptedProductInput(),
           pathsFile,
           productFile,
         ],
@@ -956,6 +1020,17 @@ try {
       }
     }
     const products = JSON.parse(await readFile(productFile, 'utf8'));
+    const offeredHints = await readProductSnapshotImages(productFile, products);
+    const productImagePresentation = programRestore
+      ? galleryOnlyProductSnapshotImages(products, offeredHints)
+      : offeredHints;
+    const previousImages = acceptedProductImagePresentation();
+    if (previousImages)
+      assertRetainedProductImageWidths(previousImages, products, productImagePresentation, {
+        galleryOnly: programRestore,
+      });
+    if (programRestore)
+      await writeFile(`${productFile}.images.json`, JSON.stringify(productImagePresentation));
     assert(Array.isArray(products.products));
     const snapshotPaths = products.products.map((p: { product: { _id: string } }) =>
       productPath(p.product._id),
@@ -1035,11 +1110,15 @@ try {
           SEO_BLOG_RELEASE_INPUT: claim ? blogFile : '',
           SEO_BLOG_TASK_ID: claim?.task.id ?? '',
           BLOG_SERVER_ENABLED: blogServer ? '1' : '0',
+          ...(blogArticleCompat
+            ? { PUBLIC_ARTICLE_CONTENT_VERSION: String(blogArticleCompat.builtAdminUiVersion) }
+            : {}),
           // The articles-only workspace is for local development, never the deployed admin.
           PUBLIC_BLOG_WORKSPACE: '0',
         },
       );
       files = filesFromSiteBuild(dist);
+      if (blogArticleCompat) assertIsolatedV1SiteBuild(files, blogArticleCompat);
     }
     files = retainSiteAssets(files, baseline);
     assertPublicSiteDeliveryFiles(files, env.PUBLIC_AI_API_BASE_URL);
@@ -1063,6 +1142,7 @@ try {
         : {}),
       files,
       snapshot: products,
+      productImagePresentation,
       objectProofs: baseline.staticManifest.entries.flatMap((e: SiteObjectEntry) =>
         e.objectVersion ? [{ ...e, ...e.objectVersion }] : [],
       ),

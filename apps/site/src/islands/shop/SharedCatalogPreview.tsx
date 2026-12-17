@@ -1,11 +1,23 @@
-import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { CatalogDetailController } from '../../catalog/application/CatalogDetailController.tsx';
+import {
+  type ReactNode,
+  Suspense,
+  lazy,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import {
   CatalogLocalPreviewContext,
   CatalogQuoteTransportContext,
 } from '../../catalog/application/catalog-quote-transport.ts';
 import { submitLocalQuote } from '../../catalog/application/local-quote-transport.ts';
 import { submitPublicQuote } from '../../catalog/application/public-quote-transport.ts';
+import {
+  type DetailPageRead,
+  fetchCatalogDetailResponse,
+} from '../../catalog/infrastructure/catalog-detail-request.ts';
 import type { SharedDetailContent } from '../../i18n/catalog.ts';
 import {
   sharedDetailSearch as previewDetailSearch,
@@ -13,6 +25,21 @@ import {
   sharedListTarget as previewListTarget,
   sharedVariantSearch as previewVariantSearch,
 } from './shared-detail-navigation.ts';
+
+function CatalogDetailUnavailable({ copy }: { copy: SharedDetailContent }) {
+  return <p role="alert">{copy.errorLabel}</p>;
+}
+
+// The list needs navigation, not the detail renderer or its configuration code.
+const CatalogDetailController = lazy(async () => {
+  try {
+    const detail = await import('../../catalog/application/CatalogDetailController.tsx');
+    return { default: detail.CatalogDetailController };
+  } catch {
+    // Keep the Back action and the mounted catalog usable if a chunk fails to load.
+    return { default: CatalogDetailUnavailable };
+  }
+});
 
 /** Ordinary and local-preview navigation. The existing list owns filters and loaded pages.
  * Keep it mounted (but hidden) while detail is open; never cache product data in history/storage.
@@ -61,8 +88,18 @@ export default function SharedCatalogPreview({
   >(undefined);
   const frame = useRef<number | undefined>(undefined);
   const restorePending = useRef(false);
+  const earlyDetail = useRef<{
+    productId: string;
+    abort: AbortController;
+    result: Promise<DetailPageRead>;
+  }>(undefined);
+  const cancelEarlyDetail = useCallback(() => {
+    earlyDetail.current?.abort.abort();
+    earlyDetail.current = undefined;
+  }, []);
   useEffect(() => {
     const read = (event?: PopStateEvent) => {
+      if (event) cancelEarlyDetail();
       // Initial hydration is not Back navigation. Restoring here used to yank
       // the visitor past the hero while the first catalog request was loading.
       restorePending.current =
@@ -78,9 +115,10 @@ export default function SharedCatalogPreview({
     return () => {
       window.removeEventListener('popstate', read);
       window.history.scrollRestoration = previous;
+      cancelEarlyDetail();
       if (frame.current !== undefined) cancelAnimationFrame(frame.current);
     };
-  }, [sharedListTarget]);
+  }, [cancelEarlyDetail, sharedListTarget]);
 
   useEffect(() => {
     if (
@@ -142,11 +180,21 @@ export default function SharedCatalogPreview({
         '',
         `${window.location.pathname}${next}`,
       );
+      cancelEarlyDetail();
+      const abort = new AbortController();
+      // Begin the same anonymous detail read as the controller without waiting for its UI.
+      const result = fetchCatalogDetailResponse({ productId }, { signal: abort.signal }).catch(
+        (): DetailPageRead => ({
+          status: abort.signal.aborted ? 'cancelled' : 'network-error',
+        }),
+      );
+      earlyDetail.current = { productId, abort, result };
       setSearch(next);
     },
-    [sharedDetailSearch],
+    [cancelEarlyDetail, sharedDetailSearch],
   );
   const back = () => {
+    cancelEarlyDetail();
     if (
       returnPoint.current &&
       window.history.state?.channelSharedNavigation === returnPoint.current.token
@@ -200,16 +248,27 @@ export default function SharedCatalogPreview({
               <CatalogQuoteTransportContext.Provider
                 value={localPreview ? submitLocalQuote : submitPublicQuote}
               >
-                <CatalogDetailController
-                  key={JSON.stringify([target.productId, target.requestedId])}
-                  productId={target.productId}
-                  requestedId={target.requestedId}
-                  copy={copy}
-                  legacyFallback={localPreview ? undefined : renderLegacyDetail?.(target.productId)}
-                  backNavigation={null}
-                  focusOnOpen
-                  onVariantChange={variantChanged}
-                />
+                <Suspense
+                  fallback={<output className="block p-12 text-center">{copy.loadingLabel}</output>}
+                >
+                  <CatalogDetailController
+                    key={JSON.stringify([target.productId, target.requestedId])}
+                    productId={target.productId}
+                    requestedId={target.requestedId}
+                    initialRead={
+                      earlyDetail.current?.productId === target.productId
+                        ? earlyDetail.current.result
+                        : undefined
+                    }
+                    copy={copy}
+                    legacyFallback={
+                      localPreview ? undefined : renderLegacyDetail?.(target.productId)
+                    }
+                    backNavigation={null}
+                    focusOnOpen
+                    onVariantChange={variantChanged}
+                  />
+                </Suspense>
               </CatalogQuoteTransportContext.Provider>
             </CatalogLocalPreviewContext.Provider>
           )}

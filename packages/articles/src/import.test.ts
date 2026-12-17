@@ -50,3 +50,50 @@ test('Markdown tables, nested lists, quotations and code map to supported editor
     r.content.body,
   );
 });
+
+test('the import category is one of the seven when present and part of the original submission identity', () => {
+  const legacy = prepareArticleImport(input);
+  assert.ok(!Object.hasOwn(legacy.content, 'intent'));
+  const costs = prepareArticleImport({ ...input, intent: 'costs-quotes' });
+  assert.equal(costs.content.intent, 'costs-quotes');
+  assert.notEqual(legacy.requestHash, costs.requestHash);
+  assert.notEqual(
+    prepareArticleImport({ ...input, intent: 'wholesale' }).requestHash,
+    costs.requestHash,
+  );
+  for (const intent of ['unclassified', 'invented', '', ['quality'], null]) {
+    assert.throws(() => prepareArticleImport({ ...input, intent }), { code: 'INVALID_REQUEST' });
+  }
+});
+
+test('validation errors surface exact link, field, and Markdown line diagnostics instead of generic rejection text', () => {
+  assert.throws(
+    () => prepareArticleImport({ ...input, body: 'Read [http](http://example.com).' }),
+    (err: unknown) =>
+      err instanceof Error &&
+      err.message.includes('Only root paths, anchors and HTTPS links are supported'),
+  );
+  assert.throws(
+    () => prepareArticleImport({ ...input, body: 'Email [us](mailto:sales@example.com).' }),
+    (err: unknown) =>
+      err instanceof Error &&
+      err.message.includes('Only root paths, anchors and HTTPS links are supported'),
+  );
+  assert.throws(
+    () =>
+      prepareArticleImport({
+        ...input,
+        body: '## Section\n\n<script type="application/ld+json">{"@type":"FAQPage"}</script>',
+      }),
+    (err: unknown) =>
+      err instanceof Error && err.message.includes('Unsupported Markdown html at line 3'),
+  );
+  assert.throws(
+    () => prepareArticleImport({ ...input, seoDescription: 'x'.repeat(321) }),
+    (err: unknown) => err instanceof Error && err.message.includes('seoDescription:'),
+  );
+  assert.throws(
+    () => prepareArticleImport({ ...input, body: 'x'.repeat(128 * 1024 + 1) }),
+    (err: unknown) => err instanceof Error && err.message === 'Markdown exceeds 128 KiB',
+  );
+});

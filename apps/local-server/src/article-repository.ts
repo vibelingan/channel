@@ -1,5 +1,10 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { parseArticleContent } from '@vibelingan-channel/articles';
+import {
+  type ArticleIntent,
+  ArticleIntentSchema,
+  effectiveArticleIntent,
+  parseArticleContent,
+} from '@vibelingan-channel/articles';
 import {
   ArticleDraftError,
   type ArticleRepository,
@@ -197,19 +202,36 @@ export function createLocalArticleRepository(transaction: ArticleTransaction): A
             if (Buffer.from(input.cursor, 'base64url').toString('base64url') !== input.cursor)
               throw new Error('Non-canonical cursor');
             const decoded = z
-              .object({ afterId: z.string().min(1).max(128), query: z.string().max(200) })
+              .object({
+                afterId: z.string().min(1).max(128),
+                query: z.string().max(200),
+                intent: ArticleIntentSchema.optional(),
+                uncategorized: z.literal(true).optional(),
+              })
               .strict()
               .parse(JSON.parse(Buffer.from(input.cursor, 'base64url').toString('utf8')));
-            if (decoded.query !== query) throw new Error('Cursor query changed');
+            if (
+              decoded.query !== query ||
+              decoded.intent !== input.intent ||
+              decoded.uncategorized !== input.uncategorized
+            )
+              throw new Error('Cursor query changed');
             afterId = decoded.afterId;
           } catch {
             throw new ArticleDraftError('VALIDATION_ERROR', 'Invalid article list cursor.');
           }
         }
+        if (input.intent && input.uncategorized)
+          throw new ArticleDraftError('VALIDATION_ERROR', 'Choose one article list filter.');
         const rows = readDraftRecords(store)
           .map((row) => row.draft)
           .filter(
-            (draft) => draft.id > afterId && draft.content.title.toLowerCase().includes(query),
+            (draft) =>
+              draft.id > afterId &&
+              draft.content.title.toLowerCase().includes(query) &&
+              (input.uncategorized
+                ? effectiveArticleIntent(draft.content) === undefined
+                : !input.intent || effectiveArticleIntent(draft.content) === input.intent),
           )
           .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
         const selected = rows.slice(0, input.limit);
@@ -220,6 +242,7 @@ export function createLocalArticleRepository(transaction: ArticleTransaction): A
               id: draft.id,
               revision: draft.revision,
               title: draft.content.title,
+              ...withIntent(effectiveArticleIntent(draft.content)),
               excerpt: draft.content.excerpt,
               authorName: draft.content.authorName,
               createdAt: draft.createdAt,
@@ -228,7 +251,14 @@ export function createLocalArticleRepository(transaction: ArticleTransaction): A
             })),
             nextCursor:
               rows.length > input.limit && last
-                ? Buffer.from(JSON.stringify({ afterId: last.id, query })).toString('base64url')
+                ? Buffer.from(
+                    JSON.stringify({
+                      afterId: last.id,
+                      query,
+                      intent: input.intent,
+                      uncategorized: input.uncategorized,
+                    }),
+                  ).toString('base64url')
                 : null,
           },
           changed: false,
@@ -265,4 +295,9 @@ export function createLocalArticleRepository(transaction: ArticleTransaction): A
         }
       }),
   };
+}
+
+/** Summaries omit the key when there is no category yet; stored rows never carry undefined. */
+function withIntent(intent: ArticleIntent | undefined) {
+  return intent ? { intent } : {};
 }

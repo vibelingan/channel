@@ -1,10 +1,11 @@
 // @ts-check
 import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import react from '@astrojs/react';
 import sitemap from '@astrojs/sitemap';
 import tailwindcss from '@tailwindcss/vite';
 import { defineConfig } from 'astro/config';
-import { loadEnv } from 'vite';
+import { type Plugin, loadEnv, normalizePath } from 'vite';
 import { parseDocument } from 'yaml';
 import { serverBlogBuild } from '../../scripts/release/public-build-env.mjs';
 import { readBlogBuild } from './src/lib/blog/snapshot.ts';
@@ -15,6 +16,42 @@ import {
   includeInSitemap as includePage,
   isSitemapPathIncluded as includePath,
 } from './src/lib/seo/route-policy.ts';
+import { withVideoSitemapMetadata } from './src/lib/seo/video-record.ts';
+
+// Keep shared validation together. Leave detail transports and admin collection
+// definitions outside the chunk used by the header and account menu.
+const storefrontValidationFiles = new Set(
+  [
+    './src/lib/api-url.ts',
+    '../../packages/shared/src/catalog-product.ts',
+    '../../packages/shared/src/catalog-taxonomy.ts',
+    '../../packages/shared/src/media.ts',
+    '../../packages/shared/src/manual-catalog-pricing.ts',
+    '../../packages/shared/src/catalog/alibaba-pricing-adapter.ts',
+    '../../packages/shared/src/catalog/resolve-pricing.ts',
+  ].map((path) => normalizePath(fileURLToPath(new URL(path, import.meta.url)))),
+);
+const storefrontValidationChunk: Plugin = {
+  name: 'channel-storefront-validation-chunk',
+  apply: 'build',
+  configEnvironment(name) {
+    if (name !== 'client') return;
+    return {
+      build: {
+        rollupOptions: {
+          output: {
+            onlyExplicitManualChunks: true,
+            manualChunks(id) {
+              const file = normalizePath(id);
+              if (storefrontValidationFiles.has(file) || file.includes('/node_modules/zod/v3/'))
+                return 'storefront-validation';
+            },
+          },
+        },
+      },
+    };
+  },
+};
 
 const env = loadEnv(process.env.NODE_ENV ?? 'development', process.cwd(), '');
 
@@ -77,7 +114,7 @@ export default defineConfig({
     sitemap({
       serialize: (item) => {
         const date = productDates.get(item.url);
-        return date ? { ...item, lastmod: date } : item;
+        return withVideoSitemapMetadata(date ? { ...item, lastmod: date } : item, site, blogServer);
       },
       filter: (page) =>
         blogServer && new URL(page).pathname.startsWith('/blog') ? false : includeInSitemap(page),
@@ -86,7 +123,10 @@ export default defineConfig({
     seoGate(site, { blogServer }),
   ],
   vite: {
-    plugins: [tailwindcss()],
+    define: {
+      __ARTICLE_INTENT_UI_ENABLED__: JSON.stringify(env.PUBLIC_ARTICLE_CONTENT_VERSION !== '1'),
+    },
+    plugins: [tailwindcss(), storefrontValidationChunk],
     server: cbProxy
       ? {
           proxy: {

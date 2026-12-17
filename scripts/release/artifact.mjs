@@ -12,6 +12,12 @@ import {
   readObject,
   sha256,
 } from './input.mjs';
+import {
+  LOCAL_SITE_EVENT,
+  LOCAL_SITE_WORKFLOW_PATH,
+  isAcceptedArtifactRef,
+  isLocalArtifactId,
+} from './local-site-source.mjs';
 import { retainedSiteProof } from './site-retention.mjs';
 
 /** Match platform metadata supplied by a trusted adapter; this does not authenticate GitHub. */
@@ -50,17 +56,21 @@ export function verifyReleaseArtifact({
   const ref = e.artifact;
   if (
     !ref ||
-    ref.repository !== policy.repository ||
     ref.workflowPath !== policy.workflowPath ||
-    typeof ref.runId !== 'string' ||
-    !/^[1-9][0-9]*$/.test(ref.runId) ||
-    typeof ref.artifactId !== 'string' ||
-    !/^[1-9][0-9]*$/.test(ref.artifactId) ||
+    !isAcceptedArtifactRef(ref, policy.repository) ||
     !isHash(ref.manifestSha256)
   )
     throw new Error('Invalid artifact source reference.');
   const retained = retainedSiteProof(retainedProof, e);
   if (retainedProof && !retained) throw Error('Unverified retained artifact proof');
+  if (
+    (policy.event === LOCAL_SITE_EVENT ||
+      ref.workflowPath === LOCAL_SITE_WORKFLOW_PATH ||
+      isLocalArtifactId(ref.artifactId) ||
+      isLocalArtifactId(ref.runId)) &&
+    !retained
+  )
+    throw new Error('Local site artifact requires verified private archive readback.');
   const expires = Date.parse(ref.expiresAt);
   if (!Number.isFinite(expires) || (expires <= now && !retained))
     throw new Error('Artifact expired or missing expiry.');

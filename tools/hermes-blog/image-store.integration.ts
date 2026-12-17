@@ -38,6 +38,7 @@ async function fixture(t: test.TestContext) {
     externalTaskId: 'vibekb:2:203',
     title: 'Existing article',
     slug: 'existing-article',
+    intent: 'quality',
     format: 'markdown',
     body: '## Prepare\n\nKeep the human words.\n\n## Final tip\n\nConfirm details.',
   });

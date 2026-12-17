@@ -1,12 +1,19 @@
+// Never accept an accidental switch to the other backend as a passing smoke.
+const backend = process.env.AI_STORE_BACKEND ?? 'postgres';
+if (!['postgres', 'docstore'].includes(backend)) throw new Error('Unknown AI_STORE_BACKEND');
+const expectedIsolation = backend === 'docstore' ? 'snapshot' : 'read committed';
 const baseUrl = (process.argv[2] ?? process.env.AI_BFF_URL ?? 'http://localhost:58080').replace(
   /\/$/,
   '',
 );
+// A redirect must never send a question or visitor credential to another host.
+const request = (url, options) => fetch(url, { ...options, redirect: 'error' });
+
 // Liveness and readiness are SEPARATE probes and assert different things.
 // Liveness must not touch the database — a database blip restarting a healthy
 // container makes the outage longer, not shorter — so the database contract is
 // asserted against readiness, which is the probe that is allowed to fail.
-const response = await fetch(`${baseUrl}/api/ai/healthz`, {
+const response = await request(`${baseUrl}/api/ai/healthz`, {
   signal: AbortSignal.timeout(10_000),
 });
 if (!response.ok) throw new Error(`AI BFF health returned HTTP ${response.status}`);
@@ -18,7 +25,7 @@ if (payload?.database !== undefined) {
   throw new Error('AI BFF liveness must not report a database; that belongs on readiness');
 }
 
-const readyResponse = await fetch(`${baseUrl}/api/ai/readyz`, {
+const readyResponse = await request(`${baseUrl}/api/ai/readyz`, {
   signal: AbortSignal.timeout(10_000),
 });
 if (!readyResponse.ok) throw new Error(`AI BFF readiness returned HTTP ${readyResponse.status}`);
@@ -26,12 +33,13 @@ const readyPayload = await readyResponse.json();
 if (
   readyPayload?.status !== 'ready' ||
   readyPayload?.service !== 'channel-ai-bff' ||
-  readyPayload?.database?.isolation !== 'read committed'
+  readyPayload?.database?.database !== 'live' ||
+  readyPayload?.database?.isolation !== expectedIsolation
 ) {
   throw new Error('AI BFF readiness contract mismatch');
 }
 
-const conversationResponse = await fetch(`${baseUrl}/api/ai/conversations`, {
+const conversationResponse = await request(`${baseUrl}/api/ai/conversations`, {
   method: 'POST',
   headers: { 'content-type': 'application/json' },
   body: JSON.stringify({ locale: 'en' }),
@@ -45,7 +53,7 @@ if (!conversation?.conversationId || !conversation?.credential) {
   throw new Error('AI BFF conversation contract mismatch');
 }
 
-const messageResponse = await fetch(
+const messageResponse = await request(
   `${baseUrl}/api/ai/conversations/${conversation.conversationId}/messages`,
   {
     method: 'POST',
@@ -70,7 +78,7 @@ const streamController = new AbortController();
 const streamTimeoutMs = Number(process.env.AI_SMOKE_STREAM_TIMEOUT_MS ?? 20_000);
 const streamTimer = setTimeout(() => streamController.abort(), streamTimeoutMs);
 try {
-  const streamResponse = await fetch(
+  const streamResponse = await request(
     `${baseUrl}/api/ai/conversations/${conversation.conversationId}/events`,
     {
       headers: {
@@ -103,7 +111,12 @@ try {
       if (event.type === 'error' || event.type === 'run.failed') {
         throw new Error(`AI BFF smoke run failed: ${event.category ?? 'unknown'}`);
       }
-      if (event.type === 'final') finalSeen = true;
+      if (event.type === 'final') {
+        if (typeof event.text !== 'string' || !event.text.trim()) {
+          throw new Error('AI BFF returned an empty answer');
+        }
+        finalSeen = true;
+      }
     }
   }
   await reader.cancel();

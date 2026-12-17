@@ -24,8 +24,23 @@ export const SITE_DELIVERY_POLICY = Object.freeze({
       trustedRef: 'refs/heads/test',
       events: ['push', 'workflow_dispatch'],
     },
+    {
+      workflowPath: 'local/scripts/run-local-site-delivery.ts',
+      trustedRef: 'refs/heads/test',
+      events: ['local_manual'],
+    },
   ],
 });
+
+export function publicCatalogImageApiOrigin(siteOrigin, apiBaseUrl) {
+  const apiOrigin = `https://${SITE_DELIVERY_POLICY.envId}.service.tcloudbase.com`;
+  if (
+    siteOrigin === SITE_DELIVERY_POLICY.siteOrigin &&
+    apiBaseUrl?.trim().replace(/\/+$/, '') === apiOrigin
+  )
+    return apiOrigin;
+}
+
 export function assertCleanAcceptedSite(status) {
   if (
     status?.state !== 'idle' ||

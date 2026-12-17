@@ -11,6 +11,8 @@ if command=='channel-blog-submit':
     args=['/usr/bin/python3',str(root/'relay.py'),'--config',sys.argv[2],'--operation','submit','--ssh']
 elif command=='channel-blog-publish':
     args=['/usr/bin/python3',str(root/'relay.py'),'--config',sys.argv[2],'--operation','publish','--ssh']
+elif command=='channel-blog-category':
+    args=['/usr/bin/python3',str(root/'relay.py'),'--config',sys.argv[2],'--operation','category','--ssh']
 elif command=='channel-blog-images':
     args=['/usr/bin/python3',str(root/'image_relay.py'),'--config',sys.argv[2],'--receive']
 else:

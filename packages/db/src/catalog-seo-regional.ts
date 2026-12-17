@@ -35,10 +35,13 @@ const guardSchema = z
 const ticketSchema = z
   .object({ owner: id, fence: counter.min(1), products: z.array(id).max(12) })
   .strict();
+const siteRunIdSchema = z
+  .string()
+  .regex(/^site-(?:[1-9][0-9]*-[1-9][0-9]*|local-[0-9]{14}-[a-f0-9]{8}-[1-9][0-9]*)$/);
 const common = z.object({
   schemaVersion: z.literal(1),
   token: z.string().regex(/^[a-f0-9]{64}$/),
-  runId: z.string().regex(/^site-[1-9][0-9]*-[1-9][0-9]*$/),
+  runId: siteRunIdSchema,
   targetId: hash,
   siteOrigin: CatalogSeoRecordingConfigSchema.shape.siteOrigin,
   executorCodeSha: z.string().regex(/^[a-f0-9]{40}$/),
@@ -48,7 +51,7 @@ const common = z.object({
 const empty = z.object({}).strict();
 const expectedWrites = { expectedWrites: counter };
 const cleanupStates = ['leased', 'writing', 'needs-readback', 'control'] as const;
-const artifactSchema = z
+const githubArtifactSchema = z
   .object({
     repository: z.literal('vibelingan/channel'),
     workflowPath: z.string().regex(/^\.github\/workflows\/[A-Za-z0-9_.-]+\.ya?ml$/),
@@ -58,6 +61,17 @@ const artifactSchema = z
     expiresAt: z.string().datetime({ offset: true }),
   })
   .strict();
+const localArtifactSchema = z
+  .object({
+    repository: z.literal('vibelingan/channel'),
+    workflowPath: z.literal('local/scripts/run-local-site-delivery.ts'),
+    runId: z.string().regex(/^local-[0-9]{14}-[a-f0-9]{8}$/),
+    artifactId: z.string().regex(/^local-[0-9]{14}-[a-f0-9]{8}$/),
+    manifestSha256: hash,
+    expiresAt: z.string().datetime({ offset: true }),
+  })
+  .strict();
+const artifactSchema = z.union([githubArtifactSchema, localArtifactSchema]);
 const rendererSchema = z
   .object({
     codeSha: z.string().regex(/^[a-f0-9]{40}$/),
@@ -78,11 +92,24 @@ const activationInputSchema = z
   .strict();
 const recoveryInputSchema = z
   .object({
-    stoppedRunId: z.string().regex(/^site-[1-9][0-9]*-[1-9][0-9]*$/),
+    stoppedRunId: siteRunIdSchema,
     stepId: id,
     beginRequestId: id,
-    endRequestId: id,
+    endRequestId: id.nullable(),
     originalWrites: counter,
+    observedMembers: z
+      .array(
+        z
+          .object({
+            path: z.string().regex(/^products\/p-([A-Za-z0-9_-]{1,200})\/index\.html$/),
+            bytes: counter.max(128 * 1024 * 1024),
+            sha256: hash,
+          })
+          .strict(),
+      )
+      .min(1)
+      .max(12)
+      .optional(),
     state: z.enum(cleanupStates),
     cursor: hash.nullable(),
   })
@@ -94,7 +121,7 @@ const activeRendererSchema = z
     manifestSha256: hash,
     executorSha: z.string().regex(/^[a-f0-9]{40}$/),
     executorRef: z.enum(['feat/seo-foundation', 'test']),
-    acceptedRunId: z.string().regex(/^site-[1-9][0-9]*-[1-9][0-9]*$/),
+    acceptedRunId: siteRunIdSchema,
     catalogTracked: z.literal(true),
   })
   .strict();
@@ -852,14 +879,18 @@ function assertRecoveryControl(
   ticket: z.infer<typeof ticketSchema>,
   originalWrites: number,
   now: number,
+  allowWritingControl = false,
+  expectedDiscovery = false,
 ) {
   if (control.writes < originalWrites) throw new RegionalError('REGIONAL_RECOVERY_SOURCE_CHANGED');
   if (control.state === 'idle' && control.fence === ticket.fence + 1) return;
+  const validState =
+    control.state === 'needs-readback' || (allowWritingControl && control.state === 'writing');
   if (
-    control.state !== 'needs-readback' ||
+    !validState ||
     control.owner !== ticket.owner ||
     control.fence !== ticket.fence ||
-    control.discovery ||
+    control.discovery !== expectedDiscovery ||
     !isDeepStrictEqual(control.products, ticket.products) ||
     !isDeepStrictEqual(control.families, ['headphones', 'ai-gadgets', 'toys', 'misc']) ||
     !control.until ||
@@ -918,10 +949,16 @@ async function assertFailedRecoverySource(
     .safeParse(await store.get('siteReleaseRuns', runKey));
   if (!parsedRun.success) return reject();
   const run = parsedRun.data;
-  const match = /^site-([1-9][0-9]*)-([1-9][0-9]*)$/.exec(run.runId);
+  const ghMatch = /^site-([1-9][0-9]*)-([1-9][0-9]*)$/.exec(run.runId);
+  const localMatch = /^site-local-([0-9]{14})-([a-f0-9]{8})-([1-9][0-9]*)$/.exec(run.runId);
+  const expectedArtifactRunId = ghMatch
+    ? ghMatch[1]
+    : localMatch
+      ? `local-${localMatch[1]}-${localMatch[2]}`
+      : null;
   if (
-    !match ||
-    run.composition.static.artifact.runId !== match[1] ||
+    !expectedArtifactRunId ||
+    run.composition.static.artifact.runId !== expectedArtifactRunId ||
     request.guard.fence <= run.fence ||
     request.guard.acquiredVersion <= run.acquiredVersion
   )
@@ -947,6 +984,28 @@ async function assertFailedRecoverySource(
     runId: run.runId,
     stepId: input.stepId,
   });
+  const productHtmlRe = /^products\/p-([A-Za-z0-9_-]{1,200})\/index\.html$/;
+  const isCatalogRelevantPath = (path: string) =>
+    path.endsWith('.html') ||
+    /(?:^|\/)sitemap.*\.xml$/.test(path) ||
+    path === 'seo-manifest.json' ||
+    path === 'products/manifest.json' ||
+    path === 'catalog-pages/manifest.json';
+  const memberPathSchema = ghMatch ? z.string().regex(productHtmlRe) : z.string().min(1).max(1000);
+  const memberItemSchema = z
+    .object({
+      path: memberPathSchema,
+      bytes: counter.max(128 * 1024 * 1024),
+      sha256: hash,
+      beforeHash: z.union([hash, z.literal('absent')]),
+    })
+    .passthrough();
+  const removalItemSchema = z
+    .object({
+      path: z.string().min(1).max(1000),
+      beforeHash: z.union([hash, z.literal('absent')]),
+    })
+    .passthrough();
   const parsedStep = z
     .object({
       _id: z.literal(stepKey),
@@ -965,19 +1024,8 @@ async function assertFailedRecoverySource(
       planSha256: z.literal(run.plan.planSha256),
       sequence: z.literal(run.verifiedSteps),
       fence: z.literal(run.fence),
-      members: z
-        .array(
-          z
-            .object({
-              path: z.string().regex(/^products\/p-([A-Za-z0-9_-]{1,200})\/index\.html$/),
-              bytes: counter.max(128 * 1024 * 1024),
-              sha256: hash,
-              beforeHash: z.union([hash, z.literal('absent')]),
-            })
-            .passthrough(),
-        )
-        .min(1)
-        .max(12),
+      members: z.array(memberItemSchema).min(1).max(12).optional(),
+      removals: z.array(removalItemSchema).min(1).max(12).optional(),
       intentHash: hash,
       state: z.literal('reconciled'),
       resolution: z.record(z.unknown()),
@@ -986,6 +1034,17 @@ async function assertFailedRecoverySource(
     .safeParse(await store.get('siteReleaseSteps', stepKey));
   if (!parsedStep.success) return reject();
   const step = parsedStep.data;
+  const isRemovalStep = Boolean(localMatch && step.removals && !step.members);
+  const isUploadStep = Boolean(step.members && !step.removals);
+  if (
+    (!isUploadStep && !isRemovalStep) ||
+    (ghMatch && !isUploadStep) ||
+    run.verifiedWrites !== run.verifiedSteps ||
+    step.sequence >= run.plan.stepCount - 1 ||
+    !isDeepStrictEqual(step.resolution, run.reconciliation)
+  )
+    return reject();
+  const batchKey = isRemovalStep ? 'removals' : 'members';
   const intentKeys = [
     'schemaVersion',
     'targetId',
@@ -1002,27 +1061,103 @@ async function assertFailedRecoverySource(
     'planSha256',
     'sequence',
     'fence',
-    'members',
+    batchKey,
   ];
   if (
-    Object.hasOwn(step, 'removals') ||
-    run.verifiedWrites !== run.verifiedSteps ||
-    step.sequence >= run.plan.stepCount - 1 ||
     step.intentHash !==
-      ledgerIdentity(Object.fromEntries(intentKeys.map((key) => [key, Reflect.get(step, key)]))) ||
-    step.beforeHash !==
-      ledgerIdentity(step.members.map(({ path, beforeHash }) => ({ path, beforeHash }))) ||
-    step.afterHash !==
-      ledgerIdentity(step.members.map(({ path, bytes, sha256 }) => ({ path, bytes, sha256 }))) ||
-    step.subject !== `upload-batch:${step.afterHash}` ||
-    step.verifySubject !== `read-batch:${step.afterHash}` ||
-    new Set(step.members.map((member) => member.path)).size !== step.members.length ||
-    !isDeepStrictEqual(step.resolution, run.reconciliation)
+    ledgerIdentity(Object.fromEntries(intentKeys.map((key) => [key, Reflect.get(step, key)])))
   )
-    reject();
+    return reject();
+  if (isUploadStep && step.members) {
+    if (
+      step.beforeHash !==
+        ledgerIdentity(step.members.map(({ path, beforeHash }) => ({ path, beforeHash }))) ||
+      step.afterHash !==
+        ledgerIdentity(step.members.map(({ path, bytes, sha256 }) => ({ path, bytes, sha256 }))) ||
+      step.subject !== `upload-batch:${step.afterHash}` ||
+      step.verifySubject !== `read-batch:${step.afterHash}` ||
+      new Set(step.members.map((member) => member.path)).size !== step.members.length
+    )
+      return reject();
+  } else if (isRemovalStep && step.removals) {
+    if (
+      step.beforeHash !==
+        ledgerIdentity(step.removals.map(({ path, beforeHash }) => ({ path, beforeHash }))) ||
+      step.afterHash !==
+        ledgerIdentity(step.removals.map(({ path }) => ({ path, state: 'absent' }))) ||
+      step.subject !== `remove-batch:${step.afterHash}` ||
+      step.verifySubject !== `remove-batch:${step.afterHash}` ||
+      new Set(step.removals.map((removal) => removal.path)).size !== step.removals.length
+    )
+      return reject();
+  } else {
+    return reject();
+  }
+  const stepPaths = isRemovalStep
+    ? (step.removals ?? []).map((r) => r.path)
+    : (step.members ?? []).map((m) => m.path);
+  const relevantPaths = stepPaths.filter(isCatalogRelevantPath);
+  if (!relevantPaths.length) return reject();
+  const products = [
+    ...new Set(
+      relevantPaths.flatMap((path) => {
+        const m = productHtmlRe.exec(path);
+        return m ? [m[1]] : [];
+      }),
+    ),
+  ];
+  const discovery = relevantPaths.some((path) => !productHtmlRe.test(path));
+
+  let observedHash = step.afterHash;
+  if (input.observedMembers) {
+    if (
+      !step.members ||
+      input.observedMembers.length !== step.members.length ||
+      input.observedMembers.some((member, index) => {
+        const expected = step.members?.[index];
+        return (
+          !expected ||
+          member.path !== expected.path ||
+          ![expected.beforeHash, expected.sha256].includes(member.sha256) ||
+          (member.sha256 === expected.sha256 && member.bytes !== expected.bytes)
+        );
+      })
+    )
+      return reject();
+    observedHash = ledgerIdentity(input.observedMembers);
+  }
+  const localStamp = localMatch?.[1] ?? '';
+  const localNonce = localMatch?.[2] ?? '';
+  const localAttempt = localMatch?.[3] ?? '';
+  const expectedRunnerRef = ghMatch
+    ? `github:vibelingan/channel:${ghMatch[1]}:attempt-${ghMatch[2]}`
+    : `local:vibelingan/channel:${localStamp}-${localNonce}:attempt-${localAttempt}`;
+  const isLocalHtmlBatch =
+    Boolean(localMatch) &&
+    isUploadStep &&
+    (step.members ?? []).every((m) => m.path.endsWith('.html'));
+  const expectedCloudKind = ghMatch
+    ? 'stopped-site-html-batch'
+    : isRemovalStep
+      ? 'stopped-local-site-removal-batch'
+      : isLocalHtmlBatch
+        ? 'stopped-local-site-html-batch'
+        : 'stopped-local-site-asset-batch';
+  const expectedEvidenceKind = isRemovalStep
+    ? 'removal-batch'
+    : isLocalHtmlBatch || Boolean(ghMatch)
+      ? 'batch'
+      : 'asset-batch';
+  const expectedJobEvidenceRe = ghMatch
+    ? new RegExp(
+        `^github:${ghMatch[1]}:attempt-${ghMatch[2]}:job-[1-9][0-9]*:(success|failure|cancelled|timed_out):source-${run.composition.static.codeSha}$`,
+      )
+    : new RegExp(
+        `^local:${localStamp}-${localNonce}:attempt-${localAttempt}:operator-confirmed-stopped:source-${run.composition.static.codeSha}$`,
+      );
   const proof = z
     .object({
-      runnerRef: z.literal(`github:vibelingan/channel:${match[1]}:attempt-${match[2]}`),
+      runnerRef: z.literal(expectedRunnerRef),
       checkedAt: counter,
       job: z
         .object({ status: z.literal('completed'), evidenceRef: z.string().min(1) })
@@ -1030,38 +1165,39 @@ async function assertFailedRecoverySource(
       cloud: z
         .object({
           status: z.literal('quiescent'),
-          kind: z.literal('stopped-site-html-batch'),
+          kind: z.literal(expectedCloudKind),
           operationId: z.literal(step.operationId),
-          observedHash: z.literal(step.afterHash),
+          observedHash: ghMatch || input.observedMembers ? z.literal(observedHash) : hash,
           evidenceRef: z.string().min(1),
         })
         .passthrough(),
     })
     .passthrough()
     .safeParse(run.reconciliation);
+  if (!proof.success) return reject();
+  const reconciledHash = proof.data.cloud.observedHash;
+  const expectedCloudEvidenceRef = ghMatch
+    ? `candidate:${run.composition.static.artifact.artifactId}:batch:${reconciledHash}:three-cache-modes:absent:seo-catalog-region-${ghMatch[1]}-${ghMatch[2]}`
+    : `candidate:${run.composition.static.artifact.artifactId}:${expectedEvidenceKind}:${reconciledHash}:three-cache-modes:absent:seo-catalog-region-local-${localStamp}-${localNonce}-${localAttempt}`;
   if (
-    !proof.success ||
     proof.data.checkedAt > now() ||
-    !new RegExp(
-      `^github:${match[1]}:attempt-${match[2]}:job-[1-9][0-9]*:(success|failure|cancelled|timed_out):source-${run.composition.static.codeSha}$`,
-    ).test(proof.data.job.evidenceRef) ||
-    proof.data.cloud.evidenceRef !==
-      `candidate:${run.composition.static.artifact.artifactId}:batch:${step.afterHash}:three-cache-modes:absent:seo-catalog-region-${match[1]}-${match[2]}`
+    !expectedJobEvidenceRe.test(proof.data.job.evidenceRef) ||
+    proof.data.cloud.evidenceRef !== expectedCloudEvidenceRef
   )
     return reject();
   const beginRow = await store.get(
     'catalogSeoBuilders',
     catalogRegionalReceiptId(run.runId, input.beginRequestId),
   );
-  const endRow = await store.get(
-    'catalogSeoBuilders',
-    catalogRegionalReceiptId(run.runId, input.endRequestId),
-  );
+  const allowBeginOnlyLocal = Boolean(localMatch) && input.endRequestId === null;
+  if (!allowBeginOnlyLocal && input.endRequestId === null) return reject();
+  const endRow = input.endRequestId
+    ? await store.get('catalogSeoBuilders', catalogRegionalReceiptId(run.runId, input.endRequestId))
+    : null;
   if (
     !beginRow ||
-    !endRow ||
     beginRow.action !== 'delivery.begin' ||
-    endRow.action !== 'delivery.end'
+    (!allowBeginOnlyLocal && (!endRow || endRow.action !== 'delivery.end'))
   )
     return reject();
   const parsedBegin = z
@@ -1070,9 +1206,6 @@ async function assertFailedRecoverySource(
     .safeParse(beginRow.result);
   if (!parsedBegin.success) return reject();
   const ticket = parsedBegin.data.ticket;
-  const products = step.members.map((member) =>
-    member.path.slice('products/p-'.length, -'/index.html'.length),
-  );
   if (
     !ticket.owner.startsWith(`${run.runId}:`) ||
     ticket.owner.length <= run.runId.length + 1 ||
@@ -1100,23 +1233,30 @@ async function assertFailedRecoverySource(
     ...oldBase,
     requestId: input.beginRequestId,
     action: 'delivery.begin',
-    input: { expectedWrites: input.originalWrites, products: ticket.products, discovery: false },
-  };
-  const end = {
-    ...oldBase,
-    requestId: input.endRequestId,
-    action: 'delivery.end',
-    input: { expectedWrites: input.originalWrites, ticket, outcome: 'unknown' },
+    input: { expectedWrites: input.originalWrites, products: ticket.products, discovery },
   };
   readReceipt(beginRow, run.runId, input.beginRequestId, catalogRegionalRequestHash(begin));
-  const ended = readReceipt(endRow, run.runId, input.endRequestId, catalogRegionalRequestHash(end));
-  if (
-    !isDeepStrictEqual(ended, { ended: true }) ||
-    Date.parse(String(endRow.completedAt)) < Date.parse(String(beginRow.completedAt))
-  )
-    reject();
+  if (endRow && input.endRequestId) {
+    const end = {
+      ...oldBase,
+      requestId: input.endRequestId,
+      action: 'delivery.end',
+      input: { expectedWrites: input.originalWrites, ticket, outcome: 'unknown' },
+    };
+    const ended = readReceipt(
+      endRow,
+      run.runId,
+      input.endRequestId,
+      catalogRegionalRequestHash(end),
+    );
+    if (
+      !isDeepStrictEqual(ended, { ended: true }) ||
+      Date.parse(String(endRow.completedAt)) < Date.parse(String(beginRow.completedAt))
+    )
+      reject();
+  }
   await assertCurrentLease(store, request, config, now());
-  return { ticket };
+  return { ticket, allowWritingControl: allowBeginOnlyLocal, expectedDiscovery: discovery };
 }
 async function assertRecoveryReceiptCurrent(
   store: Pick<CatalogSeoStore, 'get'>,
@@ -1136,7 +1276,14 @@ async function assertRecoveryReceiptCurrent(
     config.siteOrigin,
     new Date(now()).toISOString(),
   );
-  assertRecoveryControl(control, source.ticket, original.input.originalWrites, now());
+  assertRecoveryControl(
+    control,
+    source.ticket,
+    original.input.originalWrites,
+    now(),
+    source.allowWritingControl,
+    source.expectedDiscovery,
+  );
   await assertCurrentLease(store, request, config, now());
 }
 
@@ -1168,7 +1315,14 @@ async function clearRegistrationStep(
       clock(),
     );
     if (request.action === 'recovery.clear' && recovery) {
-      assertRecoveryControl(control, recovery.ticket, request.input.originalWrites, now());
+      assertRecoveryControl(
+        control,
+        recovery.ticket,
+        request.input.originalWrites,
+        now(),
+        recovery.allowWritingControl,
+        recovery.expectedDiscovery,
+      );
       return control;
     }
     if (

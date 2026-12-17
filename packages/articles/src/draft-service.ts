@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { parseArticleContent } from './article.ts';
 import { type ArticleNode, ArticleValidationError } from './document.ts';
 import { ArticleDraftError, type ArticleRepository } from './draft-repository.ts';
+import { ArticleIntentSchema } from './intents.ts';
 import { ARTICLE_IMAGE_MAX_COUNT, articleImageIds } from './media.ts';
 
 export const MAX_ARTICLE_REQUEST_BYTES = 256 * 1024;
@@ -31,6 +32,10 @@ const requestSchema = z.discriminatedUnion('operation', [
     .object({
       operation: z.literal('list'),
       limit: z.number().int().min(1).max(50).default(20),
+      intent: ArticleIntentSchema.optional(),
+      // "No category yet" is a list filter only; it is never a category value.
+      uncategorized: z.literal(true).optional(),
+      includeIntent: z.literal(true).optional(),
       query: z.string().trim().max(100).default(''),
       cursor: z.string().min(1).max(1024).optional(),
     })
@@ -64,8 +69,18 @@ export async function executeArticleDraftRequest(
     if (Buffer.byteLength(encoded, 'utf8') > MAX_ARTICLE_REQUEST_BYTES)
       throw new ArticleDraftError('VALIDATION_ERROR', 'Article draft request exceeds 256 KiB.');
     const request = requestSchema.parse(input);
+    if (request.operation === 'list' && request.intent && request.uncategorized)
+      throw new ArticleDraftError(
+        'VALIDATION_ERROR',
+        'Filter by one category or by articles with no category yet, not both.',
+      );
     if (request.operation === 'create' || request.operation === 'save') {
       const content = parseArticleContent(request.content);
+      if (content.intent === undefined)
+        throw new ArticleDraftError(
+          'VALIDATION_ERROR',
+          'Choose one of the seven categories before saving this article.',
+        );
       const ids = articleImageIds(content.body);
       if (ids.length > ARTICLE_IMAGE_MAX_COUNT)
         throw new ArticleDraftError(
@@ -97,13 +112,19 @@ export async function executeArticleDraftRequest(
         content: parseArticleContent(request.content),
       });
     }
-    if (request.operation === 'list')
-      return await repository.list({
+    if (request.operation === 'list') {
+      const page = await repository.list({
         actorId,
         limit: request.limit,
         query: request.query,
+        ...(request.intent ? { intent: request.intent } : {}),
+        ...(request.uncategorized ? { uncategorized: true as const } : {}),
         ...(request.cursor ? { cursor: request.cursor } : {}),
       });
+      // Older admin bundles validate the exact keys of every summary.
+      if (request.includeIntent || request.intent || request.uncategorized) return page;
+      return { ...page, items: page.items.map(({ intent: _intent, ...item }) => item) };
+    }
     const draft =
       request.operation === 'save'
         ? await repository.save({

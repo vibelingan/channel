@@ -44,5 +44,7 @@ COPY --from=build /runtime/package.json ./package.json
 # private keys out of images, which would silently drop a .pem from the build.
 COPY certs/tencentdb-postgres-ca.crt ./certs/tencentdb-postgres-ca.crt
 USER node
+# The document driver loads the SDK lazily. Check the final deployed dependency tree.
+RUN node -e "if (typeof require('@cloudbase/node-sdk').init !== 'function') process.exit(1)"
 EXPOSE 8080
 CMD ["node", "dist/server.js"]

@@ -32,7 +32,12 @@ export const ApprovalJobSchema = z
     sourceDigest: digest.optional(),
     /** Which row parts were still the supplier's own (MIU-39); linked products only. */
     supplierParts: z
-      .object({ description: z.boolean(), gallery: z.boolean(), descriptionImages: z.boolean() })
+      .object({
+        name: z.boolean().optional(),
+        description: z.boolean(),
+        gallery: z.boolean(),
+        descriptionImages: z.boolean(),
+      })
       .strict()
       .optional(),
   })

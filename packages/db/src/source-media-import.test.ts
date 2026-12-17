@@ -84,6 +84,19 @@ async function staged() {
   assert.equal((await f.run(checkpoint)).status, 'checkpointed');
   return f;
 }
+
+test('a fetched source image cannot activate an oversized original without a source-bound web delivery', async () => {
+  const f = await claimed();
+  const large = { ...target, byteSize: 4_500_001 };
+  assert.equal((await f.run({ ...checkpoint, target: large })).status, 'checkpointed');
+  const before = f.snapshot();
+  assert.equal((await f.run({ ...activate, target: large })).status, 'conflict');
+  assert.deepEqual(
+    f.snapshot(),
+    before,
+    'An unreadable source remains pending and never reports ready',
+  );
+});
 async function active() {
   const f = await staged();
   assert.deepEqual(await f.run(activate), {
@@ -798,3 +811,80 @@ for (const action of ['warm', 'reuse'] as const)
     assert.equal(current.imageMutationOwner, '');
     assert.deepEqual(f.get('catalogDetailApprovals', plan.proof._id), plan.proof);
   });
+
+test('retiring an expired source import retains its exact original and web targets for resumable cleanup', async () => {
+  const { bindCatalogWebImage, catalogWebImagePath } = await import('./catalog-web-image.ts');
+  const f = await claimed();
+  const row = f.get('images', base.imageId);
+  assert.ok(row);
+  const path = catalogWebImagePath(base.imageId, target.checksumSha256, 'b'.repeat(64));
+  const web = bindCatalogWebImage(
+    { ...row, ...target, status: 'active' },
+    {
+      storageProvider: 'local-disk',
+      storageFileId: `local-disk:${path}`,
+      storagePath: path,
+      mimeType: 'image/webp',
+      byteSize: 512,
+      width: 100,
+      height: 100,
+      checksumSha256: 'b'.repeat(64),
+    },
+  );
+  assert.equal(
+    (await f.run({ ...checkpoint, target: { ...target, catalogWebImage: web } })).status,
+    'checkpointed',
+  );
+  hold(f, base.imageId, 'cleanup');
+  assert.equal(
+    (await f.run({ action: 'retire', imageId: base.imageId, owner: 'cleanup', now: later })).status,
+    'retired',
+  );
+  const terminal = f.get('images', base.imageId);
+  assert.ok(terminal);
+  const intent = readImageDeletionIntent(terminal);
+  assert.equal(intent?.schemaVersion, 'image-deletion-web-v1');
+  assert.deepEqual(intent?.storageFileIds, [target.storageFileId, web.storageFileId]);
+});
+
+test('source responsive preparation only appends targets and retirement preserves an unfinished set', async () => {
+  const { bindCatalogWebImage, catalogWebImagePath } = await import('./catalog-web-image.ts');
+  const f = await claimed();
+  const row = f.get('images', base.imageId);
+  assert.ok(row);
+  const source = { ...row, ...target, status: 'active' };
+  const sized = (width: number, sha: string) => {
+    const storagePath = catalogWebImagePath(base.imageId, target.checksumSha256, sha.repeat(64));
+    return bindCatalogWebImage(source, {
+      storageProvider: 'local-disk',
+      storagePath,
+      storageFileId: `local-disk:${storagePath}`,
+      mimeType: 'image/webp',
+      byteSize: width,
+      width,
+      height: width / 2,
+      checksumSha256: sha.repeat(64),
+    });
+  };
+  const original = { ...target, catalogWebImage: sized(800, 'b'), catalogWebVariants: {} };
+  assert.equal((await f.run({ ...checkpoint, target: original })).status, 'checkpointed');
+  assert.equal((await f.run({ ...activate, target: original })).status, 'conflict');
+  const partial = { ...original, catalogWebVariants: { '160': sized(160, 'c') } };
+  assert.equal((await f.run({ ...checkpoint, target: partial })).status, 'checkpointed');
+  assert.equal((await f.run({ ...checkpoint, target: original })).status, 'conflict');
+  assert.equal((await f.run({ ...activate, target })).status, 'conflict');
+  hold(f, base.imageId, 'cleanup');
+  assert.equal(
+    (await f.run({ action: 'retire', imageId: base.imageId, owner: 'cleanup', now: later })).status,
+    'retired',
+  );
+  const terminal = f.get('images', base.imageId);
+  assert.ok(terminal);
+  const intent = readImageDeletionIntent(terminal);
+  assert.equal(intent?.schemaVersion, 'image-deletion-web-v2');
+  assert.deepEqual(intent?.storageFileIds, [
+    target.storageFileId,
+    original.catalogWebImage.storageFileId,
+    partial.catalogWebVariants['160'].storageFileId,
+  ]);
+});

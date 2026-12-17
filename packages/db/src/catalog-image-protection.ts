@@ -22,6 +22,7 @@ import type {
   CatalogPreparationJobRecord,
   CatalogPreparationJobResult,
 } from './catalog-preparation-jobs.ts';
+import { retargetCatalogWebImage } from './catalog-web-image.ts';
 import { retargetImageUploadCompletion } from './image-upload.ts';
 type Command = Extract<
   CatalogPreparationJobCommand,
@@ -127,7 +128,14 @@ export async function protectedImagePreservesOriginalTarget(
     intent.attemptId !== marker.attemptId
   )
     return false;
-  const original: CollectionDoc = sourceRecord(intent);
+  let original: CollectionDoc;
+  try {
+    // Compare the same web bytes under the recorded original binding. A physical
+    // source move changes that binding, not the immutable derivative objects.
+    original = retargetCatalogWebImage(image, sourceRecord(intent));
+  } catch {
+    return false;
+  }
   // Display names may be edited after activation; they are not byte/storage identity.
   return Object.entries(target)
     .filter(([key]) => key !== 'name')
@@ -335,7 +343,15 @@ export async function runCatalogImageProtection(
     if (intent.state === 'committed') return { ok: true, protection: intent };
     if (!intent.target || command.health.status !== 'verified')
       return { ok: false, code: 'CONFLICT' };
-    const next = retargetImageUploadCompletion(image, { ...image, ...intent.target });
+    let next: CollectionDoc;
+    try {
+      next = retargetImageUploadCompletion(
+        image,
+        retargetCatalogWebImage(image, { ...image, ...intent.target }),
+      );
+    } catch {
+      return { ok: false, code: 'CONFLICT' };
+    }
     const targetDigest = storedCatalogImageInputDigest(next);
     if (
       command.health.imageId !== command.imageId ||

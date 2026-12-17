@@ -1,6 +1,7 @@
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { getUser } from '../../../lib/session.ts';
 import {
+  type ArticleListFilter,
   getArticleDraft,
   listArticleDrafts,
   previewArticleDraft,
@@ -11,11 +12,11 @@ import {
 function scope() {
   return ['article-drafts', getUser()?.id] as const;
 }
-export function useArticleList(query: string) {
+export function useArticleList(query: string, filter?: ArticleListFilter) {
   return useInfiniteQuery({
-    queryKey: [...scope(), 'list', query],
+    queryKey: [...scope(), 'list', query, filter],
     initialPageParam: null as string | null,
-    queryFn: ({ pageParam, signal }) => listArticleDrafts(query, pageParam, signal),
+    queryFn: ({ pageParam, signal }) => listArticleDrafts(query, pageParam, signal, filter),
     getNextPageParam: (page) => page.nextCursor,
     gcTime: 0,
     retry: false,

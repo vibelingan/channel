@@ -305,3 +305,49 @@ test('source updates are authenticated POST only and cannot masquerade as browse
   assert.equal((await handleArticleImportEvent(event, service)).statusCode, 200);
   assert.deepEqual(calls, [[credentials, receipt.operationId, { expectedRevision: 1 }]]);
 });
+
+test('category changes are authenticated POST only on their own route', async () => {
+  const f = fixture();
+  const calls: unknown[] = [];
+  const publication = {
+    state: async () => ({}),
+    change: async () => ({}),
+    sync: async () => ({}),
+  };
+  const service = {
+    ...f.service,
+    publication: {
+      ...publication,
+      category: async (...args: unknown[]) => {
+        calls.push(args);
+        return { outcome: 'published' };
+      },
+    },
+  };
+  const event = {
+    ...request,
+    path: `${root}/category`,
+    body: JSON.stringify({ intent: 'quality' }),
+  };
+  assert.equal(
+    (await handleArticleImportEvent({ ...event, headers: {} }, service)).statusCode,
+    401,
+  );
+  const get = await handleArticleImportEvent({ ...event, httpMethod: 'GET', body: '' }, service);
+  assert.equal(get.statusCode, 405);
+  assert.equal(get.headers.Allow, 'POST');
+  assert.equal(
+    (await handleArticleImportEvent(event, { ...f.service, publication })).statusCode,
+    503,
+  );
+  assert.equal((await handleArticleImportEvent(event, f.service)).statusCode, 503);
+  const done = await handleArticleImportEvent(event, service);
+  assert.equal(done.statusCode, 200);
+  assert.equal(done.headers['Cache-Control'], 'no-store');
+  assert.deepEqual(JSON.parse(done.body), { ok: true, data: { outcome: 'published' } });
+  assert.deepEqual(calls, [[credentials, { intent: 'quality' }]]);
+  assert.equal(
+    (await handleArticleImportEvent({ ...event, path: `${root}/category/x` }, service)).statusCode,
+    404,
+  );
+});

@@ -10,9 +10,10 @@ interface Props {
   /** Retained for hidden legacy route compatibility. */
   showName?: boolean;
   includeBlog?: boolean;
+  deferCatalogTaxonomy?: boolean;
 }
 
-const { brand, nav, includeBlog = false } = Astro.props;
+const { brand, nav, includeBlog = false, deferCatalogTaxonomy = false } = Astro.props;
 const catalog = getCatalogContent();
 const catalogPath = Astro.url.pathname.replace(/\/$/, '') || '/';
 
@@ -29,10 +30,10 @@ if (
   menuItems.push({ label: 'Insights', href: '/blog/' });
 }
 const orderedMenuItems = orderPrimaryNavItems(menuItems);
-const catalogPosition = orderedMenuItems.findIndex((item) => item.href === '/headphones');
+const catalogPosition = orderedMenuItems.findIndex((item) => item.href === '/headphones/');
 const beforeCatalog = orderedMenuItems.slice(0, Math.max(0, catalogPosition));
 const afterCatalog = orderedMenuItems
-  .filter((item) => item.href !== '/headphones')
+  .filter((item) => item.href !== '/headphones/')
   .slice(beforeCatalog.length);
 
 // The server-rendered default is the native mobile disclosure, so navigation
@@ -44,6 +45,7 @@ const afterCatalog = orderedMenuItems
 <header
   class="fixed inset-x-0 top-0 z-50 border-b-2 border-brand-700 bg-white/95 backdrop-blur-md shadow-[var(--shadow-header)]"
   data-site-header
+  data-defer-catalog-taxonomy={deferCatalogTaxonomy ? '' : undefined}
 >
   <div
     class="mx-auto flex h-[var(--spacing-header)] max-w-[96rem] items-center justify-between gap-4 px-4 sm:px-6 lg:px-8"
@@ -236,7 +238,7 @@ const afterCatalog = orderedMenuItems
 <div class="h-[var(--spacing-header)]" aria-hidden="true"></div>
 
 <script>
-  import { type ProductFamily, isProductFamily } from '@vibelingan-channel/shared';
+  import { type ProductFamily, isProductFamily } from '@vibelingan-channel/shared/catalog-product';
   import { fetchCatalogTaxonomy } from '../islands/shop/catalog-taxonomy.ts';
 
   const header = document.querySelector<HTMLElement>('[data-site-header]');
@@ -256,7 +258,7 @@ const afterCatalog = orderedMenuItems
   let fitFrame = 0;
   const taxonomyRequests = new Map<ProductFamily, AbortController>();
 
-  async function loadMenuTaxonomy(family: ProductFamily) {
+  async function loadMenuTaxonomy(family: ProductFamily, mode: 'reuse' | 'refresh' = 'reuse') {
     taxonomyRequests.get(family)?.abort();
     const controller = new AbortController();
     taxonomyRequests.set(family, controller);
@@ -266,7 +268,7 @@ const afterCatalog = orderedMenuItems
       if (retry) retry.disabled = true;
     }
     try {
-      const registry = await fetchCatalogTaxonomy(family, controller.signal);
+      const registry = await fetchCatalogTaxonomy(family, controller.signal, mode);
       if (controller.signal.aborted) return;
       for (const group of groups) {
         const name = group.querySelector<HTMLElement>('[data-taxonomy-name]');
@@ -280,6 +282,8 @@ const afterCatalog = orderedMenuItems
           url.searchParams.set('category', child.id);
           url.searchParams.set('page', '1');
           link.href = `${url.pathname}${url.search}`;
+          // Keep the official catalog links crawlable and discourage filter URLs.
+          link.rel = 'nofollow';
           link.textContent = child.name;
           link.className = 'block min-h-11 break-words rounded-md px-3 py-2.5 text-sm text-ink-soft hover:bg-brand-50 focus-visible:outline-2 focus-visible:outline-brand-700';
           return link;
@@ -299,19 +303,33 @@ const afterCatalog = orderedMenuItems
   }
 
   const menuFamilies = new Set([...header?.querySelectorAll<HTMLElement>('[data-taxonomy-family]') ?? []].map((group) => group.dataset.taxonomyFamily));
-  for (const family of menuFamilies) if (isProductFamily(family)) void loadMenuTaxonomy(family);
+  let taxonomyStarted = false;
+  function refreshMenuTaxonomy(mode: 'reuse' | 'refresh' = 'reuse') {
+    taxonomyStarted = true;
+    for (const family of menuFamilies) if (isProductFamily(family)) void loadMenuTaxonomy(family, mode);
+  }
+
+  // Blog pages already include the family links. Fetch the child links when
+  // a reader opens that menu, while catalog pages keep their initial fetch.
+  if (header?.dataset.deferCatalogTaxonomy === undefined || catalogDisclosures.some(({ open }) => open)) {
+    refreshMenuTaxonomy();
+  }
+  for (const disclosure of catalogDisclosures) {
+    disclosure.addEventListener('toggle', () => {
+      if (disclosure.open && !taxonomyStarted) refreshMenuTaxonomy();
+    });
+  }
   header?.addEventListener('click', (event) => {
     if (!(event.target instanceof Element)) return;
     const family = event.target.closest('[data-taxonomy-retry]')?.closest<HTMLElement>('[data-taxonomy-family]')?.dataset.taxonomyFamily;
-    if (isProductFamily(family)) void loadMenuTaxonomy(family);
+    if (isProductFamily(family)) void loadMenuTaxonomy(family, 'refresh');
   });
   const abortTaxonomies = () => {
     for (const controller of taxonomyRequests.values()) controller.abort();
   };
   window.addEventListener('pagehide', abortTaxonomies);
   window.addEventListener('pageshow', (event) => {
-    if (!event.persisted) return;
-    for (const family of menuFamilies) if (isProductFamily(family)) void loadMenuTaxonomy(family);
+    if (event.persisted && taxonomyStarted) refreshMenuTaxonomy('refresh');
   });
   document.addEventListener('astro:before-swap', abortTaxonomies);
 

@@ -3,6 +3,7 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { expect, test } from '@playwright/test';
 import { parseArticleDraft } from '../../packages/articles/src/draft-repository.ts';
 import { ArticleReleaseViewSchema } from '../../packages/articles/src/release.ts';
+import { chooseArticleCategory } from './helpers/article-editor-input.ts';
 import { signInAdminThroughUi } from './helpers/ui-admin-login.ts';
 
 const operation = process.env.E2E_BLOG_PUBLICATION_OPERATION;
@@ -38,6 +39,7 @@ test('the real public admin requests publication only for its owned acceptance a
   if (operation === 'create') {
     expect(articleId).toBe('');
     await page.getByRole('button', { name: 'New article', exact: true }).click();
+    await chooseArticleCategory(page, 'OEM Development');
     await page.getByLabel('Title', { exact: true }).fill(title);
     await page.getByRole('textbox', { name: 'Article body' }).fill(body);
     await page.getByText('Article details and search settings', { exact: true }).click();
@@ -96,10 +98,16 @@ test('the real public admin requests publication only for its owned acceptance a
   await expect(page.getByLabel('slug', { exact: true })).toHaveValue(
     /^oem-project-brief-acceptance-\d+$/,
   );
-  await expect(page.getByLabel('authorName', { exact: true })).toHaveValue(
-    'Diversity Technology Limited',
-  );
   const slug = await page.getByLabel('slug', { exact: true }).inputValue();
+  // The existing public acceptance article was re-signed. Never edit it during a category check.
+  const existing = operation === 'check' && slug === 'oem-project-brief-acceptance-40249243887';
+  await expect(page.getByLabel('authorName', { exact: true })).toHaveValue(
+    existing ? 'SupplyChainsAI' : 'Diversity Technology Limited',
+  );
+  if (existing)
+    await expect(
+      page.getByRole('combobox', { name: 'Category', exact: true }).and(page.locator('button')),
+    ).toHaveText('OEM Development');
   if (operation === 'update')
     await page
       .getByRole('textbox', { name: 'Article body' })
@@ -220,7 +228,8 @@ test('the real public admin requests publication only for its owned acceptance a
       await publicPage.goto('/blog/');
       const link = publicPage.locator(`main a[href="/blog/${slug}/"]`);
       if (operation === 'withdraw') await expect(link).toHaveCount(0);
-      else await expect(link.first()).toBeVisible();
+      else
+        await expect(publicPage.locator(`main article h2 a[href="/blog/${slug}/"]`)).toBeVisible();
     } finally {
       await publicPage.close();
     }

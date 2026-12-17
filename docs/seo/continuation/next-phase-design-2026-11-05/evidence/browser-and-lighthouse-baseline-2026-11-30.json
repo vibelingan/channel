@@ -1,0 +1,490 @@
+{
+  "capturedAt": "2026-11-30T08:13:16.983Z",
+  "conditions": "Local Mac egress (not confirmed US); no artificial CPU/network throttling; cold context + cache disabled; no interaction; median of three visits only for mobile; desktop single spot sample; observed up to 7 s after DOMContentLoaded; no analytics or form writes.",
+  "chrome": "149.0.7827.55",
+  "pages": [
+    {
+      "page": "home",
+      "mobile": [
+        {
+          "fp": 488,
+          "fcp": 488,
+          "ttfb": 379.2999999523163,
+          "htmlEnd": 451.39999997615814,
+          "cls": 0.0037111287694422566,
+          "blockingAfterFcp": 0,
+          "lcp": {
+            "ms": 544,
+            "url": "",
+            "tag": "P",
+            "text": "OEM/ODM Development | Factory Direct | Global Delivery. Product design, engineering, tooling, produc"
+          }
+        },
+        {
+          "fp": 344,
+          "fcp": 344,
+          "ttfb": 277.8000000715256,
+          "htmlEnd": 345.2000000476837,
+          "cls": 0.0037111287694422566,
+          "blockingAfterFcp": 0,
+          "lcp": {
+            "ms": 376,
+            "url": "",
+            "tag": "P",
+            "text": "OEM/ODM Development | Factory Direct | Global Delivery. Product design, engineering, tooling, produc"
+          }
+        },
+        {
+          "fp": 240,
+          "fcp": 240,
+          "ttfb": 209.30000007152557,
+          "htmlEnd": 236.20000004768372,
+          "cls": 0.004304847134489923,
+          "blockingAfterFcp": 0,
+          "lcp": {
+            "ms": 272,
+            "url": "",
+            "tag": "P",
+            "text": "OEM/ODM Development | Factory Direct | Global Delivery. Product design, engineering, tooling, produc"
+          }
+        }
+      ],
+      "desktop": {
+        "fp": 308,
+        "fcp": 308,
+        "ttfb": 237.5,
+        "htmlEnd": 274.5,
+        "cls": 0.003802314781325017,
+        "blockingAfterFcp": 0,
+        "lcp": {
+          "ms": 308,
+          "url": "",
+          "tag": "H1",
+          "text": "One-Stop OEM Manufacturing, From Idea to Shipment"
+        }
+      }
+    },
+    {
+      "page": "headphones",
+      "mobile": [
+        {
+          "fp": 640,
+          "fcp": 640,
+          "ttfb": 316.10000002384186,
+          "htmlEnd": 361,
+          "cls": 0.0006329960136055096,
+          "blockingAfterFcp": 0,
+          "lcp": {
+            "ms": 1136,
+            "url": "https://supplychainsai.com/api/images/0e0afdc26a68209e00523aa031e56460",
+            "tag": "IMG",
+            "text": null
+          }
+        },
+        {
+          "fp": 428,
+          "fcp": 428,
+          "ttfb": 215.79999995231628,
+          "htmlEnd": 246.29999995231628,
+          "cls": 0.0006329960136055096,
+          "blockingAfterFcp": 0,
+          "lcp": {
+            "ms": 480,
+            "url": "https://supplychainsai.com/api/images/0e0afdc26a68209e00523aa031e56460",
+            "tag": "IMG",
+            "text": null
+          }
+        },
+        {
+          "fp": 456,
+          "fcp": 456,
+          "ttfb": 196.60000002384186,
+          "htmlEnd": 228.89999997615814,
+          "cls": 0.0006329960136055096,
+          "blockingAfterFcp": 0,
+          "lcp": {
+            "ms": 500,
+            "url": "https://supplychainsai.com/api/images/0e0afdc26a68209e00523aa031e56460",
+            "tag": "IMG",
+            "text": null
+          }
+        }
+      ],
+      "desktop": {
+        "fp": 432,
+        "fcp": 432,
+        "ttfb": 177.69999992847443,
+        "htmlEnd": 224.09999990463257,
+        "cls": 0.0004496289665316358,
+        "blockingAfterFcp": 0,
+        "lcp": {
+          "ms": 660,
+          "url": "https://supplychainsai.com/api/images/0e0afdc26a68209e00523aa031e56460",
+          "tag": "IMG",
+          "text": null
+        }
+      }
+    },
+    {
+      "page": "ai-gadgets",
+      "mobile": [
+        {
+          "fp": 656,
+          "fcp": 656,
+          "ttfb": 236.80000007152557,
+          "htmlEnd": 283.10000002384186,
+          "cls": 0.0004128594672259049,
+          "blockingAfterFcp": 0,
+          "lcp": {
+            "ms": 1496,
+            "url": "https://diversity-123-d9grnqfux221323bb.service.tcloudbase.com/api/images/6bd7752b-27cc-48e6-893d-03730fb0da93",
+            "tag": "IMG",
+            "text": null
+          }
+        },
+        {
+          "fp": 412,
+          "fcp": 412,
+          "ttfb": 204.29999995231628,
+          "htmlEnd": 239.10000002384186,
+          "cls": 0.0004128594672259049,
+          "blockingAfterFcp": 0,
+          "lcp": {
+            "ms": 1168,
+            "url": "https://diversity-123-d9grnqfux221323bb.service.tcloudbase.com/api/images/6bd7752b-27cc-48e6-893d-03730fb0da93",
+            "tag": "IMG",
+            "text": null
+          }
+        },
+        {
+          "fp": 508,
+          "fcp": 508,
+          "ttfb": 237.80000007152557,
+          "htmlEnd": 282.7000000476837,
+          "cls": 0.0004128594672259049,
+          "blockingAfterFcp": 0,
+          "lcp": {
+            "ms": 1304,
+            "url": "https://diversity-123-d9grnqfux221323bb.service.tcloudbase.com/api/images/6bd7752b-27cc-48e6-893d-03730fb0da93",
+            "tag": "IMG",
+            "text": null
+          }
+        }
+      ],
+      "desktop": {
+        "fp": 432,
+        "fcp": 432,
+        "ttfb": 165.5,
+        "htmlEnd": 202.5,
+        "cls": 0.0003354177048503944,
+        "blockingAfterFcp": 0,
+        "lcp": {
+          "ms": 968,
+          "url": "https://diversity-123-d9grnqfux221323bb.service.tcloudbase.com/api/images/01f3430d6aaa463a000915c57579e5e8",
+          "tag": "IMG",
+          "text": null
+        }
+      }
+    },
+    {
+      "page": "product",
+      "mobile": [
+        {
+          "fp": 676,
+          "fcp": 676,
+          "ttfb": 323.89999997615814,
+          "htmlEnd": 388.39999997615814,
+          "cls": 0.0001415097013520507,
+          "blockingAfterFcp": 0,
+          "lcp": {
+            "ms": 1180,
+            "url": "https://supplychainsai.com/api/images/483207676a69b12900a5f0791337bc14",
+            "tag": "IMG",
+            "text": null
+          }
+        },
+        {
+          "fp": 412,
+          "fcp": 412,
+          "ttfb": 224.09999990463257,
+          "htmlEnd": 241.09999990463257,
+          "cls": 0.0001415097013520507,
+          "blockingAfterFcp": 0,
+          "lcp": {
+            "ms": 856,
+            "url": "https://supplychainsai.com/api/images/483207676a69b12900a5f0791337bc14",
+            "tag": "IMG",
+            "text": null
+          }
+        },
+        {
+          "fp": 472,
+          "fcp": 472,
+          "ttfb": 191.89999997615814,
+          "htmlEnd": 244.29999995231628,
+          "cls": 0.0001415097013520507,
+          "blockingAfterFcp": 0,
+          "lcp": {
+            "ms": 836,
+            "url": "https://supplychainsai.com/api/images/483207676a69b12900a5f0791337bc14",
+            "tag": "IMG",
+            "text": null
+          }
+        }
+      ],
+      "desktop": {
+        "fp": 392,
+        "fcp": 392,
+        "ttfb": 222.80000007152557,
+        "htmlEnd": 238.70000004768372,
+        "cls": 0.0001592585894633059,
+        "blockingAfterFcp": 0,
+        "lcp": {
+          "ms": 1040,
+          "url": "https://supplychainsai.com/api/images/483207676a69b12900a5f0791337bc14",
+          "tag": "IMG",
+          "text": null
+        }
+      }
+    },
+    {
+      "page": "blog",
+      "mobile": [
+        {
+          "fp": 708,
+          "fcp": 708,
+          "ttfb": 534.3999999761581,
+          "htmlEnd": 559.1000000238419,
+          "cls": 0.0007627524618929614,
+          "blockingAfterFcp": 0,
+          "lcp": {
+            "ms": 728,
+            "url": "",
+            "tag": "H2",
+            "text": "Private Label & ODM Customization: From Your Sketch to a Branded Product"
+          }
+        },
+        {
+          "fp": 412,
+          "fcp": 412,
+          "ttfb": 250.10000002384186,
+          "htmlEnd": 277,
+          "cls": 0.0007627524618929614,
+          "blockingAfterFcp": 0,
+          "lcp": {
+            "ms": 428,
+            "url": "",
+            "tag": "H2",
+            "text": "Private Label & ODM Customization: From Your Sketch to a Branded Product"
+          }
+        },
+        {
+          "fp": 448,
+          "fcp": 448,
+          "ttfb": 291.09999990463257,
+          "htmlEnd": 320.7999999523163,
+          "cls": 0.0007627524618929614,
+          "blockingAfterFcp": 0,
+          "lcp": {
+            "ms": 456,
+            "url": "",
+            "tag": "H2",
+            "text": "Private Label & ODM Customization: From Your Sketch to a Branded Product"
+          }
+        }
+      ],
+      "desktop": {
+        "fp": 556,
+        "fcp": 556,
+        "ttfb": 340.5,
+        "htmlEnd": 363.89999997615814,
+        "cls": 0.009453476475426525,
+        "blockingAfterFcp": 0,
+        "lcp": {
+          "ms": 576,
+          "url": "",
+          "tag": "P",
+          "text": "A practical checklist for overseas buyers inspecting their first OEM headphone sample — appearance, "
+        }
+      }
+    },
+    {
+      "page": "article",
+      "mobile": [
+        {
+          "fp": 624,
+          "fcp": 624,
+          "ttfb": 474.7999999523163,
+          "htmlEnd": 499.5,
+          "cls": 0.0170165415875841,
+          "blockingAfterFcp": 0,
+          "lcp": {
+            "ms": 1576,
+            "url": "https://supplychainsai.com/blog/media/articles/article-media-a7bf2ce8d7a668645cf1e6da98ee52285d42da43171911531c30e221149a24b8/web-v1-8569a35011bef32cf1dccd62cebde3c2338ea28224e9c403c45d480a674aa0eb.webp",
+            "tag": "IMG",
+            "text": null
+          }
+        },
+        {
+          "fp": 808,
+          "fcp": 808,
+          "ttfb": 640.3000000715256,
+          "htmlEnd": 664.6000000238419,
+          "cls": 0.01420436384196522,
+          "blockingAfterFcp": 0,
+          "lcp": {
+            "ms": 1568,
+            "url": "https://supplychainsai.com/blog/media/articles/article-media-a7bf2ce8d7a668645cf1e6da98ee52285d42da43171911531c30e221149a24b8/web-v1-8569a35011bef32cf1dccd62cebde3c2338ea28224e9c403c45d480a674aa0eb.webp",
+            "tag": "IMG",
+            "text": null
+          }
+        },
+        {
+          "fp": 624,
+          "fcp": 624,
+          "ttfb": 474.2999999523163,
+          "htmlEnd": 501.89999997615814,
+          "cls": 0.013758870337708765,
+          "blockingAfterFcp": 0,
+          "lcp": {
+            "ms": 1460,
+            "url": "https://supplychainsai.com/blog/media/articles/article-media-a7bf2ce8d7a668645cf1e6da98ee52285d42da43171911531c30e221149a24b8/web-v1-8569a35011bef32cf1dccd62cebde3c2338ea28224e9c403c45d480a674aa0eb.webp",
+            "tag": "IMG",
+            "text": null
+          }
+        }
+      ],
+      "desktop": {
+        "fp": 616,
+        "fcp": 616,
+        "ttfb": 490.40000009536743,
+        "htmlEnd": 515,
+        "cls": 0.005868923075274349,
+        "blockingAfterFcp": 0,
+        "lcp": {
+          "ms": 1424,
+          "url": "https://supplychainsai.com/blog/media/articles/article-media-a7bf2ce8d7a668645cf1e6da98ee52285d42da43171911531c30e221149a24b8/web-v2-30344129b351b3d2fd90c053eefc4cbc6fb99bf588e87dbc49a459d79e73b6e2.webp",
+          "tag": "IMG",
+          "text": null
+        }
+      }
+    },
+    {
+      "page": "video",
+      "mobile": [
+        {
+          "fp": 584,
+          "fcp": 584,
+          "ttfb": 229.40000009536743,
+          "htmlEnd": 278.2000000476837,
+          "cls": 0.000665619706359646,
+          "blockingAfterFcp": 0,
+          "lcp": {
+            "ms": 628,
+            "url": "https://supplychainsai.com/media/factory-overview-c215171947e5.webp",
+            "tag": "VIDEO",
+            "text": "Your browser cannot play this video. Open the video file or read the scene summary below."
+          }
+        },
+        {
+          "fp": 408,
+          "fcp": 408,
+          "ttfb": 209.89999997615814,
+          "htmlEnd": 216.89999997615814,
+          "cls": 0.0006981718512019145,
+          "blockingAfterFcp": 0,
+          "lcp": {
+            "ms": 488,
+            "url": "https://supplychainsai.com/media/factory-overview-c215171947e5.webp",
+            "tag": "VIDEO",
+            "text": "Your browser cannot play this video. Open the video file or read the scene summary below."
+          }
+        },
+        {
+          "fp": 356,
+          "fcp": 356,
+          "ttfb": 179.60000002384186,
+          "htmlEnd": 181.30000007152557,
+          "cls": 0.000651001950751231,
+          "blockingAfterFcp": 0,
+          "lcp": {
+            "ms": 424,
+            "url": "https://supplychainsai.com/media/factory-overview-c215171947e5.webp",
+            "tag": "VIDEO",
+            "text": "Your browser cannot play this video. Open the video file or read the scene summary below."
+          }
+        }
+      ],
+      "desktop": {
+        "fp": 332,
+        "fcp": 332,
+        "ttfb": 162.39999997615814,
+        "htmlEnd": 179.80000007152557,
+        "cls": 0.00021900475689086077,
+        "blockingAfterFcp": 0,
+        "lcp": {
+          "ms": 404,
+          "url": "https://supplychainsai.com/media/factory-overview-c215171947e5.webp",
+          "tag": "VIDEO",
+          "text": "Your browser cannot play this video. Open the video file or read the scene summary below."
+        }
+      }
+    }
+  ],
+  "lighthouse": [
+    {
+      "page": "headphones",
+      "metrics": {
+        "first-contentful-paint": 1957.433,
+        "largest-contentful-paint": 2093.993,
+        "total-blocking-time": 35.15999999999872,
+        "cumulative-layout-shift": 0.0006578474964060359
+      },
+      "tool": "13.3.0",
+      "throttle": "devtools",
+      "blocking": [
+        {
+          "url": "https://supplychainsai.com/_astro/headphones.B9voga9k.css",
+          "totalBytes": 60838,
+          "wastedMs": 1350
+        }
+      ]
+    },
+    {
+      "page": "ai-gadgets",
+      "metrics": {
+        "first-contentful-paint": 2160.877,
+        "largest-contentful-paint": 2171.441,
+        "total-blocking-time": 3.6079999999988104,
+        "cumulative-layout-shift": 0.0004290683685906349
+      },
+      "tool": "13.3.0",
+      "throttle": "devtools",
+      "blocking": [
+        {
+          "url": "https://supplychainsai.com/_astro/BaseLayout.CncUyMCw.css",
+          "totalBytes": 102663,
+          "wastedMs": 1500
+        }
+      ]
+    },
+    {
+      "page": "video",
+      "metrics": {
+        "first-contentful-paint": 1530.295,
+        "largest-contentful-paint": 1842.867,
+        "total-blocking-time": 140.0469998779297,
+        "cumulative-layout-shift": 0.0006765603483311024
+      },
+      "tool": "13.3.0",
+      "throttle": "devtools",
+      "blocking": [
+        {
+          "url": "https://supplychainsai.com/_astro/_slug_.C7BMU5Lz.css",
+          "totalBytes": 27580,
+          "wastedMs": 877
+        }
+      ]
+    }
+  ]
+}

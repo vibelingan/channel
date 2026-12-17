@@ -6,6 +6,7 @@ import {
   normalizePolicy,
   tables,
 } from '../../scripts/release/ledger.mjs';
+import { isAcceptedSiteRunId } from '../../scripts/release/local-site-source.mjs';
 import { SITE_DELIVERY_POLICY } from '../../scripts/release/site-policy.mjs';
 
 const config = normalizePolicy(SITE_DELIVERY_POLICY);
@@ -100,7 +101,7 @@ async function readRegistration(tx) {
   if (target.lease || target.currentRunId) return { status: 'delivery-busy' };
   if (
     active.catalogTracked !== true ||
-    !/^site-[1-9][0-9]*-[1-9][0-9]*$/.test(active.acceptedRunId ?? '') ||
+    !isAcceptedSiteRunId(active.acceptedRunId) ||
     active.acceptedRunId !== scope.baseline?.sourceRunId ||
     !/^[a-f0-9]{40}$/.test(active.codeSha ?? '') ||
     !/^[a-f0-9]{40}$/.test(active.executorSha ?? '') ||

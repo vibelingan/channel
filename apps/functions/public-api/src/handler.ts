@@ -6,10 +6,14 @@ import {
   findByField,
   get,
   list,
+  readCatalogImagePresentationRows,
   readCatalogImageReference,
 } from '@vibelingan-channel/db';
 import type { CatalogSeoPageReader } from '@vibelingan-channel/db/catalog-seo-pages';
-import { readCatalogWebImage } from '@vibelingan-channel/db/catalog-web-image';
+import {
+  readCatalogWebImage,
+  readCatalogWebImageAtWidth,
+} from '@vibelingan-channel/db/catalog-web-image';
 import { mediaStorage } from '@vibelingan-channel/media-storage';
 import {
   type ApiResult,
@@ -42,11 +46,16 @@ export {
   publicItem,
 } from '@vibelingan-channel/shared/catalog-public-projection';
 import { readCatalogTaxonomy } from './catalog-taxonomy.ts';
+import { presentCatalogImages } from './image-presentation.ts';
 
 const CATALOGS = PUBLIC_CATALOG_COLLECTIONS;
 const MAX_PUBLIC_PAGE_SIZE = 48;
 const IMAGE_SCAN_PAGE_SIZE = 100;
 const PLACEHOLDER_IMAGE_ID = '_placeholder';
+const IMAGE_CACHE_LIMIT = 32;
+const IMAGE_CACHE_MAX_FILE_BYTES = 64 * 1024;
+const IMAGE_CACHE_TTL_MS = 60_000;
+const imageBytes = new Map<string, { body: string; expiresAt: number }>();
 
 export type PublicCatalog = (typeof CATALOGS)[number];
 
@@ -60,6 +69,8 @@ export interface CatalogQuery {
 }
 
 export interface PublicApiConfig {
+  /** Set per explicitly opted-in request; ordinary clients keep their strict old DTO. */
+  imagePresentation?: boolean;
   catalogPages?: CatalogSeoPageReader;
   apiBaseUrl?: string;
   /**
@@ -127,11 +138,22 @@ export async function resolveCatalogViewer(
   }
 }
 
+export interface CatalogImageTimings {
+  recordMs?: number;
+  referenceMs?: number;
+  storageMs?: number;
+  lookupMs?: number;
+  downloadMs?: number;
+  validationMs?: number;
+  totalMs?: number;
+}
+
 export interface BinaryResult {
   ok: true;
   body: string;
   isBase64Encoded: true;
   headers: Record<string, string>;
+  timings?: CatalogImageTimings;
 }
 
 function isPublicCatalog(value: string): value is PublicCatalog {
@@ -197,12 +219,22 @@ function positiveInt(value: number | undefined, fallback: number): number {
   return Math.max(1, Math.trunc(value));
 }
 
+export interface CatalogListTimings {
+  listMs?: number;
+  variantsMs?: number;
+  availabilityMs?: number;
+  imagesMs?: number;
+  totalMs?: number;
+}
+
 export async function listCatalog(
   collection: PublicCatalog,
   query: CatalogQuery,
   config: PublicApiConfig,
   viewer: CatalogViewer = ANONYMOUS_VIEWER,
+  timings?: CatalogListTimings,
 ): Promise<ApiResult<unknown>> {
+  const started = timings ? performance.now() : 0;
   const page = positiveInt(query.page, 1);
   const pageSize = Math.min(MAX_PUBLIC_PAGE_SIZE, positiveInt(query.pageSize, 24));
   const clauses: FilterClause[] = [{ field: 'published', op: 'isLiteralTrue' }];
@@ -249,6 +281,7 @@ export async function listCatalog(
     clauses.push({ field: 'category', op: 'in' as const, value: categories });
   }
 
+  const listStarted = timings ? performance.now() : 0;
   const result = await list({
     collection,
     page,
@@ -259,14 +292,18 @@ export async function listCatalog(
     filter: { combinator: 'and' as const, clauses },
     sort: [{ field: '_id', dir: 'asc' }],
   });
+  if (timings) timings.listMs = performance.now() - listStarted;
 
   const projections = result.items.map((doc) => publicItem(collection, doc, config, viewer));
   // Row configurations are not part of an approved version; only row-fallback
   // products keep them.
-  const variants = await attachVariants(
-    collection,
-    result.items.filter((_, index) => projections[index]?.kind === 'row'),
-  );
+  const rowProducts = result.items.filter((_, index) => projections[index]?.kind === 'row');
+  const variantsStarted = timings ? performance.now() : 0;
+  const variants = await attachVariants(collection, rowProducts);
+  if (timings && collection === 'products' && rowProducts.length > 0)
+    timings.variantsMs = performance.now() - variantsStarted;
+
+  const availabilityStarted = timings ? performance.now() : 0;
   const availability =
     collection === 'products'
       ? await pageAvailability(
@@ -274,17 +311,26 @@ export async function listCatalog(
           result.items.map((doc) => doc._id),
         )
       : null;
+  if (timings && availability) timings.availabilityMs = performance.now() - availabilityStarted;
+
+  let items = result.items.map((doc, index) => {
+    const base = projections[index]?.doc ?? publicDoc(collection, doc, config, viewer);
+    const projected = availability
+      ? { ...base, publicPageReady: availability.get(doc._id) === true }
+      : base;
+    const own = variants.get(doc._id);
+    // Only products that actually have variants gain the key, so existing
+    // legacy and Alibaba-linked payloads stay byte-identical.
+    return own === undefined || own.length === 0 ? projected : { ...projected, variants: own };
+  });
+  if (collection === 'products' && config.imagePresentation) {
+    const imagesStarted = timings ? performance.now() : 0;
+    items = await presentCatalogImages(items, readCatalogImagePresentationRows);
+    if (timings) timings.imagesMs = performance.now() - imagesStarted;
+  }
+  if (timings) timings.totalMs = performance.now() - started;
   return ok({
-    items: result.items.map((doc, index) => {
-      const base = projections[index]?.doc ?? publicDoc(collection, doc, config, viewer);
-      const projected = availability
-        ? { ...base, publicPageReady: availability.get(doc._id) === true }
-        : base;
-      const own = variants.get(doc._id);
-      // Only products that actually have variants gain the key, so existing
-      // legacy and Alibaba-linked payloads stay byte-identical.
-      return own === undefined || own.length === 0 ? projected : { ...projected, variants: own };
-    }),
+    items,
     total: result.total,
     page: result.page,
     pageSize: result.pageSize,
@@ -307,7 +353,14 @@ export async function getCatalogItem(
   }
   const item = await withVariants(collection, doc, publicItem(collection, doc, config, viewer));
   const availability = collection === 'products' ? await pageAvailability(config, [doc._id]) : null;
-  return ok(availability ? { ...item, publicPageReady: availability.get(doc._id) === true } : item);
+  const projected = availability
+    ? { ...item, publicPageReady: availability.get(doc._id) === true }
+    : item;
+  return ok(
+    collection === 'products' && config.imagePresentation
+      ? (await presentCatalogImages([projected]))[0]
+      : projected,
+  );
 }
 
 export async function getCatalogItemBySlug(
@@ -326,7 +379,10 @@ export async function getCatalogItemBySlug(
   }
   const item = await withVariants('products', doc, publicItem('products', doc, config, viewer));
   const availability = await pageAvailability(config, [doc._id]);
-  return ok(availability ? { ...item, publicPageReady: availability.get(doc._id) === true } : item);
+  const projected = availability
+    ? { ...item, publicPageReady: availability.get(doc._id) === true }
+    : item;
+  return ok(config.imagePresentation ? (await presentCatalogImages([projected]))[0] : projected);
 }
 
 /** Attach variants to one already-projected document, when it has any. */
@@ -419,14 +475,28 @@ function binaryImage(doc: CollectionDoc, body: string): BinaryResult | ApiResult
   };
 }
 
-export async function getCatalogImage(imageId: string): Promise<ApiResult<unknown> | BinaryResult> {
+export async function getCatalogImage(
+  imageId: string,
+  width?: 160 | 640 | 1280,
+  options?: { measure?: boolean },
+): Promise<ApiResult<unknown> | BinaryResult> {
+  const started = options?.measure ? performance.now() : undefined;
+  const timings: CatalogImageTimings = {};
+  const finish = (result: BinaryResult | ApiResult<unknown>): BinaryResult | ApiResult<unknown> =>
+    started === undefined || !result.ok || !('isBase64Encoded' in result)
+      ? result
+      : { ...result, timings: { ...timings, totalMs: performance.now() - started } };
+  if (width !== undefined && ![160, 640, 1280].includes(width))
+    return err('VALIDATION_ERROR', 'Unsupported image width');
   let doc = await get('images', imageId);
+  if (started !== undefined) timings.recordMs = performance.now() - started;
   if (!doc || doc._id !== imageId) return err('NOT_FOUND', 'Image not found');
 
   // The placeholder is public by explicit id — never gated on refcount/status.
   if (imageId === PLACEHOLDER_IMAGE_ID) {
+    if (width !== undefined) return err('INTERNAL_ERROR', 'Requested image size is not prepared');
     return typeof doc.data === 'string'
-      ? binaryImage(doc, doc.data)
+      ? finish(binaryImage(doc, doc.data))
       : err('NOT_FOUND', 'Image not found');
   }
 
@@ -436,7 +506,10 @@ export async function getCatalogImage(imageId: string): Promise<ApiResult<unknow
       const emptyCount = emptyCatalogImageReferenceCount(doc);
       if (emptyCount !== null) refCount = emptyCount;
       else {
+        const referenceStarted = started === undefined ? undefined : performance.now();
         const snapshot = await readCatalogImageReference({ action: 'read', imageId });
+        if (referenceStarted !== undefined)
+          timings.referenceMs = performance.now() - referenceStarted;
         if (
           snapshot.state !== 'counted' ||
           snapshot.image._id !== imageId ||
@@ -470,11 +543,15 @@ export async function getCatalogImage(imageId: string): Promise<ApiResult<unknow
     // The O(catalog) scan is a compatibility fallback ONLY for rows that predate
     // publishedRefCount (field absent). Once the field is PRESENT it is canonical
     // — a present-but-invalid counter is corruption and fails closed, never scans.
+    const referenceStarted = started === undefined ? undefined : performance.now();
     const visible = hasRefCountField
       ? visibleByRefCount
       : await legacyImageIsPublicFallback(imageId);
+    if (!hasRefCountField && referenceStarted !== undefined)
+      timings.referenceMs = performance.now() - referenceStarted;
     if (!visible || typeof doc.data !== 'string') return err('NOT_FOUND', 'Image not found');
-    return binaryImage(doc, doc.data);
+    if (width !== undefined) return err('INTERNAL_ERROR', 'Requested image size is not prepared');
+    return finish(binaryImage(doc, doc.data));
   }
 
   // Storage-backed: only the recognised providers may proxy (matches the shared
@@ -489,23 +566,81 @@ export async function getCatalogImage(imageId: string): Promise<ApiResult<unknow
   ) {
     return err('NOT_FOUND', 'Image not found');
   }
-  const web = readCatalogWebImage(doc);
+  const web =
+    width === undefined ? readCatalogWebImage(doc) : readCatalogWebImageAtWidth(doc, width);
+  if (width !== undefined && !web)
+    return err('INTERNAL_ERROR', 'Requested image size is not prepared');
   if (!web && typeof doc.byteSize === 'number' && doc.byteSize > 4_400_000)
     return err('INTERNAL_ERROR', 'Image delivery preparation is required');
+  const originalProof =
+    !web &&
+    typeof doc.byteSize === 'number' &&
+    Number.isSafeInteger(doc.byteSize) &&
+    doc.byteSize > 0 &&
+    typeof doc.checksumSha256 === 'string' &&
+    /^[a-f0-9]{64}$/.test(doc.checksumSha256)
+      ? { storageFileId, byteSize: doc.byteSize, checksumSha256: doc.checksumSha256 }
+      : undefined;
+  const cacheSource = web ?? originalProof;
+  // Reuse bytes after the current publication and file identity checks.
+  const cacheKey =
+    provider === 'cloudbase-storage' &&
+    cacheSource &&
+    cacheSource.byteSize <= IMAGE_CACHE_MAX_FILE_BYTES
+      ? JSON.stringify([
+          cacheSource.storageFileId,
+          cacheSource.checksumSha256,
+          cacheSource.byteSize,
+        ])
+      : undefined;
+  const cached = cacheKey === undefined ? undefined : imageBytes.get(cacheKey);
+  const deliveryDoc = web ? { ...doc, mimeType: web.mimeType } : doc;
+  if (cached && cached.expiresAt > performance.now()) {
+    if (started !== undefined) timings.storageMs = 0;
+    return finish(binaryImage(deliveryDoc, cached.body));
+  }
   try {
+    const storageStarted = started === undefined ? undefined : performance.now();
     const object = await mediaStorage().getObjectAsBase64(
       web?.storageFileId ?? storageFileId,
-      web ? { maxBytes: web.byteSize, timeoutMs: 15000 } : undefined,
+      web
+        ? {
+            maxBytes: web.byteSize,
+            timeoutMs: 15000,
+            ...(started !== undefined ? { measure: true } : {}),
+          }
+        : undefined,
     );
-    if (web) {
-      const bytes = Buffer.from(object.body, 'base64');
-      if (
-        bytes.byteLength !== web.byteSize ||
-        createHash('sha256').update(bytes).digest('hex') !== web.checksumSha256
-      )
-        throw Error('Web image bytes do not match the prepared version');
+    if (storageStarted !== undefined) {
+      timings.storageMs = performance.now() - storageStarted;
+      if (object.timings) {
+        timings.lookupMs = object.timings.lookupMs;
+        timings.downloadMs = object.timings.downloadMs;
+      }
     }
-    return binaryImage(web ? { ...doc, mimeType: web.mimeType } : doc, object.body);
+    const validationStarted = started === undefined ? undefined : performance.now();
+    const proof = web ?? (cacheKey === undefined ? undefined : cacheSource);
+    if (proof) {
+      const cacheableLength = object.body.length === 4 * Math.ceil(proof.byteSize / 3);
+      const bytes = web || cacheableLength ? Buffer.from(object.body, 'base64') : undefined;
+      const verified =
+        bytes?.byteLength === proof.byteSize &&
+        createHash('sha256').update(bytes).digest('hex') === proof.checksumSha256;
+      if (web && !verified) throw Error('Web image bytes do not match the prepared version');
+      if (verified && cacheKey !== undefined && cacheableLength) {
+        if (!imageBytes.has(cacheKey) && imageBytes.size === IMAGE_CACHE_LIMIT) {
+          const oldest = imageBytes.keys().next().value;
+          if (oldest !== undefined) imageBytes.delete(oldest);
+        }
+        imageBytes.set(cacheKey, {
+          body: object.body,
+          expiresAt: performance.now() + IMAGE_CACHE_TTL_MS,
+        });
+      }
+      if (validationStarted !== undefined)
+        timings.validationMs = performance.now() - validationStarted;
+    }
+    return finish(binaryImage(deliveryDoc, object.body));
   } catch (e) {
     if (web) return err('INTERNAL_ERROR', 'Prepared image is temporarily unavailable');
     // Active metadata but unfetchable bytes (missing object / transient store

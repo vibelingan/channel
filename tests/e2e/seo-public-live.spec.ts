@@ -386,6 +386,8 @@ test('real SSG HTML, latest browser API, gallery, category refresh, quote openin
     path: 'output/site-delivery/public-browser/blog-index-desktop.png',
     fullPage: true,
   });
+  // The topic directory links to the same URL. Acceptance needs one visible article card.
+  const cardHeadings = page.locator('main article h2');
   const articleLink = page.locator('main h2 a[href^="/blog/"]').first();
   const sampledArticle = (await articleLink.count())
     ? { path: await articleLink.getAttribute('href'), title: await articleLink.innerText() }
@@ -397,7 +399,7 @@ test('real SSG HTML, latest browser API, gallery, category refresh, quote openin
   const serverBlog = process.env.E2E_BLOG_DELIVERY_MODE === 'server';
   const articleSitemapPath = serverBlog ? '/blog/sitemap.xml' : '/sitemap-0.xml';
   if (articlePath && process.env.E2E_EXPECT_ARTICLE_STATUS !== '404')
-    await expect(page.locator(`main a[href="${articlePath}"]`)).toBeVisible();
+    await expect(cardHeadings.locator(`a[href="${articlePath}"]`)).toBeVisible();
   if (articlePath) {
     expect(articlePath).toMatch(/^\/blog\/[a-z0-9-]+\/$/);
     const article = await page.request.get(articlePath);

@@ -93,6 +93,7 @@ test(
     const content = {
       title: 'HTTP draft',
       slug: '',
+      intent: 'costs-quotes',
       body: { schemaVersion: 1, document: { type: 'doc', content: [] } },
     };
     const request = {

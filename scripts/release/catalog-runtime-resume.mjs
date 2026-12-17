@@ -2,6 +2,7 @@ import { assertCatalogRuntimeProof } from './catalog-runtime-recovery.mjs';
 import { mergeFunctionEnvironment } from './function-config.mjs';
 import { functionConfiguration } from './function-provider.mjs';
 import { assertOrigin, identity, isHash } from './input.mjs';
+import { isAcceptedSiteRunId } from './local-site-source.mjs';
 import { assertCleanAcceptedSite } from './site-policy.mjs';
 
 const writers = ['admin', 'alibaba-catalog-sync'];
@@ -448,7 +449,7 @@ function assertSitePointer(value) {
     !value ||
     Object.keys(value).sort().join(',') !== 'activationId,compositionHash,sourceRunId' ||
     !/^[A-Za-z0-9:_-]{1,200}$/.test(value.activationId ?? '') ||
-    !/^site-[1-9][0-9]*-[1-9][0-9]*$/.test(value.sourceRunId ?? '') ||
+    !isAcceptedSiteRunId(value.sourceRunId) ||
     !isHash(value.compositionHash)
   )
     throw Error('Exact accepted website identity required');

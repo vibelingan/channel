@@ -96,6 +96,11 @@ jobs:
         with: {node-version: 22.13.0, cache: pnpm}
       - run: pnpm install --frozen-lockfile --ignore-scripts
         if: ${{ steps.catalog.outputs.required == 'true' }}
+      - name: Check Blog compatibility before the first renderer archive write
+        if: ${{ steps.catalog.outputs.required == 'true' && vars.BLOG_SERVER_ENABLED == '1' }}
+        env:
+          SITE_URL: ${{ vars.SITE_URL }}
+        run: ./apps/site/node_modules/.bin/tsx scripts/blog/article-version.mjs
       - name: Preserve this approved site program before normal delivery
         if: ${{ steps.catalog.outputs.required == 'true' }}
         env:
@@ -247,6 +252,12 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
+      # The Blog page service is deployed separately and parses published articles strictly.
+      # Stop before any cloud write when it cannot read the content this commit's admin saves.
+      - name: Check the live Blog pages can read this commit's articles
+        if: ${{ vars.BLOG_SERVER_ENABLED == '1' }}
+        run: ./apps/site/node_modules/.bin/tsx scripts/blog/article-version.mjs
+
       # One stamp for every bundle, known to the deploy step, so it can prove a build unchanged.
       - name: Validate opted-in Sales wiring before cloud writes
         env:
@@ -334,6 +345,7 @@ jobs:
           path: |
             apps/site/dist/
             output/seo-release/product-snapshot.json
+            output/seo-release/product-snapshot.json.images.json
             output/seo-release/product-source.json
             output/seo-release/blog/
             output/seo-release/build-record.json

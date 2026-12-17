@@ -9,6 +9,7 @@ import { parseDocument } from 'yaml';
 import { includeInSitemap, isSitemapPathIncluded } from '../../astro.config.ts';
 import type { CatalogFamilyContent } from '../i18n/catalog.ts';
 import { categoryPageIdentity } from './seo/category-page-metadata.ts';
+import { publicWatchVideos, watchPageDescriptor, watchVideoPath } from './seo/video-record.ts';
 
 const read = (relativePath: string) =>
   readFileSync(fileURLToPath(new URL(relativePath, import.meta.url)), 'utf8');
@@ -91,24 +92,25 @@ const extractPageMetadata = (relativePath: string, brandName: string) => {
   return { title, description };
 };
 
-const assertBaseLayoutBindings = async (
+const assertLayoutBindings = async (
   relativePath: string,
   expected: { title: string; description: string },
+  layout = 'BaseLayout',
 ) => {
   const { ast, diagnostics } = await parse(read(relativePath));
   assert.deepEqual(diagnostics, []);
   const layouts: ComponentNode[] = [];
   const visit = (node: AstroNode) => {
-    if (node.type === 'component' && node.name === 'BaseLayout') layouts.push(node);
+    if (node.type === 'component' && node.name === layout) layouts.push(node);
     if ('children' in node) {
       for (const child of node.children) visit(child);
     }
   };
   visit(ast);
-  assert.equal(layouts.length, 1, `${relativePath} renders one BaseLayout`);
+  assert.equal(layouts.length, 1, `${relativePath} renders one ${layout}`);
   assert.ok(
     layouts[0].attributes.every((attribute) => attribute.kind !== 'spread'),
-    `${relativePath} BaseLayout does not allow attribute spreads`,
+    `${relativePath} ${layout} does not allow attribute spreads`,
   );
   const attributes = new Map(
     layouts[0].attributes.map((attribute) => [
@@ -220,6 +222,7 @@ test('public pages keep dedicated SEO metadata within review limits', async () =
       'products/[publicKey].astro',
       'blog/[...slug].astro',
       '[family]/page/[page].astro',
+      'videos/[slug].astro',
     ].sort(),
     routablePublicPages,
     'every discovered public route has audited metadata',
@@ -234,46 +237,50 @@ test('public pages keep dedicated SEO metadata within review limits', async () =
   assert.equal(new Set(metadata.map(({ description }) => description)).size, metadata.length);
 
   await Promise.all([
-    assertBaseLayoutBindings('../pages/index.astro', {
+    assertLayoutBindings('../pages/index.astro', {
       title: 'seoTitle',
       description: 'seoDescription',
     }),
-    assertBaseLayoutBindings('../pages/headphones.astro', {
+    assertLayoutBindings(
+      '../pages/headphones.astro',
+      { title: 'seoTitle', description: 'seoDescription' },
+      'DocumentLayout',
+    ),
+    assertLayoutBindings('../pages/electronics-toys.astro', {
       title: 'seoTitle',
       description: 'seoDescription',
     }),
-    assertBaseLayoutBindings('../pages/electronics-toys.astro', {
+    assertLayoutBindings(
+      '../pages/ai-gadgets.astro',
+      { title: 'seoTitle', description: 'seoDescription' },
+      'DocumentLayout',
+    ),
+    assertLayoutBindings('../pages/toys.astro', {
       title: 'seoTitle',
       description: 'seoDescription',
     }),
-    assertBaseLayoutBindings('../pages/ai-gadgets.astro', {
+    assertLayoutBindings('../pages/misc.astro', {
       title: 'seoTitle',
       description: 'seoDescription',
     }),
-    assertBaseLayoutBindings('../pages/toys.astro', {
+    assertLayoutBindings('../pages/products/item.astro', {
       title: 'seoTitle',
       description: 'seoDescription',
     }),
-    assertBaseLayoutBindings('../pages/misc.astro', {
+    assertLayoutBindings('../pages/privacy.astro', {
       title: 'seoTitle',
       description: 'seoDescription',
     }),
-    assertBaseLayoutBindings('../pages/products/item.astro', {
-      title: 'seoTitle',
-      description: 'seoDescription',
-    }),
-    assertBaseLayoutBindings('../pages/privacy.astro', {
-      title: 'seoTitle',
-      description: 'seoDescription',
-    }),
-    assertBaseLayoutBindings('../pages/oem.astro', {
-      title: '`${meta.title} — ${brand.name}`',
-      description: 'meta.description',
-    }),
-    assertBaseLayoutBindings('../pages/portfolio.astro', {
-      title: '`${meta.title} — ${brand.name}`',
-      description: 'meta.description',
-    }),
+    assertLayoutBindings(
+      '../pages/oem.astro',
+      { title: '`${meta.title} — ${brand.name}`', description: 'meta.description' },
+      'DocumentLayout',
+    ),
+    assertLayoutBindings(
+      '../pages/portfolio.astro',
+      { title: '`${meta.title} — ${brand.name}`', description: 'meta.description' },
+      'DocumentLayout',
+    ),
   ]);
 });
 
@@ -282,7 +289,7 @@ test('category pagination binds its audited descriptor and keeps unique concise 
   assert.deepEqual(diagnostics, []);
   const layouts: ComponentNode[] = [];
   const visit = (node: AstroNode) => {
-    if (node.type === 'component' && node.name === 'BaseLayout') layouts.push(node);
+    if (node.type === 'component' && node.name === 'DocumentLayout') layouts.push(node);
     if ('children' in node) for (const child of node.children) visit(child);
   };
   visit(ast);
@@ -325,19 +332,60 @@ test('category pagination binds its audited descriptor and keeps unique concise 
   }
 });
 
-test('standard product route binds the validated public page descriptor to BaseLayout', async () => {
-  const { ast, diagnostics } = await parse(read('../pages/products/[publicKey].astro'));
+test('watch pages bind their audited descriptor and keep unique concise metadata', async () => {
+  const source = read('../pages/videos/[slug].astro');
+  const { ast, diagnostics } = await parse(source);
   assert.deepEqual(diagnostics, []);
   const layouts: ComponentNode[] = [];
   const visit = (node: AstroNode) => {
-    if (node.type === 'component' && node.name === 'BaseLayout') layouts.push(node);
+    if (node.type === 'component' && node.name === 'DocumentLayout') layouts.push(node);
+    if ('children' in node) for (const child of node.children) visit(child);
+  };
+  visit(ast);
+  assert.equal(layouts.length, 1);
+  const binding = layouts[0]?.attributes.find(({ name }) => name === 'page');
+  assert.ok(binding);
+  assert.equal(binding.kind, 'expression');
+  assert.equal(binding.value, 'page');
+  assert.ok(layouts[0]?.attributes.every(({ kind }) => kind !== 'spread'));
+  assert.match(
+    source,
+    /const page = watchPageDescriptor\(video, origin, brand\.name, blogServer\);/,
+  );
+  const site = parseFrontmatter('../i18n/content/en-US.md');
+  assert.ok(site.brand);
+  const titles = new Set<string>();
+  for (const video of publicWatchVideos()) {
+    const page = watchPageDescriptor(video, 'https://example.test', site.brand.name);
+    assert.equal(page.canonicalPath, watchVideoPath(video));
+    assert.ok(
+      page.title.length <= 60,
+      `${page.canonicalPath} title is ${page.title.length} characters`,
+    );
+    assert.ok(page.description.length <= 160);
+    assert.equal(titles.has(page.title), false);
+    titles.add(page.title);
+  }
+});
+
+test('standard product route binds the validated public page descriptor to the document layout', async () => {
+  const source = read('../pages/products/[publicKey].astro');
+  assert.match(source, /import DocumentLayout from '..\/..\/layouts\/DocumentLayout\.astro';/);
+  const { ast, diagnostics } = await parse(source);
+  assert.deepEqual(diagnostics, []);
+  const layouts: ComponentNode[] = [];
+  const visit = (node: AstroNode) => {
+    if (node.type === 'component' && node.name === 'DocumentLayout') layouts.push(node);
     if ('children' in node) for (const child of node.children) visit(child);
   };
   visit(ast);
   assert.equal(layouts.length, 1);
   assert.deepEqual(
     layouts[0]?.attributes.map(({ name, kind, value }) => ({ name, kind, value })),
-    [{ name: 'page', kind: 'expression', value: 'page' }],
+    [
+      { name: 'page', kind: 'expression', value: 'page' },
+      { name: 'socialImage', kind: 'expression', value: 'socialImage' },
+    ],
   );
 });
 

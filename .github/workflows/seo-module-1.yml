@@ -14,6 +14,11 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # An explicit test build creates a verified page package even after a [skip ci] merge.
+  # Deploy Test also calls this workflow. Only a standalone dispatch can produce a release input.
+  blog-package:
+    if: ${{ github.ref == 'refs/heads/test' && github.event_name == 'workflow_dispatch' && endsWith(github.workflow_ref, '/.github/workflows/seo-module-1.yml@refs/heads/test') }}
+    uses: ./.github/workflows/seo-blog-server.yml
   ci:
     name: Source, domain tests and runtime artifacts
     uses: ./.github/workflows/ci.yml
@@ -22,7 +27,7 @@ jobs:
     uses: ./.github/workflows/browser-regression.yml
   blog:
     name: Blog editor and public pages
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
@@ -40,10 +45,7 @@ jobs:
           cache-dependency-path: pnpm-lock.yaml
       - run: pnpm install --frozen-lockfile
       - name: Use the Ubuntu archive for browser dependencies
-        run: |
-          if [ -f /etc/apt/apt-mirrors.txt ]; then
-            sudo sed -i 's/azure\.archive\.ubuntu\.com/archive.ubuntu.com/g' /etc/apt/apt-mirrors.txt
-          fi
+        run: sudo python3 scripts/ci-ubuntu-archive.py
       - run: pnpm exec playwright install --with-deps chromium
       - name: Exercise actual editor and local persistent backend
         run: node scripts/run-catalog-admin-local-e2e.mjs --articles-only

@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { parse } from 'yaml';
@@ -8,7 +9,7 @@ const read = (name) =>
 
 function assertOffline(workflow) {
   assert.deepEqual(workflow.permissions, { contents: 'read' });
-  assert.deepEqual(Object.keys(workflow.jobs), ['ci', 'catalog', 'blog', 'ready']);
+  assert.deepEqual(Object.keys(workflow.jobs), ['blog-package', 'ci', 'catalog', 'blog', 'ready']);
   assert.deepEqual(workflow.jobs.ready.needs, ['ci', 'catalog', 'blog']);
   assert.equal(workflow.jobs.ready.if, 'always()');
   assert.equal(workflow.jobs.ready.environment, undefined);
@@ -20,12 +21,20 @@ function assertOffline(workflow) {
   assert.notEqual(workflow.concurrency.group, 'cloudbase-deploy-test');
   assert.equal(workflow.env, undefined);
   for (const [job, source] of [
+    ['blog-package', 'seo-blog-server'],
     ['ci', 'ci'],
     ['catalog', 'browser-regression'],
   ]) {
     assert.equal(workflow.jobs[job].uses, `./.github/workflows/${source}.yml`);
     assert.ok(Object.hasOwn(read(source).on, 'workflow_call'));
-    assert.deepEqual(Object.keys(workflow.jobs[job]).sort(), ['name', 'uses']);
+    if (job === 'blog-package') {
+      assert.deepEqual(Object.keys(workflow.jobs[job]).sort(), ['if', 'uses']);
+      assert.equal(
+        workflow.jobs[job].if,
+        "${{ github.ref == 'refs/heads/test' && github.event_name == 'workflow_dispatch' && endsWith(github.workflow_ref, '/.github/workflows/seo-module-1.yml@refs/heads/test') }}",
+      );
+      assert.deepEqual(read(source).permissions, { contents: 'read' });
+    } else assert.deepEqual(Object.keys(workflow.jobs[job]).sort(), ['name', 'uses']);
     for (const child of Object.values(read(source).jobs)) {
       assert.equal(child.environment, undefined);
       assert.equal(child.secrets, undefined);
@@ -58,7 +67,7 @@ function assertOffline(workflow) {
   const commands = blog.steps.filter((step) => step.run).map((step) => step.run);
   assert.deepEqual(commands, [
     'pnpm install --frozen-lockfile',
-    "if [ -f /etc/apt/apt-mirrors.txt ]; then\n  sudo sed -i 's/azure\\.archive\\.ubuntu\\.com/archive.ubuntu.com/g' /etc/apt/apt-mirrors.txt\nfi\n",
+    'sudo python3 scripts/ci-ubuntu-archive.py',
     'pnpm exec playwright install --with-deps chromium',
     'node scripts/run-catalog-admin-local-e2e.mjs --articles-only',
     'node scripts/run-blog-public-local-e2e.mjs',
@@ -70,6 +79,12 @@ test('module CI has only read permissions, offline tests and GitHub test artifac
 
 test('the CI guard detects credentials, deployments and a widened trigger', () => {
   for (const mutate of [
+    (w) => {
+      w.jobs['blog-package'].secrets = 'inherit';
+    },
+    (w) => {
+      w.jobs['blog-package'].if = 'always()';
+    },
     (w) => {
       w.jobs.ci.uses += '@main';
     },
@@ -103,4 +118,34 @@ test('feature branch push is outside every existing automatic deployment trigger
   assert.deepEqual(release.on.push.branches, ['test']);
   const ai = read('deploy-ai-cloudrun');
   assert.deepEqual(ai.on.push, { tags: ['ai-cloudrun-deploy-*'] });
+});
+
+test('the standalone SEO browser checks use the main archive and keep the shared Azure default', () => {
+  for (const job of [read('ci').jobs.unit, read('browser-regression').jobs.browser]) {
+    const setup = job.steps.find(
+      (step) => step.name === 'Use the Ubuntu archive for browser dependencies',
+    );
+    assert.ok(setup);
+    for (const [ref, expectAzure] of [
+      ['refs/heads/feat/seo-foundation', false],
+      ['refs/heads/main', true],
+      ['refs/heads/test', true],
+      ['refs/pull/123/merge', true],
+    ]) {
+      const executed = execFileSync(
+        'bash',
+        ['-ec', `sudo() { printf '%s\\n' "$*"; }\n${setup.run}`],
+        {
+          env: { ...process.env, GITHUB_REF: ref },
+          encoding: 'utf8',
+        },
+      )
+        .trim()
+        .split('\n');
+      assert.deepEqual(executed, [
+        `python3 scripts/ci-ubuntu-archive.py${expectAzure ? ' --azure-runner' : ''}`,
+        'apt-get -o APT::Update::Error-Mode=any -o Acquire::Retries=2 update',
+      ]);
+    }
+  }
 });

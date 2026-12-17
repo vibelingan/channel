@@ -10,6 +10,7 @@ import { articleSdkFixture } from './article-sdk-fixture.test-helper.ts';
 const content = parseArticleContent({
   title: 'SDK publication',
   slug: 'sdk-publication',
+  intent: 'quality',
   authorName: 'Sean',
   body: {
     schemaVersion: 1,

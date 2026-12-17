@@ -3,7 +3,7 @@ import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import { assertIndexingResponse, projectRobotsAllows } from './index-readiness.ts';
 import { inspectSitemap } from './output-gate.ts';
-import { createPageDescriptor, serializePageDescriptor } from './page.ts';
+import { createPageDescriptor, indexPolicy, serializePageDescriptor } from './page.ts';
 const origin = 'https://example.test';
 const page = createPageDescriptor({
   path: '/',
@@ -23,11 +23,30 @@ const check = (extra = {}) =>
     robots,
     ...extra,
   });
-test('the repository permits public product images while private API routes stay disallowed', async () => {
+test('public product and article images are crawlable while API data stays disallowed', async () => {
   const actual = await readFile(new URL('../../../public/robots.txt', import.meta.url), 'utf8');
   assert.equal(projectRobotsAllows(actual, '/api/images/public-image'), true);
-  for (const path of ['/api/admin', '/api/products', '/admin/', '/login/'])
+  assert.equal(projectRobotsAllows(actual, '/api/articles/media/image/hash.webp'), true);
+  for (const path of [
+    '/api/admin',
+    '/api/products',
+    '/api/articles',
+    '/api/articles/slug/example',
+    '/api/articles/media-other/image',
+    '/admin/',
+    '/login/',
+  ])
     assert.equal(projectRobotsAllows(actual, path), false, path);
+});
+
+test('only the three indexed account entry URLs can be crawled to read noindex', async () => {
+  const actual = await readFile(new URL('../../../public/robots.txt', import.meta.url), 'utf8');
+  for (const path of ['/admin', '/login', '/register']) {
+    assert.equal(projectRobotsAllows(actual, path), true, path);
+    assert.equal(indexPolicy(path), 'noindex,nofollow', path);
+    assert.equal(projectRobotsAllows(actual, `${path}/`), false, path);
+    assert.equal(projectRobotsAllows(actual, `${path}/details`), false, path);
+  }
 });
 test('actual initial HTML, self canonical and public crawl policy pass together', async () => {
   assert.equal((await check()).canonicalUrl, `${origin}/`);
@@ -68,6 +87,7 @@ test('sitemap inspection preserves canonical URL identity and rejects ambiguous 
   assert.deepEqual(await inspectSitemap(xml(`${origin}/`), origin), {
     kind: 'urls',
     urls: [`${origin}/`],
+    lastModified: new Map(),
   });
   for (const value of [
     'https://other.test/',

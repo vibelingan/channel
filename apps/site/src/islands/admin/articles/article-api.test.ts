@@ -65,3 +65,44 @@ test('release responses validate article and requested revision instead of trust
     readArticleReleaseResponse({ task: { ...task, candidate: { private: true } } }, 'article-a'),
   );
 });
+
+test('the list filter sends one of the seven or "No category yet" and rejects rows outside it', async () => {
+  const { listArticleDrafts } = await import('./article-api.ts');
+  const originalFetch = globalThis.fetch;
+  const sent: Record<string, unknown>[] = [];
+  const row = {
+    id: 'a',
+    revision: 1,
+    title: 'A',
+    excerpt: '',
+    authorName: '',
+    createdAt: '2026-10-23T00:00:00.000Z',
+    updatedAt: '2026-10-23T00:00:00.000Z',
+    published: null,
+  };
+  let items: object[] = [];
+  globalThis.fetch = async (_url, init) => {
+    sent.push(JSON.parse(String(init?.body)).data);
+    return Response.json({ ok: true, data: { items, nextCursor: null } });
+  };
+  try {
+    const signal = new AbortController().signal;
+    items = [row];
+    assert.equal((await listArticleDrafts('', null, signal, 'none')).items.length, 1);
+    items = [{ ...row, intent: 'quality' }];
+    assert.equal((await listArticleDrafts('', null, signal, 'quality')).items.length, 1);
+    await assert.rejects(listArticleDrafts('', null, signal, 'none'), /could not be read/);
+    await assert.rejects(listArticleDrafts('', null, signal, 'wholesale'), /could not be read/);
+    items = [{ ...row, intent: 'unclassified' }];
+    await assert.rejects(listArticleDrafts('', null, signal), /could not be read/);
+    assert.deepEqual(
+      sent.slice(0, 2).map(({ intent, uncategorized }) => ({ intent, uncategorized })),
+      [
+        { intent: undefined, uncategorized: true },
+        { intent: 'quality', uncategorized: undefined },
+      ],
+    );
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});

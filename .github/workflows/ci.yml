@@ -40,6 +40,7 @@ jobs:
 
     env:
       CI: 'true'
+      AI_STORE_BACKEND: postgres
       DATABASE_URL: postgres://ai:ai@localhost:5432/ai_assistant
 
     steps:
@@ -151,9 +152,12 @@ jobs:
       - name: Use the Ubuntu archive for browser dependencies
         if: ${{ matrix.suite == 'site' }}
         run: |
-          if [ -f /etc/apt/apt-mirrors.txt ]; then
-            sudo sed -i 's/azure\.archive\.ubuntu\.com/archive.ubuntu.com/g' /etc/apt/apt-mirrors.txt
+          if [ "$GITHUB_REF" = refs/heads/feat/seo-foundation ]; then
+            sudo python3 scripts/ci-ubuntu-archive.py
+          else
+            sudo python3 scripts/ci-ubuntu-archive.py --azure-runner
           fi
+          sudo apt-get -o APT::Update::Error-Mode=any -o Acquire::Retries=2 update
       - name: Restore Playwright browsers
         if: ${{ matrix.suite == 'site' }}
         uses: actions/cache@v4
@@ -202,7 +206,7 @@ jobs:
   # deploys waits for the whole workflow, so both must pass before anything is released.
   checks:
     name: Build and smoke
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
 
     env:
@@ -272,7 +276,7 @@ jobs:
         run: node --test scripts/release-regional-build.test.mjs
 
       - name: Verify isolated catalog probe on deployed runtime
-        run: node --test scripts/catalog-probe-build.test.mjs
+        run: node --test scripts/catalog-probe-build.test.mjs scripts/source-media-probe-build.test.mjs
 
       - name: Verify restricted draft importer on deployed runtime and retain its independent package
         run: node scripts/blog/article-import-package.mjs
@@ -309,10 +313,7 @@ jobs:
         run: pnpm test:e2e --list
 
       - name: Use the Ubuntu archive for browser dependencies
-        run: |
-          if [ -f /etc/apt/apt-mirrors.txt ]; then
-            sudo sed -i 's/azure\.archive\.ubuntu\.com/archive.ubuntu.com/g' /etc/apt/apt-mirrors.txt
-          fi
+        run: sudo python3 scripts/ci-ubuntu-archive.py
       - name: Install Chromium for the product HTML check
         run: pnpm exec playwright install --with-deps chromium
 

@@ -2,6 +2,7 @@ import { createBlogGithubSource } from '../blog/github-source.mjs';
 import { fetchFully } from '../smoke-http.mjs';
 import { createGithubReadClient } from './github-read.mjs';
 import { normalizePolicy } from './ledger.mjs';
+import { isAcceptedArtifactId, isLocalArtifactId } from './local-site-source.mjs';
 import { requireSiteChecks } from './site-checks.mjs';
 import { siteArtifact } from './site-payload.mjs';
 import { SITE_DELIVERY_POLICY as policy } from './site-policy.mjs';
@@ -13,6 +14,15 @@ export function createSiteGithubSource({
   retention = /** @type {null|{download:(id:string,directory:string)=>Promise<any>}} */ (null),
 }) {
   const api = createGithubReadClient({ policy, token, ...(request ? { request } : {}) });
+  const archives = createBlogGithubSource({
+    token,
+    ...(request ? { request } : {}),
+    sourcePolicy: policy,
+    artifactPrefixes: ['site-baseline', 'site-payload'],
+    producerPolicy: (run) => siteProducerPolicy(policy, run),
+    maxArchiveBytes: 512 * 1024 * 1024,
+    extractor: new URL('./extract-site-payload.py', import.meta.url),
+  });
   const source = {
     requireCI: (codeSha, context) => requireSiteChecks({ github: api, policy, codeSha, context }),
     async downloadFailed(run, directory, dirtyRunId) {
@@ -38,25 +48,12 @@ export function createSiteGithubSource({
       return input;
     },
     async download(id, directory, options = {}) {
-      if (!/^[1-9][0-9]*$/.test(String(id))) throw Error('Exact static artifact id required');
-      const saved = await retention?.download(String(id), directory);
+      const value = String(id);
+      if (!isAcceptedArtifactId(value)) throw Error('Exact static artifact id required');
+      const saved = await retention?.download(value, directory);
       if (saved) return saved;
-      const artifact = await api.api(`/actions/artifacts/${id}`);
-      const prefix = /^(site-baseline|site-payload)-[1-9][0-9]*-[1-9][0-9]*$/.exec(
-        artifact.name,
-      )?.[1];
-      if (!prefix) throw Error('Untrusted static artifact name');
-      const match = /^.+-([1-9][0-9]*)-([1-9][0-9]*)$/.exec(artifact.name);
-      const run = await api.api(`/actions/runs/${match[1]}/attempts/${match[2]}`);
-      const producer = siteProducerPolicy(policy, run);
-      return createBlogGithubSource({
-        token,
-        ...(request ? { request } : {}),
-        sourcePolicy: producer,
-        artifactPrefix: prefix,
-        maxArchiveBytes: 512 * 1024 * 1024,
-        extractor: new URL('./extract-site-payload.py', import.meta.url),
-      }).download(id, directory, options);
+      if (isLocalArtifactId(value)) throw Error('Retained local site artifact is absent');
+      return archives.download(id, directory, options);
     },
   };
   return source;

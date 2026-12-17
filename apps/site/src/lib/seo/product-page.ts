@@ -1,11 +1,18 @@
+import { catalogContentView } from '../../catalog/presentation/catalog-content-view.ts';
 import type { Product } from '../../islands/shop/catalog-types.ts';
 import { catalogBreadcrumbSchema, familyBreadcrumbs, hubBreadcrumbs } from '../catalog-seo.ts';
 import { createPageDescriptor } from './page.ts';
 import { productPath } from './product-identity.ts';
 import type { ProductSnapshotEntry } from './product-snapshot.ts';
+import { publicProductRichResult } from './public-offer.ts';
 
 const TITLE_BUDGET = 65;
 const DESCRIPTION_BUDGET = 160;
+const DEFAULT_DESCRIPTION = 'View product specifications, photos and quotation options.';
+const supplierIntroductions = [
+  /^Experienced Headphones Manufacturer\s+Channel Technology Ltd is engaged in the research\b/i,
+  /^Research\s*&\s*Development\s*One[- ]Stop OEM solution\b/i,
+];
 
 export function productBreadcrumbs(product: Product) {
   const family = product.productFamily;
@@ -26,6 +33,34 @@ function bodySummary(entry: ProductSnapshotEntry): string {
   if (!detail) return entry.product.description ?? '';
   // Structured-content presentation uses approved notes instead of descriptionText.
   return ('content' in detail ? detail.content.notes.join(' ') : detail.descriptionText) ?? '';
+}
+
+function productDescription(entry: ProductSnapshotEntry, name: string, identity: string) {
+  const summary = bodySummary(entry).replace(/\s+/g, ' ').trim();
+  const supplierCopy = supplierIntroductions.some((pattern) => pattern.test(summary));
+  const detail = entry.detail;
+  const content = detail && 'content' in detail ? detail.content : undefined;
+  const fact =
+    detail && (!summary || supplierCopy)
+      ? catalogContentView(detail.facts, content)
+          .highlights.map(({ name, value }) => `${name.trim().replace(/:+$/, '')}: ${value.trim()}`)
+          .find((text) => Array.from(text).length <= 60)
+      : undefined;
+  if (!supplierCopy && !fact)
+    return fitIdentity(
+      `${name.trim()}. ${summary || DEFAULT_DESCRIPTION}`,
+      identity,
+      DESCRIPTION_BUDGET,
+    );
+
+  const description = fact ? `${fact.replace(/\.$/, '')}.` : DEFAULT_DESCRIPTION;
+  const available = DESCRIPTION_BUDGET - Array.from(description + identity).length - 2;
+  if (available < 2)
+    return fitIdentity(`${name.trim()}. ${description}`, identity, DESCRIPTION_BUDGET);
+
+  const title = shorten(name, available);
+  const separator = /[.…!?]$/u.test(title) ? ' ' : '. ';
+  return `${title}${separator}${description}${identity}`;
 }
 
 export function duplicateProductTitleIds(entries: readonly ProductSnapshotEntry[], brand: string) {
@@ -57,14 +92,8 @@ export function productPageDescriptor(
   const path = productPath(product._id);
   const identity = duplicateName ? ` (${product._id})` : '';
   const name = detail?.name ?? product.name;
-  const summary = bodySummary(entry).replace(/\s+/g, ' ').trim();
-  const description = fitIdentity(
-    `${name.trim()}. ${summary || 'View product specifications, photos and quotation options.'}`,
-    identity,
-    DESCRIPTION_BUDGET,
-  );
-  // Product rich results need a supported offer or a real review/rating. Keep
-  // ordinary page markup until the approved price and its conditions can match it.
+  const description = productDescription(entry, name, identity);
+  const richResult = publicProductRichResult(entry, origin, description);
   return createPageDescriptor({
     path,
     kind: 'product',
@@ -75,7 +104,10 @@ export function productPageDescriptor(
       revision: entry.revision,
       ...(entry.publicVersion?.changedAt ? { updatedAt: entry.publicVersion.changedAt } : {}),
     },
-    schemaNodes: [catalogBreadcrumbSchema(productBreadcrumbs({ ...product, name }), origin)],
+    schemaNodes: [
+      catalogBreadcrumbSchema(productBreadcrumbs({ ...product, name }), origin),
+      ...(richResult.status === 'eligible' ? [richResult.schema] : []),
+    ],
   });
 }
 
