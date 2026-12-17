@@ -288,6 +288,69 @@ class RelayTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             relay.invoke({"siteId": relay.SITE, "workspaceId": 3, "role": "publisher"}, "submit", {"documentId": 1})
 
+    def test_markdown_preflight_blocks_html_jsonld_and_allows_fenced_examples(self):
+        for bad_body in (
+            '## Structured Data\n\n<script type="application/ld+json">{"@type":"FAQPage"}</script>',
+            '<details><summary>Q</summary></details>',
+            '<!-- comment -->',
+            '# H1 heading',
+            '![photo](https://example.com/a.jpg)',
+            '- [ ] unchecked task',
+            '[insecure](http://example.com)',
+            '[mail](mailto:test@example.com)',
+            '```json title="faq"\n{"@type":"FAQPage"}\n```',
+        ):
+            with self.assertRaises(ValueError, msg=bad_body):
+                relay.save_source(self.kb, {**ARTICLE, "body": bad_body})
+        self.assertEqual(self.kb.adds, 0)
+
+        safe_body = '## Guide\n\nInline `<script>` mention.\n\n```json\n{"@type": "Article"}\n```\n\nRead [docs](/blog/) or [site](https://supplychainsai.com/blog/).'
+        ident = relay.save_source(self.kb, {**ARTICLE, "slug": "safe-fenced", "body": safe_body})
+        self.assertEqual(ident, 1)
+
+    def test_unimported_400_source_can_update_body_in_place_while_imported_stays_locked(self):
+        broken_article = {**ARTICLE, "slug": "headphone-pillar", "body": '## FAQ\n\n<script type="application/ld+json">{}</script>'}
+        fixed_article = {**ARTICLE, "slug": "headphone-pillar", "body": "## FAQ\n\nClean pure Markdown."}
+        tag = "channel-blog-source:" + relay.hashlib.sha256(json.dumps(
+            [relay.SITE, relay.WORKSPACE, broken_article["slug"]], separators=(",", ":")).encode()).hexdigest()
+        broken_content = relay.SOURCE_PREFIX + json.dumps(
+            {"channelBlogSource": 1, "siteId": relay.SITE, "article": broken_article})
+        self.kb.documents[393] = {"id": 393, "title": broken_article["title"], "workspace_id": 2,
+                                  "tags": [tag], "content": broken_content}
+        config = {"siteId": relay.SITE, "workspaceId": 2, "role": "content",
+                  "sshConfig": "/private/ssh", "sshHost": "publisher"}
+        identity = "article-" + "d" * 64
+        ready = {"state": "ready", "articleId": identity,
+                 "editUrl": "https://supplychainsai.com/admin/?section=articles&article=" + identity}
+
+        # Already imported on website -> refuse overwrite!
+        with self.assertRaisesRegex(ValueError, "请编辑原稿"):
+            relay.invoke(config, "save", {"article": fixed_article}, kb=self.kb, execute=lambda *args: {**ready, "replayed": True})
+        self.assertEqual(self.kb.updates, 0)
+
+        # Transient 503 -> fail closed without mutation!
+        transient = relay.invoke(config, "save", {"article": fixed_article}, kb=self.kb,
+                                 execute=lambda *args: {"ok": False, "status": 503, "message": "unavailable"})
+        self.assertFalse(transient["ok"])
+        self.assertEqual(self.kb.updates, 0)
+
+        # Unimported on website (400 INVALID_REQUEST Unsupported Markdown html) -> updates doc 393 in place and submits!
+        calls = []
+        def handoff(command, payload):
+            calls.append((command[-1], payload, relay.parse_document(self.kb.documents[393])["body"]))
+            if len(calls) == 1:
+                return {"ok": False, "state": "operation-unconfirmed", "status": 400,
+                        "code": "INVALID_REQUEST",
+                        "serverMessage": "Unsupported Markdown html at line 3",
+                        "message": "网站拒绝了草稿请求（HTTP 400 INVALID_REQUEST：Unsupported Markdown html at line 3）。"}
+            return ready
+        saved = relay.invoke(config, "save", {"article": fixed_article}, kb=self.kb, execute=handoff)
+        self.assertEqual(saved["state"], "ready")
+        self.assertEqual(saved["documentId"], 393)
+        self.assertEqual(self.kb.updates, 1)
+        self.assertEqual(self.kb.adds, 0)
+        self.assertEqual(relay.parse_document(self.kb.documents[393])["body"], fixed_article["body"])
+
 
 if __name__ == "__main__":
     unittest.main()

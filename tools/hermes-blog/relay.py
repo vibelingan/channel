@@ -95,6 +95,47 @@ class KnowledgeBase:
         return value
 
 
+def validate_markdown_body(body):
+    """Enforce website import-markdown.ts and document.ts limits before saving new or updated sources."""
+    text = body.replace("\r\n", "\n").replace("\r", "\n")
+    fence_char = ""
+    fence_len = 0
+    for lineno, line in enumerate(text.splitlines(), 1):
+        fence_match = re.match(r"^\s{0,3}(`{3,}|~{3,})(.*)$", line)
+        if fence_char:
+            if fence_match and fence_match.group(1)[0] == fence_char and len(fence_match.group(1)) >= fence_len and not fence_match.group(2).strip():
+                fence_char = ""
+                fence_len = 0
+            continue
+        if fence_match:
+            candidate_char = fence_match.group(1)[0]
+            rest = fence_match.group(2).strip()
+            if not (candidate_char == "`" and "`" in rest):
+                if len(rest.split()) > 1:
+                    raise ValueError(f"正文第 {lineno} 行代码块围栏不允许附带额外属性")
+                fence_char = candidate_char
+                fence_len = len(fence_match.group(1))
+                continue
+        if re.match(r"^\s{0,3}#(?!#)(?:\s|$)", line):
+            raise ValueError(f"正文第 {lineno} 行不能使用一级标题（# ），请改用二级标题（## ）")
+        if re.match(r"^\s{0,3}(?:[-*+]|\d+[.)])\s+\[[ xX]\](?:\s|$)", line):
+            raise ValueError(f"正文第 {lineno} 行包含任务复选框语法，网站导入器不支持")
+        if re.match(r"^\s{0,3}\[\^[^\]]+\]:", line):
+            raise ValueError(f"正文第 {lineno} 行包含脚注语法，网站导入器不支持")
+        plain = re.sub(r"`[^`]*`", "", line)
+        if re.search(r"<!--|</?[A-Za-z][A-Za-z0-9-]*(?:\s+[^>]*)?>", plain):
+            raise ValueError(f"正文第 {lineno} 行包含原始 HTML 标签或注释，网站导入器不支持；JSON-LD 结构化数据请勿放入正文")
+        if re.search(r"!\[[^\]]*\]\([^)]+\)", plain):
+            raise ValueError(f"正文第 {lineno} 行包含 Markdown 图片语法，请改用 channel_blog_attach_images 上传配图")
+        if re.search(r"\[\^[^\]]+\]", plain):
+            raise ValueError(f"正文第 {lineno} 行包含脚注引用语法，网站导入器不支持")
+        for link_match in re.finditer(r"(?<!!)\[[^\]]*\]\(\s*<?([^>\s)]+)>?", plain):
+            href = link_match.group(1)
+            allowed = href.startswith("https://") or (href.startswith("/") and not href.startswith("//")) or href.startswith("#")
+            if not allowed:
+                raise ValueError(f"正文第 {lineno} 行链接格式不支持，仅允许 https://、站内路径 /... 或锚点 #...")
+
+
 def validate_article(value):
     if not isinstance(value, dict) or set(value) - FIELDS or value.get("format") != "markdown":
         raise ValueError("只接收网站 Markdown 草稿")
@@ -182,6 +223,7 @@ class UnconfirmedLegacyCheck(Exception):
 
 def save_source(kb, value, confirm_unimported=None):
     article = validate_article(value)
+    validate_markdown_body(article["body"])
     digest = hashlib.sha256(json.dumps([SITE, WORKSPACE, article["slug"]], separators=(",", ":")).encode()).hexdigest()
     tag = "channel-blog-source:" + digest
     expected = {"channelBlogSource": 1, "siteId": SITE, "article": article}
@@ -197,7 +239,8 @@ def save_source(kb, value, confirm_unimported=None):
         document = fetch_document(kb, rows[0]["id"])
         stored = json.loads(document["content"].removeprefix(SOURCE_PREFIX))
         if stored != expected:
-            if {**stored["article"], "intent": None} == {**article, "intent": None}:
+            same_without_intent = {**stored["article"], "intent": None} == {**article, "intent": None}
+            if same_without_intent:
                 if ("intent" not in stored["article"] and "intent" in article
                         and confirm_unimported is not None and confirm_unimported(document["id"])):
                     kb.call("update_document", {"document_id": document["id"], "title": article["title"],
@@ -208,6 +251,15 @@ def save_source(kb, value, confirm_unimported=None):
                         raise ValueError("知识库保存内容未确认，未提交网站")
                     return document["id"]
                 raise ValueError("同一文章已保存过，只是分类不同；改分类请用 channel_blog_set_category，不另建文")
+            if ("intent" in article and confirm_unimported is not None
+                    and confirm_unimported(document["id"])):
+                kb.call("update_document", {"document_id": document["id"], "title": article["title"],
+                                            "content": SOURCE_PREFIX + json.dumps(expected, ensure_ascii=False),
+                                            "workspace": str(WORKSPACE)})
+                updated = fetch_document(kb, document["id"])
+                if json.loads(updated["content"].removeprefix(SOURCE_PREFIX)) != expected:
+                    raise ValueError("知识库保存内容未确认，未提交网站")
+                return document["id"]
             raise ValueError("同一文章已有不同内容，请编辑原稿，不另建文")
         return document["id"]
     if "intent" not in article:
@@ -335,8 +387,7 @@ def invoke(config, operation, payload, kb=None, execute=run_json):
             raise UnconfirmedLegacyCheck(existing_id) from exc
         if valid_draft_receipt(probe):
             return False
-        if (probe.get("ok") is False and probe.get("code") == "INVALID_REQUEST"
-                and "intent" in str(probe.get("serverMessage", ""))):
+        if probe.get("ok") is False and probe.get("code") == "INVALID_REQUEST":
             return True
         raise UnconfirmedLegacyCheck(existing_id)
     if operation == "save":
@@ -345,7 +396,7 @@ def invoke(config, operation, payload, kb=None, execute=run_json):
         except UnconfirmedLegacyCheck as exc:
             return {"ok": False, "documentId": exc.document_id, "workspaceId": WORKSPACE,
                     "status": "stored-awaiting-handoff",
-                    "message": "旧原稿尚未确认是否已导入网站，暂未改写分类；连接恢复后请重试。"}
+                    "message": "原稿尚未确认是否已导入网站，暂未改写；连接恢复后请重试。"}
     else:
         ident = document_id(payload["documentId"])
     document = fetch_document(kb, ident)
