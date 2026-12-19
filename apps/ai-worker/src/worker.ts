@@ -325,6 +325,9 @@ export async function processOne(
         attempt: item.attempts,
         category: failure.category,
         stage: failure.message,
+        ...(caught instanceof EngineError && caught.safeDetail
+          ? { detail: caught.safeDetail }
+          : {}),
       }),
     );
     // ONE transaction. These were two statements: the outbox row committed as
@@ -1314,10 +1317,14 @@ export function engineFromEnvironment(): ConversationEngine {
     const thinkingMode = process.env.AI_MODEL_THINKING_MODE;
     if (thinkingMode !== undefined && thinkingMode !== 'enabled' && thinkingMode !== 'disabled')
       throw new Error('invalid_AI_MODEL_THINKING_MODE');
+    const outputTokenLimit = process.env.AI_MAX_OUTPUT_TOKENS
+      ? Math.min(envNumber('AI_MAX_OUTPUT_TOKENS', 4096), 4096)
+      : undefined;
     return new VibeKbEngine({
       modelBaseUrl: requiredEnv('AI_MODEL_BASE_URL'),
       model: requiredEnv('AI_MODEL_ID'),
       modelApiKey: requiredEnv('AI_MODEL_API_KEY'),
+      ...(outputTokenLimit !== undefined ? { outputTokenLimit } : {}),
       ...(thinkingMode ? { thinkingMode } : {}),
       provenance: provenanceFromEnvironment(),
       knowledge: {
