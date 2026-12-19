@@ -16,7 +16,7 @@ FROM node:22.13.0-bookworm-slim AS build
 WORKDIR /workspace
 RUN npm install --global pnpm@11.5.0
 COPY --from=manifests /manifests/ ./
-RUN pnpm install --frozen-lockfile
+RUN pnpm install --frozen-lockfile --filter @vibelingan-channel/ai-bff...
 COPY . .
 RUN pnpm --filter @vibelingan-channel/ai-bff build
 # pnpm refuses packages downloaded from a URL or git, but its legacy deploy

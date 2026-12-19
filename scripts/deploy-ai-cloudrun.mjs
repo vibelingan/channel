@@ -186,15 +186,40 @@ function loadEvidenceJson(env) {
   return JSON.stringify(evidence);
 }
 
-function printProcessLog(name) {
+function printProcessLog(name, { emit = !usingDocuments } = {}) {
   try {
     const lines = callTool('queryCloudRun', { action: 'getProcessLog', detailServerName: name })
       .data?.processLogs;
-    if (!usingDocuments) log(`${name} deploy log:\n${(lines ?? []).join('\n')}`);
+    if (emit) log(`${name} deploy log:\n${(lines ?? []).slice(-80).join('\n')}`);
     return lines ?? [];
   } catch (error) {
     log(`${name} deploy log unavailable: ${error.message}`);
     return [];
+  }
+}
+
+function printBuildFailureDiagnostics(name, detail) {
+  try {
+    printManageTask(name);
+  } catch (error) {
+    log(`${name} manage task unavailable: ${error.message}`);
+  }
+  const buildId = detail?.latestDeploy?.BuildId;
+  if (typeof buildId === 'number' && buildId > 0) {
+    try {
+      const res = callTool('queryCloudRun', {
+        action: 'getDeployLog',
+        detailServerName: name,
+        buildId,
+      });
+      const text = res?.data?.buildLog ?? res?.data?.logs ?? res?.data?.log ?? res?.message ?? '';
+      const lines = Array.isArray(text) ? text : String(text).split('\n');
+      if (lines.filter(Boolean).length > 0) {
+        log(`${name} build log (buildId=${buildId}):\n${lines.slice(-80).join('\n')}`);
+      }
+    } catch (error) {
+      log(`${name} build log unavailable: ${error.message}`);
+    }
   }
 }
 
@@ -338,7 +363,8 @@ async function waitForDeploys(deployments) {
         deployment.lastStatus = progress.status;
       }
       if (progress.state === 'failed') {
-        printProcessLog(deployment.def.name);
+        printProcessLog(deployment.def.name, { emit: true });
+        printBuildFailureDiagnostics(deployment.def.name, detail);
         throw new Error(`${deployment.def.name} failed to deploy (status ${progress.status})`);
       }
       if (progress.state === 'succeeded') {
