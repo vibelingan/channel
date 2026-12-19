@@ -191,21 +191,17 @@ export class VibeKbEngine implements ConversationEngine {
           throw new EngineError('invalid_request', { safeDetail: 'model_invalid_json' });
         }
         if (record(plan) && plan.kind === 'knowledge') {
-          if (
-            run.request.profileId === PRODUCT_ANSWER_PROFILE_ID ||
-            round >= 2 ||
-            !Object.keys(plan).every((key) => ['kind', 'query', 'need'].includes(key)) ||
-            typeof plan.query !== 'string'
-          )
+          const query = typeof plan.query === 'string' ? plan.query.trim().slice(0, 200) : '';
+          if (run.request.profileId === PRODUCT_ANSWER_PROFILE_ID || round >= 2 || !query)
             throw new EngineError('invalid_request', {
               safeDetail: 'model_invalid_knowledge_plan',
             });
           need = plan.need ?? need;
           yield { type: 'activity', action: 'knowledge_search' };
-          const sources = await this.knowledge.search(plan.query, bounded, budget);
+          const sources = await this.knowledge.search(query, bounded, budget);
           for (const source of sources)
             if (!citations.some((c) => c.sourceId === source.sourceId)) citations.push(source);
-          retrieval.push({ query: plan.query, sources });
+          retrieval.push({ query, sources });
           continue;
         }
         // A factual answer must rest on public evidence, and the publication gate
