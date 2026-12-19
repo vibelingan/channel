@@ -118,23 +118,19 @@ function callTool(tool, args, { attempts = 3 } = {}) {
       );
       const result = parseToolOutput(output);
       if (result.success !== false && !result.error) return result;
-      if (usingDocuments) {
-        failure = 'provider rejected the request';
-        continue;
-      }
-      failure = safe(JSON.stringify({ error: result.error, message: result.message })).slice(
+      const rejected = safe(JSON.stringify({ error: result.error, message: result.message })).slice(
         0,
         1500,
       );
+      failure = usingDocuments
+        ? `provider rejected the request (${rejected.slice(0, 500)})`
+        : rejected;
     } catch (error) {
-      if (usingDocuments) {
-        failure = 'provider command failed';
-        continue;
-      }
       // Never error.message: it embeds the full command line, settings included.
-      failure = `exit ${error.status ?? error.signal ?? 'unknown'}: ${error.stdout ?? ''}${error.stderr ?? ''}`;
-      // Redact before truncation: a partial credential cannot match its full value.
-      failure = safe(failure).slice(0, 1500);
+      const detail = safe(
+        `exit ${error.status ?? error.signal ?? 'unknown'}: ${error.stdout ?? ''}${error.stderr ?? ''}`,
+      ).slice(0, 1500);
+      failure = usingDocuments ? `provider command failed (${detail.slice(0, 600)})` : detail;
     }
   }
   throw new Error(safe(`cloudbase.${tool} ${args.action ?? ''} failed: ${failure}`));
@@ -190,15 +186,40 @@ function loadEvidenceJson(env) {
   return JSON.stringify(evidence);
 }
 
-function printProcessLog(name) {
+function printProcessLog(name, { emit = !usingDocuments } = {}) {
   try {
     const lines = callTool('queryCloudRun', { action: 'getProcessLog', detailServerName: name })
       .data?.processLogs;
-    if (!usingDocuments) log(`${name} deploy log:\n${(lines ?? []).join('\n')}`);
+    if (emit) log(`${name} deploy log:\n${(lines ?? []).slice(-80).join('\n')}`);
     return lines ?? [];
   } catch (error) {
     log(`${name} deploy log unavailable: ${error.message}`);
     return [];
+  }
+}
+
+function printBuildFailureDiagnostics(name, detail) {
+  try {
+    printManageTask(name);
+  } catch (error) {
+    log(`${name} manage task unavailable: ${error.message}`);
+  }
+  const buildId = detail?.latestDeploy?.BuildId;
+  if (typeof buildId === 'number' && buildId > 0) {
+    try {
+      const res = callTool('queryCloudRun', {
+        action: 'getDeployLog',
+        detailServerName: name,
+        buildId,
+      });
+      const text = res?.data?.buildLog ?? res?.data?.logs ?? res?.data?.log ?? res?.message ?? '';
+      const lines = Array.isArray(text) ? text : String(text).split('\n');
+      if (lines.filter(Boolean).length > 0) {
+        log(`${name} build log (buildId=${buildId}):\n${lines.slice(-80).join('\n')}`);
+      }
+    } catch (error) {
+      log(`${name} build log unavailable: ${error.message}`);
+    }
   }
 }
 
@@ -342,7 +363,8 @@ async function waitForDeploys(deployments) {
         deployment.lastStatus = progress.status;
       }
       if (progress.state === 'failed') {
-        printProcessLog(deployment.def.name);
+        printProcessLog(deployment.def.name, { emit: true });
+        printBuildFailureDiagnostics(deployment.def.name, detail);
         throw new Error(`${deployment.def.name} failed to deploy (status ${progress.status})`);
       }
       if (progress.state === 'succeeded') {

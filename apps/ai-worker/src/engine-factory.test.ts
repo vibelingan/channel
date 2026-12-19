@@ -50,6 +50,13 @@ test('runtime builds the VibeKB adapter from fixed server settings without legac
     });
   });
 });
+test('runtime passes AI_MAX_OUTPUT_TOKENS up to 4096 to VibeKbEngine for reasoning models', async () => {
+  await withConfig({ ...config, AI_MAX_OUTPUT_TOKENS: '4096' }, () => {
+    const engine = engineFromEnvironment();
+    assert.ok(engine instanceof VibeKbEngine);
+    assert.equal(engine.capabilities.vendorMaxOutputTokens, 4 * 4096);
+  });
+});
 test('runtime rejects a missing or non-public knowledge key, unsafe MCP transport and invalid model controls', async () => {
   for (const patch of [
     { VIBEKB_PUBLIC_API_KEY: undefined },

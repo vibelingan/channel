@@ -37,6 +37,7 @@ export interface VibeKbEngineConfig {
   provenance: EngineProvenance;
   fetch?: typeof fetch;
   allowLocalHttp?: boolean;
+  outputTokenLimit?: number;
   maxOutputTokens?: number;
   thinkingMode?: 'enabled' | 'disabled';
 }
@@ -55,17 +56,20 @@ export class VibeKbEngine implements ConversationEngine {
   private readonly runs = new Map<string, Run>();
   private readonly knowledge: PublicKnowledge;
   private readonly target: URL;
+  private readonly perCallOutputTokens: number;
   constructor(private readonly config: VibeKbEngineConfig) {
+    const perCallOutputTokens = config.outputTokenLimit ?? config.maxOutputTokens ?? 1200;
     if (
       !config.model.trim() ||
       (config.thinkingMode !== undefined &&
         !['enabled', 'disabled'].includes(config.thinkingMode)) ||
       !config.modelApiKey ||
-      !Number.isSafeInteger(config.maxOutputTokens ?? 1200) ||
-      (config.maxOutputTokens ?? 1200) < 1 ||
-      (config.maxOutputTokens ?? 1200) > 4096
+      !Number.isSafeInteger(perCallOutputTokens) ||
+      perCallOutputTokens < 1 ||
+      perCallOutputTokens > 4096
     )
       throw new Error('Explicit model configuration is required');
+    this.perCallOutputTokens = perCallOutputTokens;
     this.target = endpoint(
       `${config.modelBaseUrl.replace(/\/$/, '')}/chat/completions`,
       config.allowLocalHttp ?? false,
@@ -80,7 +84,7 @@ export class VibeKbEngine implements ConversationEngine {
       supportsStop: true,
       supportsOutOfBandStop: false,
       supportsCitations: true,
-      vendorMaxOutputTokens: 4 * (config.maxOutputTokens ?? 1200),
+      vendorMaxOutputTokens: 4 * perCallOutputTokens,
     };
   }
   async createRun(request: EngineRunRequest, signal: AbortSignal): Promise<EngineRunHandle> {
@@ -176,29 +180,28 @@ export class VibeKbEngine implements ConversationEngine {
           round -= 1;
           continue;
         }
-        if (text === undefined) throw new EngineError('invalid_request');
+        if (text === undefined)
+          throw new EngineError('invalid_request', { safeDetail: 'model_finish_not_stop' });
         if (text.length > Math.min(16000, run.request.limits.maxDeliveredOutputUnits * 4))
           throw new EngineError('invalid_request', { safeDetail: 'model_output_too_large' });
         let plan: unknown;
         try {
           plan = JSON.parse(text);
         } catch {
-          throw new EngineError('invalid_request');
+          throw new EngineError('invalid_request', { safeDetail: 'model_invalid_json' });
         }
         if (record(plan) && plan.kind === 'knowledge') {
-          if (
-            run.request.profileId === PRODUCT_ANSWER_PROFILE_ID ||
-            round >= 2 ||
-            !Object.keys(plan).every((key) => ['kind', 'query', 'need'].includes(key)) ||
-            typeof plan.query !== 'string'
-          )
-            throw new EngineError('invalid_request');
+          const query = typeof plan.query === 'string' ? plan.query.trim().slice(0, 200) : '';
+          if (run.request.profileId === PRODUCT_ANSWER_PROFILE_ID || round >= 2 || !query)
+            throw new EngineError('invalid_request', {
+              safeDetail: 'model_invalid_knowledge_plan',
+            });
           need = plan.need ?? need;
           yield { type: 'activity', action: 'knowledge_search' };
-          const sources = await this.knowledge.search(plan.query, bounded, budget);
+          const sources = await this.knowledge.search(query, bounded, budget);
           for (const source of sources)
             if (!citations.some((c) => c.sourceId === source.sourceId)) citations.push(source);
-          retrieval.push({ query: plan.query, sources });
+          retrieval.push({ query, sources });
           continue;
         }
         // A factual answer must rest on public evidence, and the publication gate
@@ -375,7 +378,7 @@ export class VibeKbEngine implements ConversationEngine {
         messages,
         stream: true,
         stream_options: { include_usage: true },
-        max_tokens: this.config.maxOutputTokens ?? 1200,
+        max_tokens: this.perCallOutputTokens,
         temperature: 0.2,
         response_format: { type: 'json_object' },
         ...(this.config.thinkingMode ? { thinking: { type: this.config.thinkingMode } } : {}),

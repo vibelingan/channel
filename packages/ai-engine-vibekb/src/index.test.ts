@@ -638,3 +638,16 @@ test('a requirement update sent with a knowledge step reaches the final plan', a
     need: { quantity: '700' },
   });
 });
+
+test('a knowledge step with ride-along fields like suggestions still runs public retrieval', async () => {
+  const f = setup({
+    plans: [
+      '{"kind":"knowledge","query":"MOQ","suggestions":[{"label":"Samples","utterance":"Can I get a sample?","kind":"ask"}]}',
+      '{"kind":"answer","text":"Our MOQ depends on customization."}',
+    ],
+  });
+  const events = await drain(f.engine, request);
+  const final = events.find((e) => e.type === 'final');
+  assert.ok(final && final.type === 'final');
+  assert.equal(final.citations[0]?.sourceId, 'channelkb/vibekb/12');
+});

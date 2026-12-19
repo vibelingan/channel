@@ -15,7 +15,40 @@ import { knowledgeEvidenceRefusals } from './probe-anythingllm.mjs';
  * both out of the Docker build, so the images are identical without them, and
  * together they are about 50 MB of the 57 MB a full copy would upload.
  */
-export const STAGING_EXCLUDES = ['apps/site/public/media', 'docs'];
+export const STAGING_EXCLUDES = [
+  'apps/site/public/media',
+  'apps/site/public',
+  'apps/site/src',
+  'apps/site/scripts',
+  'apps/local-server/src',
+  'apps/local-server/seed-assets',
+  'apps/functions/admin/src',
+  'apps/functions/alibaba-catalog-sync/src',
+  'apps/functions/article-import/src',
+  'apps/functions/public-api/src',
+  'apps/functions/sales-integration/src',
+  'apps/functions/sales-integration/scripts',
+  'packages/db/src',
+  'packages/articles/src',
+  'packages/catalog-import/src',
+  'packages/alibaba-catalog-sync/src',
+  'packages/shared/src',
+  'packages/sales-contracts/src',
+  'packages/sales-contracts/python',
+  'packages/sales-contracts/fixtures',
+  'docs',
+  'tests',
+  'scripts/release',
+  'scripts/blog',
+  'scripts/chat-store-tests',
+  'scripts/release-drill',
+  'scripts/images',
+  'scripts/performance',
+  'tools',
+  '.github',
+  '.claude',
+  '.learnings',
+];
 
 /**
  * How old a knowledge-base proof may be when a deploy ships it. The workflow
