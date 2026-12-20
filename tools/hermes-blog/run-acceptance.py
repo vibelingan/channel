@@ -48,7 +48,7 @@ format: markdown
 intent: oem-development
 title: How to prepare a clear OEM headphone enquiry
 slug: oem-brief-hermes-acceptance-20261026
-authorName: Diversity Technology Limited
+authorName: SupplyChainsAI
 seoTitle: How to prepare a clear OEM headphone enquiry
 excerpt: A practical checklist for preparing product requirements, samples, packaging and delivery details before requesting an OEM headphone quotation.
 seoDescription: Prepare an OEM headphone enquiry with clear use cases, quantities, connection preferences, sample criteria, packaging and delivery requirements.

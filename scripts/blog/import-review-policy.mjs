@@ -38,7 +38,8 @@ export function ownedImportFixture({ operationId, operation, row, draft }) {
     draft?.id !== row.articleId ||
     draft?.createdBy !== `integration:${p.integrationId}` ||
     draft?.content?.slug !== 'oem-brief-hermes-acceptance-20261026' ||
-    draft?.content?.authorName !== 'Diversity Technology Limited' ||
+    typeof draft?.content?.authorName !== 'string' ||
+    !draft.content.authorName.trim() ||
     !Number.isSafeInteger(draft?.revision) ||
     (operation === 'review' && draft.revision !== 1 && !repairHeading) ||
     (operation === 'publish' && (![2, 3].includes(draft.revision) || !reviewed)) ||

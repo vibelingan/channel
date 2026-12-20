@@ -97,7 +97,7 @@ p=pathlib.Path(__file__).with_name('saves');p.write_text(str(int(p.read_text())+
         slug: 'original-article',
         format: 'markdown',
         body: '## Prepare\n\nExisting text.',
-        authorName: 'Diversity Technology Limited',
+        authorName: 'SupplyChainsAI',
       },
       images,
     },
@@ -205,4 +205,56 @@ print(json.dumps({'articleId':'article-'+'a'*64,'intent':data['intent'],'outcome
     intent: 'quality',
     approval: { instruction, messageRef: 'wecom:9' },
   });
+});
+
+test('channel_blog_save_draft accepts any non-empty authorName and rejects blank', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'channel-relay-author-'));
+  const config = join(root, 'binding.json');
+  await writeFile(
+    config,
+    JSON.stringify({ role: 'content', siteId: 'supplychainsai.com', workspaceId: 2 }),
+    { mode: 0o600 },
+  );
+  await writeFile(
+    join(root, 'relay.py'),
+    `import json; print(json.dumps({'ok':True,'documentId':99,'articleId':'article-'+'a'*64,'state':'ready','editUrl':'https://supplychainsai.com/admin/?section=articles&article=article-'+'a'*64}))`,
+  );
+  const server = await createRelayServer(config);
+  const client = new Client({ name: 'relay-author-acceptance', version: '1' });
+  const [one, two] = InMemoryTransport.createLinkedPair();
+  await server.connect(one);
+  await client.connect(two);
+  t.after(async () => {
+    await client.close();
+    await server.close();
+    await rm(root, { recursive: true });
+  });
+  for (const authorName of ['Diversity Innovations Limited', 'Editorial Team']) {
+    const ok = await client.callTool({
+      name: 'channel_blog_save_draft',
+      arguments: {
+        article: {
+          title: 'Author test',
+          slug: 'author-test',
+          format: 'markdown',
+          body: '## Body\n\nText.',
+          authorName,
+        },
+      },
+    });
+    assert.equal(ok.isError, undefined, authorName);
+  }
+  const blank = await client.callTool({
+    name: 'channel_blog_save_draft',
+    arguments: {
+      article: {
+        title: 'Author test',
+        slug: 'author-test',
+        format: 'markdown',
+        body: '## Body\n\nText.',
+        authorName: '   ',
+      },
+    },
+  });
+  assert.equal(blank.isError, true);
 });

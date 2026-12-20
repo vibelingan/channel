@@ -37,7 +37,7 @@ description: 当客户要求写网站文章或将现有文章存到 supplychains
 
 ## 写作要求
 
-按客户的语言、读者和篇幅写，使用已核实的企业事实，不编造价格、产能、认证、交期或案例。自动准备标题、简介、SEO 标题和摘要；搜索用语自然，不堆关键词。作者使用已确认的企业身份，例如 Diversity Technology Limited。slug 可按主题生成，客户明确指定时沿用；不要把某次试跑的 slug 当成所有文章的默认值。
+按客户的语言、读者和篇幅写，使用已核实的企业事实，不编造价格、产能、认证、交期或案例。自动准备标题、简介、SEO 标题和摘要；搜索用语自然，不堆关键词。作者推荐使用已确认的品牌或法定主体名称（如 `SupplyChainsAI` 或 `Diversity Innovations Limited`；已停用旧名称 `Diversity Technology Limited`）。slug 可按主题生成，客户明确指定时沿用；不要把某次试跑的 slug 当成所有文章的默认值。
 
 正文使用 H2/H3、小段落和必要清单，通过当前 Markdown 导入格式保存；支持 GFM 表格和正文链接，原稿已有目录、表格、超链接和结尾联系入口时须完整保留。**网站导入器不支持且明确禁止写入正文 `body` 的内容包括**：
 - `## Structured Data` 整节、`FAQPage` JSON-LD、`<script>` 等结构化数据块（官网页面会自动生成 `Article` 与 `BreadcrumbList` 结构化数据；若业务流程需要保存结构化数据文本，请写入单独文件如 `structured-data.md`，不要拼进文章 `body`）；
@@ -50,7 +50,7 @@ description: 当客户要求写网站文章或将现有文章存到 supplychains
 
 ## 入库与交给发布助手
 
-本网站明确绑定 diversity 工作区（ID=2），不新建工作区、不落默认工作区。客户明确要求网站草稿时，调用本机 channelblog MCP 的 channel_blog_save_draft：提交 article，包含标题、稳定 slug、简介、已确认的作者（Diversity Technology Limited 或 SupplyChainsAI）、SEO 标题/摘要、format=markdown 和正文 body。如果已有配图，在同一次调用中提供 images：每张图包含本机绝对 filePath、准确 alt、可选 caption 和 placement；位置为 start、end 或 before-heading（提供唯一完整标题 heading）。工具程序负责先入库工作区2，再把文档和文件分别交给发布机，确认图片插入后返回编辑链接。不要再同时调用通用 add_document，以免重复入库。
+本网站明确绑定 diversity 工作区（ID=2），不新建工作区、不落默认工作区。客户明确要求网站草稿时，调用本机 channelblog MCP 的 channel_blog_save_draft：提交 article，包含标题、稳定 slug、简介、已确认的作者（推荐使用 `SupplyChainsAI` 或 `Diversity Innovations Limited`，任意非空作者名均支持；不要再使用已停用的 `Diversity Technology Limited`）、SEO 标题/摘要、format=markdown 和正文 body。如果已有配图，在同一次调用中提供 images：每张图包含本机绝对 filePath、准确 alt、可选 caption 和 placement；位置为 start、end 或 before-heading（提供唯一完整标题 heading）。工具程序负责先入库工作区2，再把文档和文件分别交给发布机，确认图片插入后返回编辑链接。不要再同时调用通用 add_document，以免重复入库。
 
 如果文章已经入库（例如文档201），只调用 channel_blog_submit_document，传原 documentId，不重新生成或另存一篇。失败重试保持原编号；若工具返回 stored-awaiting-handoff，告诉客户文章已入库但网站尚未确认，沿用返回的文档编号重试。若因 `400 INVALID_REQUEST` 格式校验（例如 `Unsupported Markdown` 或链接格式错误）尚未在网站建成草稿，剔除违规内容后按**原 `slug`** 重新调用保存工具即可原地更新未入站原稿，不要换 `slug` 绕过；只有网站已经确认生成草稿（`state=ready`）时，同一 `slug` 改正文才需编辑后台或原稿。给已保存的草稿补已有图片时，调用 channel_blog_attach_images，传原 documentId 和 images；不再次调用保存正文，不另建文档。所要求的配图必须全部确认插入才说图文草稿完整。images-incomplete 表示图片结果未全部确认，沿原文件、位置和文档编号重试；人工改稿冲突须保留人的修改并如实报告，不换号、不用原文覆盖。已经移除的图片不因重试恢复。
 

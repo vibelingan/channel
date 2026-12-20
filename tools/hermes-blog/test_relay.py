@@ -9,7 +9,7 @@ spec = importlib.util.spec_from_file_location("relay", Path(__file__).with_name(
 relay = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(relay)
 
-ARTICLE = {"title": "A clear enquiry", "slug": "a-clear-enquiry", "authorName": "Diversity Technology Limited",
+ARTICLE = {"title": "A clear enquiry", "slug": "a-clear-enquiry", "authorName": "SupplyChainsAI",
            "intent": "oem-development", "format": "markdown", "body": "## Prepare\n\nTell the factory what you need."}
 # A source saved before categories were required.
 LEGACY = {k: v for k, v in ARTICLE.items() if k != "intent"}
@@ -248,7 +248,7 @@ class RelayTests(unittest.TestCase):
     def test_existing_markdown_metadata_is_parsed_without_body_rewriting(self):
         body = "## Prepare\n\nKeep this exact text.\n"
         doc = {"id": 201, "workspace_id": 2, "title": "A clear enquiry", "content":
-               "# A clear enquiry\n\nSEO title: Clear enquiry\nIntro: Short introduction\nAuthor: Diversity Technology Limited\nSlug: a-clear-enquiry\n\n" + body}
+               "# A clear enquiry\n\nSEO title: Clear enquiry\nIntro: Short introduction\nAuthor: SupplyChainsAI\nSlug: a-clear-enquiry\n\n" + body}
         self.assertEqual(relay.parse_document(doc)["body"], body)
         doc["content"] = doc["content"].replace("Intro:", "Unknown metadata:")
         with self.assertRaises(ValueError):
@@ -350,6 +350,14 @@ class RelayTests(unittest.TestCase):
         self.assertEqual(self.kb.updates, 1)
         self.assertEqual(self.kb.adds, 0)
         self.assertEqual(relay.parse_document(self.kb.documents[393])["body"], fixed_article["body"])
+
+
+    def test_author_name_accepts_any_non_empty_name_and_rejects_blank(self):
+        for name in ("SupplyChainsAI", "Diversity Innovations Limited", "Editorial Team"):
+            self.assertEqual(relay.validate_article({**ARTICLE, "authorName": name})["authorName"], name)
+        for bad in ("", "   "):
+            with self.assertRaises(ValueError):
+                relay.validate_article({**ARTICLE, "authorName": bad})
 
 
 if __name__ == "__main__":

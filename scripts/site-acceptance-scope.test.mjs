@@ -15,7 +15,7 @@ test('fault injection refuses customer tasks or mismatched ownership before any 
     content: {
       slug: task.slug,
       title: 'Preparing an OEM headphone project brief',
-      authorName: 'Diversity Technology Limited',
+      authorName: 'SupplyChainsAI',
     },
   };
   assertOwnedArticleDrill({ taskId, task, draft });

@@ -1,5 +1,9 @@
 #!/usr/bin/env node
 /**
+ * DEPRECATED (2026-12): Legacy AnythingLLM workspace configurator.
+ * Live website chat uses VibeKB + CloudBase NoSQL V2 docstore; do not run this
+ * against production. Set ALLOW_DEPRECATED_ANYTHINGLLM=1 only for legacy drills.
+ *
  * Apply the assistant's answer policy and retrieval settings to its workspace.
  *
  * The policy text lives in `apps/ai-bff/policy/` rather than in a vendor
@@ -23,6 +27,15 @@ import { fileURLToPath } from 'node:url';
 const repoRoot = join(dirname(fileURLToPath(import.meta.url)), '..');
 const POLICY_PATH = join(repoRoot, 'apps/ai-bff/policy/public-sales-v1.txt');
 
+if (process.env.ALLOW_DEPRECATED_ANYTHINGLLM !== '1') {
+  console.error(
+    'DEPRECATED: scripts/ai-configure-workspace.mjs targets legacy AnythingLLM. ' +
+      'Live website chat uses CloudBase NoSQL V2 docstore. ' +
+      'Set ALLOW_DEPRECATED_ANYTHINGLLM=1 to run intentionally.',
+  );
+  process.exit(1);
+}
+
 const base = process.env.KB_LOCAL_ADMIN_URL ?? 'http://127.0.0.1:53001';
 const workspace = process.env.KB_WORKSPACE_SLUG ?? 'channel-public-assistant';
 const key = process.env.KB_API_KEY;
@@ -32,7 +45,11 @@ if (!key) {
 }
 
 const settings = {
-  openAiPrompt: readFileSync(POLICY_PATH, 'utf8').trim(),
+  openAiPrompt: readFileSync(POLICY_PATH, 'utf8')
+    .split('\n')
+    .filter((line) => !line.startsWith('#'))
+    .join('\n')
+    .trim(),
   // Near-deterministic. A sales answer about MOQ should not vary between two
   // customers asking the same question on the same day.
   openAiTemp: 0.1,

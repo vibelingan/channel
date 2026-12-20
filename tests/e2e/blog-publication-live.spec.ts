@@ -43,7 +43,7 @@ test('the real public admin requests publication only for its owned acceptance a
     await page.getByLabel('Title', { exact: true }).fill(title);
     await page.getByRole('textbox', { name: 'Article body' }).fill(body);
     await page.getByText('Article details and search settings', { exact: true }).click();
-    await page.getByLabel('authorName', { exact: true }).fill('Diversity Technology Limited');
+    await page.getByLabel('authorName', { exact: true }).fill('SupplyChainsAI');
     await page
       .getByLabel('slug', { exact: true })
       .fill(`oem-project-brief-acceptance-${process.env.GITHUB_RUN_ID}`);
@@ -101,9 +101,7 @@ test('the real public admin requests publication only for its owned acceptance a
   const slug = await page.getByLabel('slug', { exact: true }).inputValue();
   // The existing public acceptance article was re-signed. Never edit it during a category check.
   const existing = operation === 'check' && slug === 'oem-project-brief-acceptance-40249243887';
-  await expect(page.getByLabel('authorName', { exact: true })).toHaveValue(
-    existing ? 'SupplyChainsAI' : 'Diversity Technology Limited',
-  );
+  await expect(page.getByLabel('authorName', { exact: true })).toHaveValue('SupplyChainsAI');
   if (existing)
     await expect(
       page.getByRole('combobox', { name: 'Category', exact: true }).and(page.locator('button')),

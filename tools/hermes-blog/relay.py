@@ -150,8 +150,8 @@ def validate_article(value):
         raise ValueError("文章标题或正文缺失")
     if not re.fullmatch(r"[a-z0-9]+(?:-[a-z0-9]+)*", value.get("slug", "")):
         raise ValueError("文章需要稳定的英文网址名")
-    if value.get("authorName") not in ("Diversity Technology Limited", "SupplyChainsAI"):
-        raise ValueError("文章作者与企业绑定不符")
+    if not value.get("authorName", "").strip():
+        raise ValueError("文章作者缺失")
     return dict(value)
 
 
