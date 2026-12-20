@@ -3,15 +3,14 @@ locale: en-US
 
 # Written from what the site and the assistant actually do (2026-11-03).
 # Legal entity and contact as confirmed by the owner: docs/ai-platform/assistant-ui/ROADMAP.md §6.4.
-updated: 3 November 2026
+updated: 20 December 2026
 heading: Privacy notice
 intro: >-
-  Diversity Technology Limited is the brand of Diversity Innovations Limited
-  (先驅多元有限公司), a company registered in Hong Kong (Business Registration
-  No. 63108687), which runs this website and is responsible for the personal
-  data described here. This notice explains what we collect when you use the
-  site, why, where it is processed, how long we keep it, and how to ask us to
-  see, correct or delete it.
+  Diversity Innovations Limited (先驅多元有限公司), a company registered in Hong
+  Kong (Business Registration No. 63108687), runs this website and is
+  responsible for the personal data described here. This notice explains what
+  we collect when you use the site, why, where it is processed, how long we
+  keep it, and how to ask us to see, correct or delete it.
 
 sections:
   - heading: What we collect

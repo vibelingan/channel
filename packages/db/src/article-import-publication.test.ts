@@ -22,7 +22,7 @@ const source = {
   slug: 'approved-company-article',
   intent: 'oem-development',
   excerpt: 'An exact prepared article.',
-  authorName: 'Diversity Technology Limited',
+  authorName: 'SupplyChainsAI',
   format: 'markdown',
   body: '## Prepared article\n\nPublish this exact content when the customer asks.',
 };

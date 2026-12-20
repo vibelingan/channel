@@ -29,7 +29,7 @@ function fixture() {
     content: {
       title: 'Owned acceptance',
       slug: 'oem-brief-hermes-acceptance-20261026',
-      authorName: 'Diversity Technology Limited',
+      authorName: 'SupplyChainsAI',
       body: {
         schemaVersion: 1,
         document: {

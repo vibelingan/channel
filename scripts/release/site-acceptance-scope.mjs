@@ -9,7 +9,8 @@ export function assertOwnedArticleDrill({ taskId, task, draft }) {
     draft?.id !== task.articleId ||
     draft.content?.slug !== task.slug ||
     draft.content?.title !== 'Preparing an OEM headphone project brief' ||
-    draft.content?.authorName !== 'Diversity Technology Limited'
+    typeof draft.content?.authorName !== 'string' ||
+    !draft.content.authorName.trim()
   )
     throw Error('Fault injection requires the exact owned acceptance article');
 }

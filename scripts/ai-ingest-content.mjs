@@ -1,5 +1,10 @@
 #!/usr/bin/env node
 /**
+ * DEPRECATED (2026-12): Legacy AnythingLLM content ingest CLI.
+ * Live website chat uses VibeKB + CloudBase NoSQL V2 docstore; do not run this
+ * against production. Set ALLOW_DEPRECATED_ANYTHINGLLM=1 only for legacy drills.
+ * Exported helper functions remain pure for contract tests.
+ *
  * Ingest the website's own content into the assistant's AnythingLLM workspace.
  *
  * The corpus is deliberately the SAME content the site renders. Answers must
@@ -496,6 +501,14 @@ async function main() {
 }
 
 if (process.argv[1]?.endsWith('ai-ingest-content.mjs')) {
+  if (!process.argv.includes('--dry-run') && process.env.ALLOW_DEPRECATED_ANYTHINGLLM !== '1') {
+    console.error(
+      'DEPRECATED: scripts/ai-ingest-content.mjs targets legacy AnythingLLM. ' +
+        'Live website chat uses CloudBase NoSQL V2 docstore. ' +
+        'Set ALLOW_DEPRECATED_ANYTHINGLLM=1 to run intentionally (or pass --dry-run).',
+    );
+    process.exit(1);
+  }
   main().catch((error) => {
     console.error(error.message);
     process.exit(1);

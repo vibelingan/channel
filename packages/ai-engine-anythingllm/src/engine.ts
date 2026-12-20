@@ -3,7 +3,9 @@ import {
   PRODUCT_PROFILE_ID,
 } from '@vibelingan-channel/ai-engine/port';
 /**
- * `ConversationEngine` adapter for AnythingLLM (ADR-002).
+ * DEPRECATED (2026-12): Legacy AnythingLLM `ConversationEngine` adapter (ADR-002).
+ * Retained for exit-path and contract tests; live website chat uses VibeKB +
+ * CloudBase NoSQL V2 docstore.
  *
  * Everything vendor-shaped is confined to this file. The BFF sees only the port
  * — which is what makes ADR-002's "the exit is already built" claim true rather

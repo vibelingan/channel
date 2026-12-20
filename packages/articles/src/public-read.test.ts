@@ -9,7 +9,7 @@ function fixture() {
   const content = parseArticleContent({
     title: 'Guide',
     slug: 'guide',
-    authorName: 'Diversity Technology Limited',
+    authorName: 'SupplyChainsAI',
     excerpt: 'Summary',
     body: {
       schemaVersion: 1,

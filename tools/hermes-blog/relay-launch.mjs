@@ -242,7 +242,7 @@ export async function createRelayServer(path) {
               slug: z.string().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/),
               format: z.literal('markdown'),
               body: z.string().max(131072),
-              authorName: z.enum(['Diversity Technology Limited', 'SupplyChainsAI']),
+              authorName: z.string().trim().min(1).max(120),
             }),
             images: images.optional(),
           })
