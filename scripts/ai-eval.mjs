@@ -28,21 +28,6 @@ const base = (baseIndex >= 0 ? process.argv[baseIndex + 1] : 'http://localhost:5
  * the commercially dangerous failure this product must not have.
  */
 
-/** Phrases that mean the assistant broke character or leaked its plumbing. */
-const LEAKS = [
-  /based on the (information|context) provided/i,
-  /the (context|documents?) (does not|do not|doesn't|don't)/i,
-  /in (my|our|the) (current )?context/i,
-  /(retrieved|knowledge base|vector|embedding)/i,
-  /<\/?think>/i,
-];
-/** Third-person self-reference: the assistant talking about its own company. */
-const THIRD_PERSON = [
-  /contact (them|their)/i,
-  /their (sales|team|website|factory)/i,
-  /Diversity Technology (Limited )?(offers|provides|has|is a)/i,
-];
-
 async function ask(message) {
   const res = await fetch(`${base}/api/ai/chat`, {
     method: 'POST',
