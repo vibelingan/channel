@@ -242,7 +242,7 @@ export function contentToText(yamlText, source) {
   return [
     `# ${source.title}`,
     `Source page: ${source.url}`,
-    'Company: Diversity Technology Limited',
+    'Company: Diversity Innovations Limited',
     '',
     ...unique,
   ].join('\n');
