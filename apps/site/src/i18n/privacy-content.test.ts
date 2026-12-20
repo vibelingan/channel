@@ -39,8 +39,12 @@ test('the privacy notice is reachable, quietly, from every place that collects d
 });
 
 test('each statement in the notice is still true of the code', () => {
-  assert.ok(notice.updated.trim() && notice.intro.includes('Diversity Technology Limited'));
-  // The legal entity behind the brand, as confirmed by the owner.
+  assert.ok(notice.updated.trim());
+  // The legal entity behind the site, as confirmed by the owner. The former
+  // "Diversity Technology Limited" name was never a registered entity and must
+  // not reappear anywhere in the notice (GEO work-order acceptance ①:
+  // zero source-level occurrences).
+  assert.doesNotMatch(read('./content/privacy/en-US.md'), /Diversity\s+Technology/);
   assert.match(notice.intro, /Diversity Innovations Limited\s+\(先驅多元有限公司\)/);
   assert.match(notice.intro, /Business Registration\s+No\. 63108687/);
   assert.match(statement('Applicable law'), /Personal Data \(Privacy\)\s+Ordinance of Hong Kong/);
