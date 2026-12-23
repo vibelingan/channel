@@ -56,9 +56,9 @@ Tiptap 官方支持保存 JSON，以及不创建编辑器实例的静态渲染�
 
 1. 先核对[线上程序版本和回退条件](../agents/cloudbase.md)。确认线上每个程序的提交都在待发布版本的历史里。需要分步发布时，让经评审的提交带 `[skip ci]` 进入 `test`，手动启动 `seo-module-1.yml`，分支选 `test`。这一步在同一个提交上跑离线检查、浏览器回归和 Blog HTTP 测试，生成带完整提交号的程序包，不写线上数据。等待整次检查通过。
 2. 手动运行 `seo-static-canary.yml`，分支选 `test`，模式选 `blog-server-update`。这个模式只更新 `blog-pages`，保留域名、路由、发布开关和其他服务。脚本核对分支最新提交、候选包、当前运行版本和资源，再保存原镜像信息。首次迁移只允许已上线的 `86b14ecd` 从旧分支提供兼容资源，候选包必须来自 `test`。缺少通过检查的包就停止。
-3. 查看该次 `blog-server-stage` 记录中的 `assetTransition.phase`。如果是 `preload`，先等云端新版本稳定并承接全部流量，检查新增资源可以下载，再对同一提交执行一次更新。如果是 `candidate`，等待新程序接管流量。提交超时先查云端实际状态，避免重复部署。用 `curl -sI https://supplychainsai.com/blog/` 检查 HTTP 200、程序提交号和 `X-Channel-Blog-Article-Version`。同时确认原服务地址和站点地图。
+3. 查看该次 `blog-server-stage` 记录中的 `assetTransition.phase`。如果是 `preload`，先等云端新版本稳定并承接全部流量，检查新增资源可以下载，再对同一提交执行一次更新。如果是 `candidate`，等待新程序接管流量。提交回执中的构建号有时仍指向上一个版本。无论是否超时，都要在云托管部署历史中按提交时间核对新记录，等新版本状态为 normal、流量为 100% 且发布结束，再检查页面。没有查明状态前不要重复提交。用 `curl -sI https://supplychainsai.com/blog/` 检查 HTTP 200、程序提交号和 `X-Channel-Blog-Article-Version`。同时确认原服务地址和站点地图。
 4. 在同一提交上运行 `SITE_URL=https://supplychainsai.com ./apps/site/node_modules/.bin/tsx scripts/blog/article-version.mjs`。通过后再发函数、后台和静态站，单独核对助手的 `article-import`。公开接口必须支持分类查询，否则分类页可能单独返回 503。发布期间分别检查首页、各分类链接、正文和站点地图。后台已有页面需要刷新。
-5. 用 `E2E` 的 `blog-categories` 在 `test` 验收。它会创建私有验收稿，在专属旧导入验收稿上只保存分类，检查标题加分类翻页、未分类筛选，读取既有公开验收文章。不会发布新文章。随后更新两台助手的工具和技能。由业主在群里发起一次带分类的私稿、一次无待发布修改的改类和一次有待发布修改的改类。逐项核对访客所见、Updated、草稿版本和重试结果。
+5. 用 `E2E` 的 `blog-categories` 在 `test` 验收。它先运行整站发布所用的公开浏览器检查，随后创建私有验收稿，在专属旧导入验收稿上只保存分类，检查标题加分类翻页、未分类筛选，读取既有公开验收文章。不会发布新文章。随后更新两台助手的工具和技能。由业主在群里发起一次带分类的私稿、一次无待发布修改的改类和一次有待发布修改的改类。逐项核对访客所见、Updated、草稿版本和重试结果。
 
 已有服务不跑首次创建的 `blog-server-stage`。旧 `blog-server-apis` 会选择页面服务当时的版本，且打包上限不适用于包含原生依赖的后台。`blog-server-switch` 的初始化动作会暂停发布，现有开关正确时保留原值。正常 `Deploy Test` 不会替换页面服务。开启 `BLOG_SERVER_ENABLED=1` 后，启用商品归档时先在写入 COS 前检查一次，部署任务写云端之前再次检查。缺版本头按 1 处理，版本不足、头格式错误或重试后仍读不到 HTTP 200 都停止部署。
 
