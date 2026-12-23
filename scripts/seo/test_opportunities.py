@@ -27,6 +27,56 @@ class SearchOpportunitiesTest(unittest.TestCase):
                 command.extend(["--query-pages", str(pairs)])
             return subprocess.run(command, capture_output=True, encoding="utf-8")
 
+    def daily(self, rows, *options, header="Date,Clicks,Impressions,CTR,Position"):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "Dates.csv"
+            path.write_text(header + "\n" + rows, encoding="utf-8-sig")
+            return subprocess.run([
+                sys.executable, str(SCRIPT), "--start", "2026-12-01", "--end",
+                "2026-12-08", "--daily", str(path), *options,
+            ], capture_output=True, encoding="utf-8")
+
+    def test_daily_splits_complete_weeks_and_excludes_previous_cutoff(self):
+        rows = "2026-12-08,1,20,5%,10\n2026-12-01,1,5,20%,2\n"
+        rows += "".join(f"2026-12-0{i},0,0,0%,0\n" for i in range(2, 8))
+        result = self.daily(rows, "--previous-end", "2026-12-07")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        data = json.loads(result.stdout)["daily"]
+        self.assertEqual(data["period"]["ctr_percent"], 8)
+        self.assertEqual(data["period"]["position_estimate"], 8.4)
+        self.assertEqual(len(data["weeks"]), 1)
+        self.assertEqual(data["weeks"][0]["impressions"], 5)
+        self.assertEqual(data["partial_week"]["days"], 1)
+        self.assertEqual(data["since_previous"]["start"], "2026-12-08")
+        self.assertEqual(data["since_previous"]["impressions"], 20)
+        self.assertEqual(data["latest_seven_days"]["start"], "2026-12-02")
+        self.assertEqual(data["latest_seven_days"]["clicks"], 1)
+
+    def test_daily_distinguishes_no_impressions_from_zero_ctr_and_filters_dates(self):
+        result = self.daily(
+            "".join(f"2026-12-0{i},0,0,0%,—\n" for i in range(1, 9))
+            + "2026-12-09,1,10,10%,3\n", header="日期,点击次数,展示,点击率,排名",
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        data = json.loads(result.stdout)["daily"]
+        self.assertEqual(data["period"]["impressions"], 0)
+        self.assertIsNone(data["period"]["ctr_percent"])
+        self.assertIsNone(data["period"]["position_estimate"])
+
+    def test_daily_rejects_missing_or_duplicate_dates_and_invalid_cutoff(self):
+        row = "2026-12-01,0,1,0%,10\n"
+        for body, options, reason in [
+            (row, [], "missing"),
+            (row * 2, [], "duplicate"),
+            (row, ["--previous-end", "2026-12-08"], "previous-end"),
+            ("2026-12-01,1,0,0%,0\n", [], "invalid"),
+        ]:
+            with self.subTest(reason=reason):
+                result = self.daily(body, *options)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(reason, result.stderr)
+                self.assertEqual(result.stdout, "")
+
     def test_separates_rank_and_snippet_work_and_preserves_small_samples(self):
         result = self.report(
             '"headset, oem manufacturer",0,9,0%,21.3\nAI toy,1,7,14.3%,9\nrare buyer,0,1,0%,6\n',

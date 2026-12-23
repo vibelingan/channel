@@ -1,5 +1,54 @@
 # 08 搜索平台与实际业务效果
 
+## 2026 年 12 月 24 日复查，哪些页面获得了搜索点击
+
+[官网的 Google 网页搜索日报](https://search.google.com/search-console/performance/search-analytics?resource_id=https%3A%2F%2Fsupplychainsai.com%2F&start_date=20261201&end_date=20261223&metrics=CLICKS%2CIMPRESSIONS%2CPOSITION&breakdown=date)已显示到 12 月 23 日，累计展示 259 次，点击 5 次，点击率 1.9%，平均排名 22.4。上次统计到 8 日，展示 64 次，点击 3 次。9–23 日单独增加 195 次展示、2 次点击。最新日期的数据仍可能调整。
+
+上次之后，日均展示从 8 次增加到 13 次，点击率从 4.69% 降到 1.03%。两段时间各只有 3 次和 2 次点击，单次点击就能显著改变比率。排除最新的 23 日，单看之后两个连续七天，9–15 日为 77 次展示、0 次点击，16–22 日为 114 次展示、2 次点击，展示增长约 48%。后七天仅 20 和 21 日就贡献了 53 次展示。下一周应检查曝光能否维持，以及采购相关页面能否获得更多点击。
+
+### 比较同样长的时间段
+
+用同一个 HTTPS 网站资源、网页文本搜索、全部国家和设备，按 Google 显示的日期比较。整月还没结束，取两个月各自前 21 天。平均排名数字越小，网站平均出现的位置越靠前。
+
+| [统计区间](https://search.google.com/search-console/performance/search-analytics?resource_id=https%3A%2F%2Fsupplychainsai.com%2F&start_date=20261201&end_date=20261221&compare_start_date=20261101&compare_end_date=20261121&metrics=CLICKS%2CIMPRESSIONS%2CPOSITION) | 展示 | 点击 | 点击率 | 平均排名 |
+| --- | ---: | ---: | ---: | ---: |
+| 11 月 1–21 日 | 83 | 1 | 1.2% | 30.4 |
+| 12 月 1–21 日 | 243 | 5 | 2.1% | 22.9 |
+| 12 月 1–7 日 | 56 | 3 | 5.4% | 约 19.9 |
+| 12 月 8–14 日 | 80 | 0 | 0% | 35.6 |
+| 12 月 15–21 日 | 107 | 2 | 1.9% | 15.1 |
+
+第一个七天的排名按每日展示加权估算，另两周用[平台周对周报表](https://search.google.com/search-console/performance/search-analytics?resource_id=https%3A%2F%2Fsupplychainsai.com%2F&start_date=20261215&end_date=20261221&compare_start_date=20261208&compare_end_date=20261214&metrics=CLICKS%2CIMPRESSIONS%2CPOSITION&breakdown=page)复核。16–22 日滚动七天展示 114 次，点击 2 次，距离一周 200 次展示还差 86 次。展示不能换算成独立买家人数，点击也不能直接当成询盘。
+
+- 美国同期 50 → 83 次展示，0 → 1 次点击，平均位置 35.8 → 22.6。全站电脑展示 44 → 175，手机 39 → 67，平板 0 → 1。电脑贡献了新增 160 次展示中的 131 次。没有证据把变化归因于机房位置或某次提速。
+- 12 月的 5 次点击去了 AI 商品目录两次、首页一次、耳机目录一次、[XiaoPa 家用 AI 毛绒玩具](https://supplychainsai.com/products/p-89f59908-9302-45cc-aa92-18752d4c3ed4/)一次。后两次都在 15–21 日。11 月这段时间唯一一次点击去了另一款商品。
+- [Google 生成式 AI 功能报表](https://search.google.com/search-console/performance/search-analytics/ai?resource_id=https%3A%2F%2Fsupplychainsai.com%2F&start_date=20261201&end_date=20261221&compare_start_date=20261101&compare_end_date=20261121)同期展示 5 → 28，点击 0 → 2，12 月点击去了首页和耳机目录。单列观察，不再与全站总数相加，也不推断 ChatGPT 等其他渠道的流量。
+- 12 月 1–21 日，Google 展示的搜索词明细合计只有 46 次展示、0 次点击。Google 隐去了部分低频词，无法把五次点击分给某个词，也看不到搜索者的身份。网页明细合计 261 次展示，按网页分别计数时，同一次搜索可以包含多个页面。全站仍用图表的 243 次。[Google 统计说明](https://support.google.com/webmasters/answer/17010575)
+
+### 下一步先解决买家搜索和访问之间的落差
+
+1. **先看询价和成本。** 8–14 日到 15–21 日，Blog 各网址展示合计 50 → 99，商品详情合计 17 → 5。12 月前 21 天 Blog 合计 173 次展示，0 次点击。12 月 15 日发布的[报价解读](https://supplychainsai.com/blog/how-to-read-oem-quotation/)获得 26 次展示，平均位置 12.2。17 日发布的[耳机生产成本](https://supplychainsai.com/blog/headphones-manufacturing-plant-cost-per-unit/)获得 15 次，平均位置 10.5。这两篇只出现了几天，不能据此断言标题无效。原型到量产指南周展示从 3 增到 9，早先的综合成本指南却从 15 降到 0。先分别跟踪各页下一周表现。
+2. **区分“读懂报价”和“找厂报价”。** 在 Google 逐个选中查询再看网页。`oem quote`（5 次，39.8）和 `oem quotation`（3 次，7.7）都显示报价解读文章。`oem prototyping`（4 次，15.3）显示打样到量产指南。`oem headphone manufacturer` 指向耳机目录（11 月 1 次、84，12 月 4 次、28）。同一个词和同一页面的平均排名可能走向不同，耳机目录所有搜索的平均排名从 17.8 变为 22.1。OEM 服务页已收录，展示却由 3 次变为 0。先单独设计服务页如何说明打样、询价所需资料和服务范围，保留解读文章。若上线，再按相同词与网址、国家和设备比前后完整周，核对点击和实际询盘。没有在本轮改写页面、文章或询盘流程。
+3. **核对两份相似的采购指南。** 12 月 19 日相隔约 17 分钟发布的[早版](https://supplychainsai.com/blog/idea-to-manufactured-product-oem-factory-hk-dongguan/)和[晚版](https://supplychainsai.com/blog/from-idea-to-manufactured-product-hk-dongguan-oem/)标题和摘要相同。取两页 article 区域的可见文字，统一空白并分词后用 Python SequenceMatcher（关闭 autojunk）比较，相似度约 99.2%。早版提到有些合作方付费打样可低至 10 件，晚版只写开模前可付费打样。Google 12 月 22 日分别抓取并选择了两个不同网址。没有证据证明网站因此受到处罚。应由内容负责人先核实打样条件和要长期保留的版本，再决定是否合并、让旧网址转到保留页，并同步地图和内链。没有擅自下线、改文或设置跳转。
+
+### 可抓取、已收录、实际被点击分开核对
+
+- [12 月 18 日已提交网页](https://search.google.com/search-console/index?resource_id=https%3A%2F%2Fsupplychainsai.com%2F&pages=ALL_SUBMITTED_URLS)共 593 个，收录 569 个（96.0%）。23 个已发现未收录的网址包括耳机分页 12 个、AI 分页 2 个、商品 8 个、工厂视频观看页 1 个。逐个请求全部返回 200，都在正式地图中，声明自身为规范网址，未检出 noindex。目录分页初始 HTML 均有商品和翻页链接。页面能打开不能代替 Google 的抓取记录。
+- 另一篇[耳机验样指南](https://supplychainsai.com/blog/oem-headphone-sample-inspection-wecom-20261027/)仍按 10 月 29 日 HTTP 响应头的 noindex 排除。12 月 24 日 Google 实时检查已允许收录。[工厂观看页](https://supplychainsai.com/videos/factory-overview/)单页检查仍未收录，实时测试允许收录且检测到视频。封面 200，MP4 前 2048 字节按请求范围返回 206。两页各请求一次，均收到 Google 加入优先抓取队列的回执，等待真正收录。12 月 21 日视频报表仍为 0 个已收录，两项原因均为视频不在观看页面上。
+- 全部已知网址为 576 个已收录、1,891 个未收录。[已抓取但未收录的 1,857 个网址](https://search.google.com/search-console/index/drilldown?resource_id=https%3A%2F%2Fsupplychainsai.com%2F&item_key=CAMYFyAC)里，Google 给出的 1,000 个不重复样例全部是商品图片接口地址，另外 857 个类型未知。不用屏蔽图片来降低计数。其余为已发现 23、重定向 5、备用网页 4、noindex 2。其他 4xx、404、robots 屏蔽当期均为 0。
+- 重新检查首页、OEM、耳机目录、原抽样商品及成本文章，均已收录且 Google 选定受检 HTTPS 地址。最近抓取日期依次为 12 月 20 日、11 月 7 日、12 月 17 日、11 月 16 日、12 月 1 日。安全问题和人工处置未见异常，路径导航 6 项有效、0 无效。12 月 22 日核心网页指标两类设备均缺真实使用样本。
+- Google 报告总地图读取成功、发现 604 页。此刻官网地图是静态 580（含 528 商品）加 Blog 26（列表及 25 篇文章），合计 606。25 个正文页逐项读取全部正常。三个计数来自不同时间和范围，不能相减计算漏收。Bing 原标签已退回登录页，未取得新后台数据。IndexNow 只读预览识别 553 个商品和文章地址，无提交，不能说 Bing 已接收。两个 www 入口保留参数一次 301，裸域 HTTP 仍为 200，测试子域 CNAME 和验证 TXT 均为 NXDOMAIN，未改 DNS。旧 /sitemap.xml 仍为 404，Google 既有提交使用总地图和静态子地图。
+
+### 后续复算
+
+在仓库根目录运行下列命令，输入 Search Console 的英文或简体中文逐日汇总 CSV。以所选首日开始切分连续七天。报表不会把不足七天的尾段并入完整周。日期必须齐全，导出数据尚未最终确定的日期需由使用者单独标注或排除。
+
+```sh
+python3 scripts/seo-opportunities.py --daily Dates.csv --start 2026-12-01 --end 2026-12-23 --previous-end 2026-12-08
+```
+
+先用旧程序确认无法读取日表，再检查日期缺口、重复日期、零展示和跨期重复计数。按 Google 日报转录 23 行复算，1–8 日为 64/3，1–21 日为 243/5，1–23 日为 259/5（展示/点击），与报表相符。逐日排名已经过舍入，按展示加权只作估算，整期使用 Google 直接显示的数值。工具仅在本地运行，不读取账号凭据、不调用搜索平台，不随网页上线。
+
 ## 12 月 11 日，Google 收录与 11 月同期比较
 
 在原 Chrome 已登录的 `https://supplychainsai.com/` 属性逐个检查。以下五页均显示“网址已在 Google 上”，Google 选定的正式网址都是受检网址。抓取日期按检查报告显示。[Google 网址检查说明](https://support.google.com/webmasters/answer/9012289)
