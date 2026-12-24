@@ -1,3 +1,4 @@
+import { assertApexEdge } from '../release/edge-transport.mjs';
 import { configurationStateHash } from '../release/hosting-configuration.mjs';
 import { isReviewedBlogRoute } from './server-routes.mjs';
 /** Record the reviewed Blog prefix; an explicit maintenance caller may also record the fixed HTTPS upgrade. */
@@ -30,6 +31,27 @@ export function assertBlogConfigurationCheckpoint(
   };
   const before = strip(saved, false);
   const after = strip(current, true);
+  const prior = before.gateway.Domains[0];
+  const next = after.gateway.Domains[0];
+  if (next.AccessType === 'EO') {
+    // Check the unstripped routes too. A transport upgrade cannot also introduce Blog.
+    assertApexEdge(current.gateway.Domains[0]);
+    if (prior.AccessType !== 'EO') {
+      if (
+        !allowHttpsUpgrade ||
+        prior.AccessType !== 'DIRECT' ||
+        prior.Protocol !== 'HTTP_AND_HTTPS' ||
+        prior.Cname !== 'supplychainsai.com.tcbaccess.tencentcloudbase.com' ||
+        !saved.gateway.Domains[0].Routes.some((r) => r.Path === '/blog')
+      ) {
+        throw Error('Unexpected source for apex edge upgrade');
+      }
+      prior.AccessType = next.AccessType;
+      prior.Cname = next.Cname;
+    } else if (prior.Protocol !== next.Protocol) {
+      throw Error('Unexpected edge protocol change');
+    }
+  }
   // An explicit maintenance checkpoint may retain the same site files while recording
   // the one reviewed transport upgrade. Certificates, routes and cache remain exact.
   if (

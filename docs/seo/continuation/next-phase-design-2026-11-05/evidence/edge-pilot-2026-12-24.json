@@ -1,0 +1,128 @@
+{
+  "utc": "2026-12-24T11:38:58.098547+00:00",
+  "errors": [
+    "apex redirect"
+  ],
+  "map_counts": {
+    "/sitemap-index.xml": 2,
+    "/sitemap-0.xml": 580,
+    "/blog/sitemap.xml": 27
+  },
+  "distinct_child_urls": 607,
+  "public_html": [
+    {
+      "path": "/",
+      "status": 200,
+      "canonical": [
+        "https://supplychainsai.com/"
+      ],
+      "h1": 1,
+      "noindex": false,
+      "mapped": true
+    },
+    {
+      "path": "/oem/",
+      "status": 200,
+      "canonical": [
+        "https://supplychainsai.com/oem/"
+      ],
+      "h1": 1,
+      "noindex": false,
+      "mapped": true
+    },
+    {
+      "path": "/headphones/",
+      "status": 200,
+      "canonical": [
+        "https://supplychainsai.com/headphones/"
+      ],
+      "h1": 1,
+      "noindex": false,
+      "mapped": true
+    },
+    {
+      "path": "/products/p-01121e8b-9503-4095-a889-0742a14c7f4c/",
+      "status": 200,
+      "canonical": [
+        "https://supplychainsai.com/products/p-01121e8b-9503-4095-a889-0742a14c7f4c/"
+      ],
+      "h1": 1,
+      "noindex": false,
+      "mapped": true
+    },
+    {
+      "path": "/blog/cost-to-prototype-tool-and-land-a-product-from-china/",
+      "status": 200,
+      "canonical": [
+        "https://supplychainsai.com/blog/cost-to-prototype-tool-and-land-a-product-from-china/"
+      ],
+      "h1": 1,
+      "noindex": false,
+      "mapped": true
+    }
+  ],
+  "apex": {
+    "method": "GET",
+    "path": "/headphones/?page=2&from=seo%20check",
+    "status": 200,
+    "exact301": false
+  },
+  "pilot": [
+    {
+      "method": "GET",
+      "path": "/headphones/?page=2&from=seo%20check",
+      "status": 301,
+      "exact301": true,
+      "head301": true,
+      "https": 200,
+      "same": true,
+      "noindex": true,
+      "cache": "no-cache",
+      "edge": "MISS",
+      "bytes": 125595,
+      "sha256": "1c79b6df0513758b82711d0df7cdfbc14154e68c5252d08635ee21674e494a72"
+    },
+    {
+      "method": "GET",
+      "path": "/products/p-01121e8b-9503-4095-a889-0742a14c7f4c/",
+      "status": 301,
+      "exact301": true,
+      "head301": true,
+      "https": 200,
+      "same": true,
+      "noindex": true,
+      "cache": "no-cache",
+      "edge": "MISS",
+      "bytes": 84132,
+      "sha256": "df054cd7c41206c53e1de44937157ad1a3ec52cf1429efb93b60517d5fd5a76a"
+    },
+    {
+      "method": "GET",
+      "path": "/blog/cost-to-prototype-tool-and-land-a-product-from-china/",
+      "status": 301,
+      "exact301": true,
+      "head301": true,
+      "https": 200,
+      "same": true,
+      "noindex": true,
+      "cache": "no-cache",
+      "edge": "MISS",
+      "bytes": 36611,
+      "sha256": "a78f17326c6e239bd773732a0cc7059a914831d9ef0159979bb2b45eb9190f32"
+    },
+    {
+      "method": "GET",
+      "path": "/favicon.ico",
+      "status": 301,
+      "exact301": true,
+      "head301": true,
+      "https": 200,
+      "same": true,
+      "noindex": true,
+      "cache": "no-cache",
+      "edge": "MISS",
+      "bytes": 3332,
+      "sha256": "1ab3fdd21a673954bd8353b1e170e14b88a9dc1850eb5686e3e8c7038833d8e4"
+    }
+  ]
+}

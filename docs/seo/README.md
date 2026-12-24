@@ -1,5 +1,9 @@
 # SEO / GEO Agent Handoff
 
+## 2026-12-24 · 从采购搜索到询盘
+
+在 Channel 仓库使用 [channel-seo](../../.claude/skills/channel-seo/SKILL.md)。[逐月对照与 Bing 逐网址复查](continuation/next-phase-design-2026-11-05/08-search-and-outcomes.zh-CN.md)记录搜索效果，[网址接入验收](continuation/next-phase-design-2026-11-05/03-discovery-and-urls.zh-CN.md)记录正式域名和测试域名的区别。下面的日期是历史记录。
+
 ## 2026-11-19 current delivery
 
 Use the [November briefing](continuation/next-phase-design-2026-11-05/BRIEFING-2026-11-19.zh-CN.md) for current website changes, search results, performance measurements and open items. The detailed [execution record](continuation/next-phase-design-2026-11-05/EXECUTION.zh-CN.md) links exact deployments and source commits on `feat/seo-foundation`.

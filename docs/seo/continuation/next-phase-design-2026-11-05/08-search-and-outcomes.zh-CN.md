@@ -1,5 +1,41 @@
 # 08 搜索平台与实际业务效果
 
+## 12 月 24 日晚补充，Bing 有展示，尚未看到采购搜索带来的点击
+
+以下复查更新了同日早先记录中的 Bing 登录、地图和测试域状态。Google 表格沿用当天较早下载或查看的报表。没有把浏览器抓取当成搜索平台的新收录记录。
+
+| 证据 | 观察到什么 | 对下一步的影响 |
+| --- | --- | --- |
+| Bing 搜索表现及 AI 引用，9 月 24 日至 12 月 23 日 | 20 次展示全部发生在 12 月 16 日，只有限定本站的 `site:supplychainsai.com`，平均位置 5.5，点击 0，AI 引用 0 | 无法判断是谁查的。Bing 目前看不到采购词带来的访问。入站链接报告无数据，不能断言没有链接 |
+| [站点地图](https://www.bing.com/webmasters/sitemaps?siteUrl=https%3A%2F%2Fsupplychainsai.com%2F) | 12 月 22 日 Bing 总图 604，另列基础子图 580，未报错误或警告。24 日实测基础 580、Blog 27，两份去重 607 | 两次观察日期不同。不能把 604 和 580 相加，不能将差额 3 解释成漏收。下次对比平台最近读取日和新增网址 |
+| [Site Explorer](https://www.bing.com/webmasters/siteexplorer?siteUrl=https%3A%2F%2Fsupplychainsai.com%2F) | 273 个网址，115 已收录，0 错误，9 警告，150 排除。商品目录 246 个中 97 已收录、149 排除。Blog 9 个已收录。工厂视频页 1 个排除，无抓取时间 | 这是站点资源管理器展示的集合。不能用 97 除以全站商品数，也不能把 27 减 9 当作漏收。下次按真实采购需求选择产品和视频逐个查，不批量重提 |
+| IndexNow 通知 | 平台显示约 1,800 次。12 月 16 日约 1,200，17 日 1，18 日 598，21 日 5 条 Blog。平台建议减少批量提交并获得更多优质外部引用 | 仓库没有查到调用本脚本的定时工作流。只读预览在全新状态中识别 554 个适用地址，提交 0 条。先核对现有发送方及去重记录，避免两个程序重复提交。收到通知不能证明收录 |
+
+### 9 条警告的逐项核对
+
+Bing 的数字相加为 274，超过其显示的 273。逐目录可复核 8 条。另 1 条没有唯一对应关系，不能为补足数字把某个已收录的页面改判为警告。上月仅扫描 7 页的 Site Scan 也不属于这组数据。
+
+| 报告网址 | Bing 最近抓取 | 12 月 24 日游客 GET 和处置 |
+| --- | --- | --- |
+| `/teardown-lab` | 12 月 17 日 | 404，旧栏目已下线 |
+| `/teardown-lab/lofree-flow-2-keyboard` | 9 月 28 日 | 404，保留下线状态 |
+| `/teardown-lab/oladance-ows-pro` | 12 月 6 日 | 404，保留下线状态 |
+| `/teardown-lab/clicbot-modular-robot` | 10 月 30 日 | 404，保留下线状态 |
+| `/blue-ocean` | 9 月 20 日 | 404，旧栏目已下线 |
+| `/blue-ocean/lumicogni-desktop-ai-hologram` | 10 月 16 日 | 404，保留下线状态 |
+| `/blue-ocean/somniflow-ai-sleep-pods` | 12 月 19 日 | 404，保留下线状态 |
+| `/login` | 12 月 20 日 | 200，登录界面明确禁止索引，保留 |
+
+抽样复核两个被排除的商品。[Type-C 发光耳机](https://supplychainsai.com/products/p-e293d462-bbef-4442-af11-bdb556cdc650/)和 [BH34 耳机](https://supplychainsai.com/products/p-96acab67-ffc1-4744-a6c4-7e6dc7ba34ec/)在平台都没有上次抓取时间或状态码。两页带尾斜杠和不带尾斜杠都返回 200，带斜杠的正式地址在基础地图且网页声明自身为首选。不能由两个样本推断其余 147 个的原因。下一次检查相同 URL 的抓取时间和索引选择。
+
+Bing 仍把 `/admin` 列在 robots 限制中，详情显示已收录，最后抓取是 10 月 16 日。官网现已允许抓取精确的 `/admin` 和 `/login`，首份 HTML 都有 noindex。此核对只看索引指令，不证明后台的权限校验。Bing 对 `/electronics-toys` 留有 11 月 23 日的 301，官网当前返回 200。两个页面均未明确标为第九条警告。HTTP 和 HTTPS 首页在 Bing 各有一条索引记录。
+
+### 排期和复盘
+
+先用 Google 的真实搜索词与页面组合检查 OEM 服务页。对“学习报价”和“找工厂报价”分别取样。报价和成本指南在 12 月前 21 天分别只有 26 和 15 次展示。两篇不同的同名代工指南待业务确认，保留原文、链接与索引设置。第 7、28 天复看相同国家、设备、词和页面的变化，单列有效询盘，避免将稀疏点击解释成确定因果。
+
+统计工具是 Channel 仓库中的 `scripts/seo-opportunities.py`。它在执行者的电脑读取 Search Console 导出的每日文件，按区间计算，不在网站后台展示，也没有定时拉取。每次保留统计区间、上一次截止日和数据源。
+
 ## 2026 年 12 月 24 日复查，哪些页面获得了搜索点击
 
 [官网的 Google 网页搜索日报](https://search.google.com/search-console/performance/search-analytics?resource_id=https%3A%2F%2Fsupplychainsai.com%2F&start_date=20261201&end_date=20261223&metrics=CLICKS%2CIMPRESSIONS%2CPOSITION&breakdown=date)已显示到 12 月 23 日，累计展示 259 次，点击 5 次，点击率 1.9%，平均排名 22.4。上次统计到 8 日，展示 64 次，点击 3 次。9–23 日单独增加 195 次展示、2 次点击。最新日期的数据仍可能调整。

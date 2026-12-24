@@ -2,6 +2,7 @@ import { isReviewedBlogRoute } from '../blog/server-routes.mjs';
 import { assertStaticDomainCacheScope, planHostingCacheChange } from '../hosting-cache-plan.mjs';
 import { assertMutableCachePolicy } from '../hosting-contract.mjs';
 import { hostingConfigurationIdentity } from '../hosting-recovery.mjs';
+import { assertApexEdge } from './edge-transport.mjs';
 import { assertOrigin, freeze, identity, sha256 } from './input.mjs';
 
 export const errorDocumentPath = 'errors/not-found.html';
@@ -186,6 +187,7 @@ export function assertSafeConfiguration(config, target) {
   )
     throw new Error('Unsafe error document or homepage fallback');
   const domain = domainFor(config, target);
+  if (domain.AccessType === 'EO') return assertApexEdge(domain);
   if (domain.AccessType !== 'DIRECT' || domain.Enable !== true)
     throw new Error('Unsupported hosting access type');
   const staticRoutes = domain.Routes.filter(

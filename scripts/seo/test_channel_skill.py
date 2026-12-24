@@ -1,0 +1,82 @@
+"""Readback guardrails. No live network, no site changes."""
+
+import contextlib
+import importlib.util
+import io
+import json
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+SKILL = (
+    Path(__file__).resolve().parents[2]
+    / ".claude/skills/channel-seo/scripts/readback.py"
+)
+spec = importlib.util.spec_from_file_location("readback", SKILL)
+audit = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(audit)
+
+
+class ReadbackTest(unittest.TestCase):
+    def check_site(self, defect=None):
+        def serve(host, path, secure=True, method="GET"):
+            origin = "https://" + audit.MAIN
+            if not secure:
+                return (
+                    307 if defect == "temporary" else 301,
+                    {
+                        "location": "https://"
+                        + host
+                        + (path.split("?")[0] if defect == "lost" else path)
+                    },
+                    b"",
+                )
+            if path in audit.MAPS:
+                index = path == audit.MAPS[0]
+                tag, entry = ("sitemapindex", "sitemap") if index else ("urlset", "url")
+                urls = audit.MAPS[1:] if index else audit.SAMPLES[:-1]
+                if path == audit.MAPS[2]:
+                    urls = [audit.ARTICLE] + (
+                        [audit.PRODUCT] if defect == "overlap" else []
+                    )
+                links = "".join(
+                    f"<{entry}><loc>{origin}{u}</loc></{entry}>" for u in urls
+                )
+                return 200, {}, f"<{tag}>{links}</{tag}>".encode()
+            headers = {"cache-control": "no-cache"}
+            if host == audit.PILOT and defect != "exposed":
+                headers["x-robots-tag"] = "noindex"
+            if path == audit.PRODUCT and defect == "private":
+                headers["x-robots-tag"] = "none"
+            url = origin + ("/" if defect == "canonical" else path)
+            body = f'<link rel="canonical" href="{url}"><h1>Sample</h1>'.encode()
+            if host == audit.PILOT and defect == "stale":
+                body += b" stale"
+            return 200, headers, body
+
+        output = io.StringIO()
+        with (
+            patch.object(audit, "fetch", side_effect=serve),
+            patch("sys.argv", ["check", "--pilot"]),
+            contextlib.redirect_stdout(output),
+        ):
+            status = audit.main()
+        return status, json.loads(output.getvalue())["errors"]
+
+    def test_healthy(self):
+        self.assertEqual(self.check_site(), (0, []))
+
+    def test_no_false_success(self):
+        for reason in (
+            "temporary",
+            "lost",
+            "overlap",
+            "exposed",
+            "private",
+            "canonical",
+            "stale",
+        ):
+            with self.subTest(reason=reason):
+                code, errors = self.check_site(reason)
+                self.assertEqual(code, 1)
+                self.assertTrue(errors)
