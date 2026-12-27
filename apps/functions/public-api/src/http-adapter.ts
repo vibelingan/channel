@@ -28,8 +28,10 @@ import {
   parseCatalogName,
   resolveCatalogViewer,
 } from './handler.ts';
+import { type WebVitalsConfig, handleWebVitals } from './web-vitals.ts';
 
 export interface PublicHttpConfig extends PublicApiConfig {
+  webVitals?: WebVitalsConfig;
   articles?: PublicArticles;
   salesCapture?: import('@vibelingan-channel/db/sales-inquiry-submission').SalesCaptureScope;
   salesAfterSave?: (kind: 'oem' | 'product', id: string) => Promise<void>;
@@ -643,6 +645,8 @@ export async function handlePublicApiEvent(
   const envelope = isHttpEnvelope(event) ? event : { path: '/api/health', httpMethod: 'GET' };
   const method = requestMethod(envelope);
   const path = new URL(requestPath(envelope), 'https://public-api.invalid').pathname;
+  if (/^\/(?:api\/)?web-vitals\/?$/.test(path))
+    return handleWebVitals(envelope, method, requestPath(envelope), config.webVitals);
   if (/^\/(?:api\/)?catalog-quote-requests\/?$/.test(path))
     return handleQuoteEvent({ ...envelope, httpMethod: method }, config);
   if (method === 'OPTIONS') return optionsResponse(envelope, config);

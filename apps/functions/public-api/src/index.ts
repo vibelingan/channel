@@ -12,6 +12,7 @@ import {
 } from '@vibelingan-channel/db/catalog-seo-pages';
 import { cloudBaseAdapter, cloudStorageSdk, initCloudBase } from '@vibelingan-channel/db/cloudbase';
 import { salesCaptureFromEnv } from '@vibelingan-channel/db/sales-inquiry-submission';
+import { recordWebVitals } from '@vibelingan-channel/db/web-vitals';
 import { setMediaStorage } from '@vibelingan-channel/media-storage';
 import { createCloudBaseMediaStorage } from '@vibelingan-channel/media-storage/cloudbase';
 import { optionalEnv, requireEnv } from '@vibelingan-channel/shared';
@@ -24,6 +25,7 @@ import {
   handlePublicApiEvent,
   parseAllowedOrigins,
 } from './http-adapter.ts';
+import { configureWebVitals } from './web-vitals.ts';
 
 initCloudBase(requireEnv('TCB_ENV'));
 setAdapter(cloudBaseAdapter);
@@ -33,6 +35,9 @@ const catalogPageOrigin = readCatalogSeoPageOrigin(process.env);
 const salesCapture = salesCaptureFromEnv(process.env);
 const salesAfterSave = submissionDelivery(configuredWebsiteDelivery());
 const config: PublicHttpConfig = {
+  webVitals: configureWebVitals(process.env, (sample) =>
+    recordWebVitals(cloudStorageSdk().database(), sample),
+  ),
   ...(optionalEnv('ARTICLE_PUBLIC_READ_ENABLED') === '1'
     ? {
         articles: createCloudBasePublicArticles(

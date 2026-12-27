@@ -5,6 +5,7 @@
   "type": "module",
   "exports": {
     "./acquisition": "./src/acquisition.ts",
+    "./web-vitals": "./src/web-vitals.ts",
     "./catalog-source-staging": "./src/catalog-source-staging.ts",
     "./catalog-classification": "./src/catalog-classification.ts",
     "./category-transaction": "./src/category-transaction.ts",

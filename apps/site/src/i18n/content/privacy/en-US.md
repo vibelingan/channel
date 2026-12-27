@@ -12,6 +12,29 @@ intro: >-
   we collect when you use the site, why, where it is processed, how long we
   keep it, and how to ask us to see, correct or delete it.
 
+# Only rendered in a build with optional performance measurement configured.
+performance:
+  updated: 28 December 2026
+  heading: Optional performance measurement
+  purpose: >-
+    Help us improve loading speed, response to taps and clicks, and layout stability.
+    This is off by default. You can use the site and send an inquiry either way.
+  details: >-
+    If you opt in, we may send these measurements to our own site when you leave
+    a public page or switch tabs. We group results by page type, screen size
+    category and site version for up to 28 days. The report contains no page
+    addresses, form entries or visitor IDs. We use no analytics cookies.
+  choice: >-
+    This browser remembers your choice in local storage. Uncheck the box here
+    or clear this site's data to stop future reports. We cannot identify your
+    past visits in the totals.
+  label: Allow performance measurement in this browser
+  enabled: On for future visits to public pages when signed out.
+  disabled: Off. No performance reports will be sent.
+  blocked: Your browser's privacy signal prevents performance reports.
+  error: We couldn't confirm your choice. Clear this site's data to remove any previous permission.
+  noScript: Turn on JavaScript to change this setting. No performance reports run without it.
+
 sections:
   - heading: What we collect
     items:

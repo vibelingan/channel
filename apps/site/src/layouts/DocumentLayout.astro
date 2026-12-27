@@ -1,4 +1,5 @@
 ---
+import { webVitalsPage } from '../lib/web-vitals/page.ts';
 import { getCatalogContent } from '../i18n/catalog.ts';
 import {
   type PageDescriptor,
@@ -61,6 +62,15 @@ const serializedDescriptor = serializePageDescriptor(page);
 const siteOrigin = Astro.site ?? Astro.url.origin;
 const canonicalUrl = new URL(resolveCanonicalUrl(page.canonicalPath, siteOrigin));
 const socialImageUrl = new URL(socialImage.path, siteOrigin);
+
+const vitals = import.meta.env.PUBLIC_WEB_VITALS === '1'
+  ? webVitalsPage(
+      page,
+      canonicalUrl.origin,
+      process.env.CHANNEL_BUILD_SHA || process.env.GITHUB_SHA,
+      import.meta.env.PUBLIC_WEB_VITALS_SAMPLE_PERCENT,
+    )
+  : undefined;
 
 const homeUrl = new URL('/', siteOrigin).href;
 const orgId = `${homeUrl}#organization`;
@@ -180,10 +190,21 @@ const serializedSchemaGraph = JSON.stringify(schemaGraph).replaceAll('<', '\\u00
     <title>{title}</title>
     <slot name="head" />
   </head>
-  <body class="h-full antialiased">
+  <body class="h-full antialiased" data-web-vitals={vitals && JSON.stringify(vitals)}>
     <slot />
 
     <script>
+      import { startWebVitals } from '../lib/web-vitals/client.ts';
+      import { bindPerformanceChoice } from '../lib/web-vitals/consent.ts';
+      // Use the locally built ESM asset without an eager metrics dependency.
+      import metricsUrl from 'web-vitals?url';
+      if (import.meta.env.PUBLIC_WEB_VITALS === '1') {
+        const choice = document.querySelector<HTMLInputElement>('#performance-choice');
+        const status = document.querySelector<HTMLElement>('#performance-status');
+        if (choice && status) bindPerformanceChoice(window, choice, status);
+        else startWebVitals(window, () => import(/* @vite-ignore */ metricsUrl));
+      }
+
       // Fonts enhance the existing system-font fallback, never gate page parsing,
       // hydration or navigation when the external stylesheet host is unreachable.
       const enhanceFonts = () => {

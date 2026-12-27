@@ -1,5 +1,53 @@
 # 06 页面性能：先看基准，再逐段优化
 
+## 官网自己统计页面体验，默认关闭
+
+目标是让运营人员看出同一版商品页在手机和桌面的差异。原来的公开页面只有页面类型和收录规则，站内没有性能授权。已查本地 GA4 分支的 `9d6aefa7`，那套脚本直接加载 Google 标签。这里沿用现有隐私声明对分析 Cookie 的限制，询盘授权仅用于询盘。三处程序都属于 Channel，不调用模型。
+
+1. 访客打开可收录页面。公共布局 `DocumentLayout.astro` 只提供固定模板和构建版本，访客已同意且属于外部流量时，页面加载完才按比例加载同站打包的 [web-vitals](https://github.com/GoogleChrome/web-vitals)。记录第一段前台访问，到首次隐藏最多发一次。使用同源地址，不带 Cookie、来源页、网址、用户输入或登录凭据。发送失败放弃，不重试。
+2. 官网公开接口 `POST /api/web-vitals` 检查开关、来源、版本、字段和大小。来源和同意字段不能证明请求来自真人。应用在服务端用已有 CloudBase 身份，在[一个事务](https://docs.cloudbase.net/database/transaction)中读取当天统计、检查额度并替换整份统计。每次正常写入为开始、读、写、提交，冲突由已安装的数据库 SDK 最多重试三次。服务端不存单次明细、IP 或访客标识。网关日志和滥用流量另需在启用前检查。
+3. 获客后台验证操作人权限后，在服务端调用 `readWebVitalsReport(db, days)`。按模板、设备和版本合并每个值的频次。每个指标从小到大取第 `ceil(n * 0.75)` 项。例子中，四次访问仅一次点击并测得 160 毫秒，另外三次未交互，交互样本为 1，p75 为 160 毫秒。没有读数时单列无交互和无法测量，p75 留空。少量样本只供诊断，不能判定全站或 Google 体验报告达标。
+
+### 获客后台接入约定
+
+本模块只写公开采集路由、私有数据库函数和命令行。主会话把下列读取放在后台已有的授权检查之后，不要把数据库身份、原始集合或报表接到访客接口。
+
+```ts
+import { readWebVitalsReport } from '@vibelingan-channel/db/web-vitals';
+
+// Run on the server after revalidating the signed-in user's current access.
+const report = await readWebVitalsReport(cloudStorageSdk().database(), days);
+```
+
+- 由获客后台核验现有登录凭据并查当前用户状态与报表权限。建议主会话在 `apps/functions/admin/src/handler.ts` 的 `authenticate` 和 `revalidateSession` 之后接入读取，首版只允许 `claims.role === 'admin'`。现有 `canAccessAdmin` 还允许 contributor 进入后台，单靠页面可见性会扩大读取范围。匿名、停用或无权用户不能触发读取。服务端用已有 Channel 环境的 Node SDK，只读取本环境的 `webVitalsDaily`。公开 API 不接受后台凭据，没有公开读数路由。后台响应应禁止共享缓存。浏览器只取报表，不直接连数据库。
+- `days` 是 1 至 28 的整数，默认 7。含今天，按服务端 UTC 日期统计，今天尚未结束。每个日期只读一个指定文档，最多 28 次。服务端自行生成时间，不能把测试用的第三个参数透传给网页。返回 `{from, through, rows}`，两端都是 YYYY-MM-DD。成功且 `rows: []` 表示该窗口没有样本。未配置、无权限、数据库异常和数据损坏应分别报告，不能一律显示成零。
+- 每行有 `template`（home、marketing、product、collection、article、blog、video）、`device`（mobile 表示初始窗口小于 768 CSS 像素，其余为 desktop）、`version`（页面构建 SHA）、`samples`（收到的有效页面报告数）、`noInteraction`（浏览器确认没有交互）和 `inpUnavailable`（没有可靠交互读数）。`lcpMs` 表示最大内容出现时间，`inpMs` 表示交互到画面响应的时间，均为毫秒。`cls` 表示布局偏移，保留千分位。每项是 `{n, p75}`，无有效值时为 `{n:0,p75:null}`。应始终显示各自的 n。界面不能把 null 变成零或判为达标。每行满足 `samples = inpMs.n + noInteraction + inpUnavailable`。不提供独立访客人数，也不和询盘、账户或搜索词逐人关联。
+- 网站只采集主动授权后抽中的匿名页面。登录、自动测试、浏览器隐私信号、站点标记的内部流量和已知预览入口会跳过。窗口首次隐藏后不再重复发送。未加载完便退出、浏览器不支持或网络失败会少计。公网请求可伪造，未标记的内部访问仍有混入风险。数据用于观察趋势，不代表所有买家。
+
+### 启用和停用
+
+1. 先由负责人确认英文隐私说明、抽样率和保存期限。确认同站 `/api/web-vitals` 转发到 public-api，网关另有限流并控制日志留存。只在隔离环境先验证。禁止客户端直接读写新集合 `webVitalsDaily`，服务端采集身份需读写，报表仅需读，定期清理需读和删除。不要授予浏览器这些权限。
+2. 在受信任的运维环境，用 `TCB_ENV` 指向指定环境，由平台身份或安全注入的短期凭据供现有 Node SDK 使用。下列命令分别读取七天 JSON 和清理过期统计。清理任务由运维每天 UTC 零点后执行并监控失败，停采后仍要继续到最后一批过期。程序按 UTC 天数循环复用 28 个文档，读数严格排除过期日。清理命令逐一在事务内核对日期后才删除，避免误删并发写入的新一天。没有新访问且清理未运行时，物理记录会留在库里。确认调度和过期读回后才允许声明清理已就绪。
+
+```sh
+pnpm --filter @vibelingan-channel/db exec tsx src/web-vitals-cli.ts --days 7
+pnpm --filter @vibelingan-channel/db exec tsx src/web-vitals-cli.ts --prune
+```
+
+3. public-api 需同时配置 `WEB_VITALS_ENABLED=1`、`WEB_VITALS_RETENTION_READY=1`、`WEB_VITALS_ORIGIN`（唯一的 HTTPS 官网源地址，无结尾斜线）和 `WEB_VITALS_VERSIONS`（最多四个当前允许的 8 到 40 位小写十六进制版本，以逗号分隔）。静态网站与独立 Blog 各自构建，版本取 `CHANNEL_BUILD_SHA` 或 `GITHUB_SHA`，应逐个加入允许列表。Blog 在服务端渲染页面时也需要这个版本环境变量。请求体上限 512 字节，每个实例每分钟最多交给数据库 60 次，全站事务只接受每分钟 30 份，每天 1500 份。成功 204，超额 429 并给出 Retry-After。无自动重试。
+4. 网站与 Blog 构建同时设置 `PUBLIC_WEB_VITALS=1` 和 `PUBLIC_WEB_VITALS_SAMPLE_PERCENT`（1 至 100 的整数百分比）。访客在 `/privacy/#performance` 自愿开启，浏览器本地只保存 `channel.performance.v1=yes`。从后续页面开始抽样，取消时删除该值并通知其他标签页。站点可另提供 `window.channelPerformanceConsent()` 否决采集。存在该函数时只接受 `{granted:true,audience:'external'}`，改变决定时派发 `channel:performance-consent-change`。这个函数不能替访客勾选。关闭服务端开关可立即停止入库，随后重新构建并发布关闭采集的两套页面，旧缓存仍可能尝试发送。
+5. 上线前由主会话核对真实手机、桌面、慢网、跨标签撤销和首屏，确认网关收到同源无 Cookie、无 Referer 的合法 POST，云端身份能入库，后台只有获准用户可读，且一次访问只多一条统计。验证静态站与 Blog 的不同版本、空值、故障和定期删除。未通过前保持关闭。
+
+### 本地验证与审查
+
+以下是基于 `5fb2287d` 的本地测试，使用两件商品的测试目录，未启用云端采集。结果不能用作真实访客的速度基准。
+
+- 对比原版、默认关闭和启用三次网站构建。关闭时 23 份 HTML 中 22 份逐字节相同，隐私页多一个空白字节，没有页面引用测量脚本。启用时首页压缩后从 30,503 增至 31,810 字节，分类页增加 1,259 字节，商品页增加 1,257 字节。审查时把授权判断合入已有布局脚本，三个页面都没有增加首屏外部脚本请求。获准且抽中的页面在加载后再取同站 3,342 字节的压缩测量库。静态站、Blog 和 public-api 均构建成功，默认配置调用已打包的采集路由返回 404。
+- 核对 `DocumentLayout.astro`、`privacy.astro` 和 `privacy/en-US.md`。在模拟网页中用构建出的脚本测试勾选、撤销和清空本地存储。另在临时副本去掉主动同意检查，测试按预期失败。把“没有 INP 就是没有交互”改成“只有浏览器确认交互次数为零才计未交互，缺少可靠读数另计无法测量”。
+- 以 390 和 1440 像素窗口各模拟 10 次访问，输入模拟的浏览器性能事件，实际运行打包脚本和测量库，通过本机 HTTP 发送至 `public-api/src/http-adapter.ts`，用 `packages/db/src/web-vitals.ts` 聚合到内存。限速约 200 KB/s 并加入 150 毫秒延迟，每份请求体 164 至 167 字节，往返约 153 至 172 毫秒。每组 5 次无交互、5 次测得交互，读回的交互样本数均为 5。另测未同意、断网、加载失败和跨标签撤销。未测真机渲染时间或真实公网体验。
+- 站点相关用例 162 项、公开 API 219 项、聚合与数据库接口 4 项通过。类型检查和 `pnpm verify:cloudbase-sdk` 通过。用已安装的 Node SDK 替换网络传输，核对写入、读回、未确认写入回滚、停采后清理和命令行输出。未核验云端身份和生产权限。
+- 另一次整站测试自动启动无界面 Chromium，发现后已停，停止前阿里巴巴目录同步用例出现等待状态，原因未查明。仓库工程检查报告 28 项，较其基线多出的 18 项均在本次未改动的文件中。没有修改无关代码或检查基线。
+
 ## 12 月 24 日，哪些速度能够验证
 
 同一篇样品检查文章的两张网页图片合计从约 2.92 MB 减到 160 KB。首图随初始 HTML 优先加载，后文图片按需取。第一轮手机模拟中主要内容显示用时从 17.31 秒降至 4.54 秒，后续另批样本见下表。AI 目录另做了样式裁剪。两项改动均不能证明全站真实访客更快 30%。本轮测试域验证的是跳转、内容一致和缓存行为，没有做美国整页对照。

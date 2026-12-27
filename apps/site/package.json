@@ -41,6 +41,7 @@
     "react-dom": "^19.2.6",
     "react-hook-form": "7.87.0",
     "tailwindcss": "^4.3.0",
+    "web-vitals": "6.2.3",
     "zod": "3.25.76",
     "@astrojs/node": "10.1.4"
   },

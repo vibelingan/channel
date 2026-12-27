@@ -3,10 +3,16 @@ import SiteFooter from '../components/SiteFooter.astro';
 import SiteHeader from '../components/SiteHeader.astro';
 import { getPrivacyContent } from '../i18n/privacy.ts';
 import { DEFAULT_LOCALE, getSiteContent } from '../i18n/site.ts';
+import { webVitalsConfigured } from '../lib/web-vitals/page.ts';
 import BaseLayout from '../layouts/BaseLayout.astro';
 
 const site = getSiteContent(DEFAULT_LOCALE);
 const privacy = getPrivacyContent(DEFAULT_LOCALE);
+const showPerformance = import.meta.env.PUBLIC_WEB_VITALS === '1' && webVitalsConfigured(
+  process.env.CHANNEL_BUILD_SHA || process.env.GITHUB_SHA,
+  import.meta.env.PUBLIC_WEB_VITALS_SAMPLE_PERCENT,
+);
+const settings = privacy.performance;
 const brand = site.brand;
 const seoTitle = `Privacy Notice | ${brand.name}`;
 const seoDescription =
@@ -16,8 +22,25 @@ const seoDescription =
   <SiteHeader brand={site.brand} nav={site.nav} />
   <main data-privacy-page class="mx-auto max-w-3xl px-4 py-16 sm:px-6 sm:py-20 lg:px-8">
     <h1 class="font-display text-3xl font-bold text-ink sm:text-4xl">{privacy.heading}</h1>
-    <p class="mt-2 text-sm text-ink-muted">Last updated {privacy.updated}</p>
+    <p class="mt-2 text-sm text-ink-muted">Last updated {showPerformance ? settings.updated : privacy.updated}</p>
     <p class="mt-6 text-base leading-relaxed text-ink-soft">{privacy.intro}</p>
+    {showPerformance && (
+      <section id="performance" class="mt-10" aria-labelledby="performance-heading">
+        <h2 id="performance-heading" class="font-display text-xl font-semibold text-ink">{settings.heading}</h2>
+        <p id="performance-purpose" class="mt-4 text-base leading-relaxed text-ink-soft">{settings.purpose}</p>
+        <p class="mt-2 text-sm leading-relaxed text-ink-soft">{settings.details}</p>
+        <p class="mt-2 text-sm leading-relaxed text-ink-soft">{settings.choice}</p>
+        <label class="mt-4 flex cursor-pointer items-center gap-3 py-3 text-base font-semibold text-ink">
+          <input id="performance-choice" type="checkbox" disabled autocomplete="off"
+            aria-describedby="performance-purpose performance-status" class="h-5 w-5 shrink-0 accent-brand-600" />
+          {settings.label}
+        </label>
+        <p id="performance-status" role="status" class="text-sm text-ink-soft"
+          data-on={settings.enabled} data-off={settings.disabled}
+          data-blocked={settings.blocked} data-error={settings.error}></p>
+        <noscript>{settings.noScript}</noscript>
+      </section>
+    )}
     {
       privacy.sections.map((section) => (
         <section class="mt-10">

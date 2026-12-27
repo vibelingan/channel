@@ -8,6 +8,19 @@ export interface PrivacyContent {
   updated: string;
   heading: string;
   intro: string;
+  performance: {
+    updated: string;
+    heading: string;
+    purpose: string;
+    details: string;
+    choice: string;
+    label: string;
+    enabled: string;
+    disabled: string;
+    blocked: string;
+    error: string;
+    noScript: string;
+  };
   sections: Array<{
     heading: string;
     items: Array<{ title: string; body: string }>;
