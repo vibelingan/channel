@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { createHash, randomUUID } from 'node:crypto';
 import test from 'node:test';
 import { setTimeout as wait } from 'node:timers/promises';
-import { processOne, runWorkerPool } from '../../apps/ai-worker/src/worker.ts';
+import { handleOutboxItem, processOne, runWorkerPool } from '../../apps/ai-worker/src/worker.ts';
 import { FakeEngine } from '../../packages/ai-engine/src/fake-engine.ts';
 import { createStoreWithDatabase } from '../../packages/ai-store/src/docstore-driver.ts';
 import { selectAiStore } from '../../packages/ai-store/src/index.ts';
@@ -271,11 +271,10 @@ check(
           pollMs: 2,
           shouldStop: () => done >= ids.length || failures.length > 0 || Date.now() >= deadline,
           onError: (e) => failures.push(e),
-          step: async () => {
-            const status = await processOne(store, engine, cfg);
-            if (status === 'processed') done++;
-            else assert.equal(status, 'idle');
-            return status;
+          claim: () => store.claimNextOutbox(cfg.leaseSeconds),
+          handle: async (item) => {
+            assert.equal(await handleOutboxItem(store, engine, cfg, item), 'processed');
+            done++;
           },
         },
         2,

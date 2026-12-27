@@ -11,7 +11,7 @@ import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { chromium } from '@playwright/test';
 import { createAiBffServer } from '../../apps/ai-bff/src/server.ts';
-import { processOne, runWorkerPool } from '../../apps/ai-worker/src/worker.ts';
+import { handleOutboxItem, runWorkerPool } from '../../apps/ai-worker/src/worker.ts';
 import { createServer } from '../../apps/site/node_modules/vite/dist/node/index.js';
 import { FakeEngine } from '../../packages/ai-engine/src/fake-engine.ts';
 import { createStoreWithDatabase } from '../../packages/ai-store/src/docstore-driver.ts';
@@ -178,7 +178,8 @@ try {
   pool = runWorkerPool(
     {
       pollMs: config.pollMs,
-      step: () => processOne(jobs.store, engine, config),
+      claim: () => jobs.store.claimNextOutbox(config.leaseSeconds),
+      handle: (item) => handleOutboxItem(jobs.store, engine, config, item),
       shouldStop: () => stop,
       onError: (e) => errors.push(String(e)),
     },

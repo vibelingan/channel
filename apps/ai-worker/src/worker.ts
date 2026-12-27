@@ -305,6 +305,16 @@ export async function processOne(
 ): Promise<'idle' | 'processed' | 'retried' | 'dead_letter'> {
   const item = await store.claimNextOutbox(config.leaseSeconds);
   if (!item) return 'idle';
+  return handleOutboxItem(store, engine, config, item);
+}
+
+/** Run one claimed job to its end. The pool claims; this never reads the queue. */
+export async function handleOutboxItem(
+  store: AiStorePort,
+  engine: ConversationEngine,
+  config: WorkerConfig,
+  item: OutboxItem,
+): Promise<'processed' | 'retried' | 'dead_letter'> {
   try {
     if (item.type === 'start_run') {
       await startRun(store, engine, item, config);
@@ -1069,40 +1079,35 @@ async function retryStartupStep(
   }
 }
 
-export interface WorkerLoopOptions {
-  step: () => Promise<'idle' | 'processed' | 'retried' | 'dead_letter'>;
-  pollMs: number;
-  shouldStop: () => boolean;
-  sleep?: (ms: number) => Promise<void>;
-  onError?: (error: unknown, databaseUnavailable: boolean) => void;
-}
+/**
+ * How often a resting pool asks the database for work. Every empty poll is one
+ * billed read, around the clock: 1 s is 86,400 reads a day for one instance.
+ */
+export const IDLE_POLL_MS = 1_000;
 
 /**
- * The worker's main loop. A failed iteration is logged and retried after a
- * growing pause instead of ending the process: while the database is out every
- * iteration fails the same way, and exiting would only have CloudRun restart
- * the worker into the same outage.
+ * How long after its last job the pool keeps asking at `pollMs`. A visitor in
+ * a conversation asks again within minutes, and should not wait for a resting
+ * poll each time.
  */
-export async function runWorkerLoop(options: WorkerLoopOptions): Promise<void> {
-  const sleep = options.sleep ?? delay;
-  const onError =
-    options.onError ??
-    ((error: unknown, databaseUnavailable: boolean) =>
-      logFailure('worker_iteration_failed', error, { databaseUnavailable }));
-  let consecutiveFailures = 0;
-  while (!options.shouldStop()) {
-    try {
-      const disposition = await options.step();
-      consecutiveFailures = 0;
-      if (disposition === 'idle') await sleep(options.pollMs);
-    } catch (error) {
-      consecutiveFailures += 1;
-      onError(error, isDatabaseUnavailable(error));
-      await sleep(
-        Math.min(MAX_BACKOFF_MS, options.pollMs * 2 ** Math.min(consecutiveFailures, 10)),
-      );
-    }
-  }
+export const ACTIVE_WINDOW_MS = 120_000;
+
+export interface WorkerLoopOptions<T = OutboxItem> {
+  /** Ask the store for the next job; null when nothing is due. */
+  claim: () => Promise<T | null>;
+  /** Run one claimed job to its end. */
+  handle: (item: T) => Promise<unknown>;
+  /** Pause between empty polls while the pool is active. */
+  pollMs: number;
+  /** Pause between empty polls while resting. Never shorter than `pollMs`. */
+  idlePollMs?: number;
+  /** See ACTIVE_WINDOW_MS. */
+  activeWindowMs?: number;
+  now?: () => number;
+  shouldStop: () => boolean;
+  sleep?: (ms: number) => Promise<void>;
+  /** Must not throw; if it does, the pool ends with that error. */
+  onError?: (error: unknown, databaseUnavailable: boolean) => void;
 }
 
 // Keep headroom in the shared ten-connection store pool. This is a per-process cap.
@@ -1113,9 +1118,87 @@ function checkConcurrency(value: number): number {
   return value;
 }
 
-export async function runWorkerPool(options: WorkerLoopOptions, concurrency = 1): Promise<void> {
-  const count = checkConcurrency(concurrency);
-  await Promise.all(Array.from({ length: count }, () => runWorkerLoop(options)));
+/**
+ * The worker's main loop: ONE poller claims jobs and up to `concurrency` of
+ * them run at once. It used to be `concurrency` loops that each polled on
+ * their own, so an idle worker read the database `concurrency` times per
+ * `pollMs` all day (4 loops at 250 ms: 1.38 million reads a day).
+ *
+ * The pool is active while a job runs and for `activeWindowMs` after the last
+ * one, and polls every `pollMs`; otherwise it rests and polls every
+ * `idlePollMs`. A found job is followed by the next poll at once, so jobs
+ * queued together are claimed one after another with no pause in between.
+ *
+ * One poll at a time: a poll that hangs holds up new jobs until the store
+ * gives up on it (the document store after 5 s, then one more try), where the
+ * other loops used to carry on. Running jobs are not affected.
+ *
+ * A failed poll is logged and retried after a growing pause instead of ending
+ * the process: while the database is out every poll fails the same way, and
+ * exiting would only have CloudRun restart the worker into the same outage.
+ */
+export async function runWorkerPool<T = OutboxItem>(
+  options: WorkerLoopOptions<T>,
+  concurrency = 1,
+): Promise<void> {
+  const slots = checkConcurrency(concurrency);
+  const sleep = options.sleep ?? delay;
+  const now = options.now ?? Date.now;
+  const onError =
+    options.onError ??
+    ((error: unknown, databaseUnavailable: boolean) =>
+      logFailure('worker_iteration_failed', error, { databaseUnavailable }));
+  const idlePollMs = Math.max(options.pollMs, options.idlePollMs ?? IDLE_POLL_MS);
+  const activeWindowMs = options.activeWindowMs ?? ACTIVE_WINDOW_MS;
+  const running = new Set<Promise<void>>();
+  let lastWorkAt = Number.NEGATIVE_INFINITY;
+  let failedClaims = 0;
+  const reporterFailures: unknown[] = [];
+
+  // The stop check comes only before a claim: a job that a claim already
+  // returned is always handled, or it would sit leased until the lease expires.
+  while (!options.shouldStop() && reporterFailures.length === 0) {
+    if (running.size >= slots) {
+      await Promise.race(running);
+      continue;
+    }
+    let item: T | null;
+    try {
+      item = await options.claim();
+      failedClaims = 0;
+    } catch (error) {
+      failedClaims += 1;
+      onError(error, isDatabaseUnavailable(error));
+      await sleep(Math.min(MAX_BACKOFF_MS, options.pollMs * 2 ** Math.min(failedClaims, 10)));
+      continue;
+    }
+    if (item !== null) {
+      const claimed = item;
+      lastWorkAt = now();
+      // A failed job is reported and its slot freed; the store has already
+      // rescheduled it, or its lease runs out and it is claimed again.
+      const task: Promise<void> = Promise.resolve()
+        .then(() => options.handle(claimed))
+        .then(
+          () => undefined,
+          (error: unknown) => onError(error, isDatabaseUnavailable(error)),
+        )
+        .catch((error: unknown) => {
+          reporterFailures.push(error);
+        })
+        .finally(() => {
+          lastWorkAt = now();
+          running.delete(task);
+        });
+      running.add(task);
+      continue;
+    }
+    const active = running.size > 0 || now() - lastWorkAt < activeWindowMs;
+    await sleep(active ? options.pollMs : idlePollMs);
+  }
+  // Let running answers finish before the caller retires the store.
+  await Promise.all(running);
+  if (reporterFailures.length > 0) throw reporterFailures[0];
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {
@@ -1266,7 +1349,8 @@ if (import.meta.url === `file://${process.argv[1]}`) {
     console.log(JSON.stringify({ level: 'info', event: 'worker_started', concurrency }));
     await runWorkerPool(
       {
-        step: () => processOne(store, engine, config),
+        claim: () => store.claimNextOutbox(config.leaseSeconds),
+        handle: (item) => handleOutboxItem(store, engine, config, item),
         pollMs: config.pollMs,
         shouldStop: () => stopping.signal.aborted,
         sleep: (ms) => delay(ms, stopping.signal),

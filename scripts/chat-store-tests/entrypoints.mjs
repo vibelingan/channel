@@ -17,7 +17,9 @@ Object.assign(process.env, {
   AI_CHAT_START_MODE: mode,
   AI_WORKER_POLL_MS: '40',
   AI_SSE_POLL_MS: '40',
-  AI_SSE_MAX_DURATION_MS: '900',
+  // A resting worker asks for work once a second (IDLE_POLL_MS), whatever
+  // AI_WORKER_POLL_MS says: the stream must outlast one such pause and the answer.
+  AI_SSE_MAX_DURATION_MS: '2500',
 });
 const cold = `${process.env.SCRATCH}/apps`;
 const require = createRequire(`${cold}/ai-bff/dist/server.js`);

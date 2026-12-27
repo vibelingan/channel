@@ -8,8 +8,12 @@ mechanics are in `docs/agents/cloudbase.md`.
 
 - The widget on the site talks to **ai-bff**; **ai-worker** runs the model.
   Both are CloudRun services in the one CloudBase environment. They deploy by
-  pushing a tag `ai-cloudrun-deploy-<date>-<n>` (workflow *Deploy AI
-  CloudRun*), not by pushing `test`.
+  starting the workflow *Deploy AI CloudRun* by hand on `test`
+  (`storage=docstore-serve`, `collection` = the `AI_DOCSTORE_NAMESPACE`
+  variable), not by pushing `test`. While a chat collection is configured the
+  workflow refuses a deploy tag (`ai-cloudrun-deploy-<date>-<n>` is the old
+  PostgreSQL path); only the read-only `ai-cloudrun-deploy-inspect-*` tags
+  still work.
 - The worker reads company knowledge from the VibeKB server
   (`kb.supplychainsai.com/mcp`) with a **read-only key** (`VIBEKB_PUBLIC_API_KEY`,
   prefix `kbpub_`). That key is bound, on the KB server, to one workspace:
@@ -67,3 +71,39 @@ model's raw text when a turn throws: that is how the blank reply was found.
 When a turn fails, find out which of three it is before touching code: the
 knowledge base (search it directly with the read-only key), the model (replay
 and print its raw text), or the worker (cold start, deploy in progress).
+
+## Database reads when nobody is chatting
+
+Symptom: the CloudBase console shows database reads of the environment far
+above what visitors could cause, flat around the clock.
+
+- The worker finds work by asking the chat collection for due jobs. Every
+  empty poll is one billed read, all day, so count pollers and pauses before
+  suspecting traffic: reads a day = pollers × 86,400 ÷ pause in seconds.
+- One poller per worker instance (`runWorkerPool` in
+  `apps/ai-worker/src/worker.ts`) polls every 250 ms while a job runs and for
+  two minutes after the last one, and once a second otherwise
+  (`IDLE_POLL_MS`, `ACTIVE_WINDOW_MS`). An idle instance makes 86,400 reads a
+  day, whatever `AI_WORKER_CONCURRENCY` is. The first question after two
+  quiet minutes is picked up within 1 s instead of 250 ms.
+- Up to `8e6be5c3` each of the `AI_WORKER_CONCURRENCY` loops polled on its
+  own every 250 ms: 4 loops made 1.38 million reads a day. The console showed
+  1.30–1.43 million a day from 2026-12-20, after the chat moved from
+  PostgreSQL to the document database (30–90 thousand a day before).
+- `AI_WORKER_POLL_MS` is read by the worker, but a deploy cannot set it: the
+  manifest lists every variable and the deploy replaces all others.
+- Not on an idle timer: `/readyz` reads one document per call, and the deploy
+  configures no HTTP probe for it; the BFF's rate limits are two small
+  transactions per request. While a question is being answered the worker
+  checks its claim every 200 ms (2 reads), the BFF's event stream polls every
+  250 ms (`AI_SSE_POLL_MS`, 1–2 reads) and the poller is at 250 ms: about 20
+  reads a second for the length of one answer.
+- One poll runs at a time. A poll that hangs holds up new questions until the
+  store gives up on it (document store: 5 s, then one more try); answers
+  already running go on. A poll that fails both tries is logged as
+  `worker_iteration_failed`; one that succeeds on the second try leaves no
+  line.
+- To measure without the cloud: the offline fixture in
+  `scripts/chat-store-tests/fixture.mjs` runs the real driver and database
+  SDK; wrap `engine.execute` and count `database.getDocument` calls whose
+  query has `stream: 'jobs'`.

@@ -14,7 +14,7 @@ import {
   KB_EVIDENCE_MAX_AGE_MS_DEFAULT,
   createWorkerHealthServer,
   isRetryableStartupError,
-  runWorkerLoop,
+  runWorkerPool,
 } from './worker.ts';
 
 type Outcome = 'idle' | 'processed' | Error;
@@ -29,13 +29,14 @@ async function runScripted(outcomes: Outcome[]) {
   const delays: number[] = [];
   const failures: boolean[] = [];
   let iterations = 0;
-  await runWorkerLoop({
-    step: async () => {
+  await runWorkerPool({
+    claim: async () => {
       const next = outcomes[iterations];
       iterations += 1;
       if (next instanceof Error) throw next;
-      return next ?? 'idle';
+      return next === 'processed' ? 'job' : null;
     },
+    handle: async () => {},
     pollMs: 10,
     shouldStop: () => iterations >= outcomes.length,
     sleep: async (ms) => {

@@ -19,7 +19,7 @@ One environment serves supplychainsai.com and is the owner's test environment; d
 
 ### Site assistant and public knowledge
 
-The "Ask our AI" widget: which services run it, how the read-only knowledge key and the public workspace decide what it may read, how to question the live assistant without a browser, how to replay with the real model, and the failures already diagnosed. See `docs/agents/assistant.md`.
+The "Ask our AI" widget: which services run it, how the read-only knowledge key and the public workspace decide what it may read, how to question the live assistant without a browser, how to replay with the real model, the failures already diagnosed, and what the worker's polling costs in database reads. See `docs/agents/assistant.md`.
 
 ### Intermittent CI test failures
 
