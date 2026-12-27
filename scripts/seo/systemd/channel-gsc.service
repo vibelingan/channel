@@ -1,0 +1,17 @@
+[Unit]
+Description=Update Channel search reports for supplychainsai.com
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=channel-insights
+WorkingDirectory=/opt/channel/packages/db
+EnvironmentFile=/run/channel-insights/gsc.env
+ExecStart=/usr/bin/node --import tsx src/gsc-cli.ts --sync
+TimeoutStartSec=4min
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=strict
+UMask=0077

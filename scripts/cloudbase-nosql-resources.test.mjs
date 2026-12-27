@@ -388,7 +388,11 @@ test('ensureNoSqlResources creates missing resources and verifies the resulting 
   const messages = [];
   ensureNoSqlResources(callTool, (message) => messages.push(message));
 
-  assert.equal(REQUIRED_NOSQL_RESOURCES.length, 33);
+  assert.equal(REQUIRED_NOSQL_RESOURCES.length, 34);
+  assert.equal(
+    REQUIRED_NOSQL_RESOURCES.find((r) => r.collectionName === 'searchInsights')?.permission,
+    'ADMINONLY',
+  );
   assert.equal(collections.size, REQUIRED_NOSQL_RESOURCES.length);
   assert.equal(
     [...indexesByCollection.values()].reduce((total, indexes) => total + indexes.size, 0),

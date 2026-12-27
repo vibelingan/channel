@@ -47,6 +47,14 @@ import {
   transitionImageMutationRelease,
 } from '@vibelingan-channel/db';
 import {
+  type AcquisitionStore,
+  checkImport,
+  mergeDays,
+  readDays,
+  collection as searchCollection,
+  snapshotId,
+} from '@vibelingan-channel/db/acquisition';
+import {
   ALIBABA_PRODUCT_LINK_LIMIT,
   type AlibabaProductMutationInput,
   catalogSuggestionChanged,
@@ -236,6 +244,32 @@ function registerOwnerCleanup(): void {
 }
 
 export class JsonFileAdapter implements DbAdapter {
+  readonly acquisition: AcquisitionStore = {
+    read: () => this.withMutationLock(() => readDays(this.docs(searchCollection)[0] ?? null)),
+    records: (_start, products) =>
+      this.withMutationLock(() => ({
+        oem: this.docs('oemProjects'),
+        products: products ? this.docs('catalogQuoteRequests') : null,
+      })),
+    save: (input, actor, today) =>
+      this.withMutationLock(() => {
+        checkImport(this.docs('users').find((user) => user._id === actor) ?? null);
+        const previous = this.docs(searchCollection);
+        const before = readDays(previous[0] ?? null);
+        const { days, changed } = mergeDays(before, input, 'manual', today);
+        if (changed || before.length !== days.length) {
+          this.store[searchCollection] = [{ _id: snapshotId, days }];
+          try {
+            this.persist();
+          } catch (error) {
+            this.store[searchCollection] = previous;
+            throw error;
+          }
+        }
+        return changed;
+      }),
+  };
+
   readonly articleRepository = createLocalArticleRepository((operation) =>
     this.withMutationLock(async () => {
       const copy = structuredClone(this.store);

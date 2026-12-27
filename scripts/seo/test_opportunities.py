@@ -36,6 +36,17 @@ class SearchOpportunitiesTest(unittest.TestCase):
                 "2026-12-08", "--daily", str(path), *options,
             ], capture_output=True, encoding="utf-8")
 
+    def test_admin_import_only_exports_daily_property_data(self):
+        rows = "".join(f"2026-12-0{i},1,5,20%,2\n" for i in range(8, 0, -1))
+        result = self.daily(rows, "--admin-import")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(result.stdout), {
+            "property": "https://supplychainsai.com/", "type": "web",
+            "days": [{"date": f"2026-12-0{i}", "clicks": 1, "impressions": 5, "position": 2}
+                     for i in range(1, 9)],
+        })
+        self.assertNotEqual(self.daily(rows + rows, "--admin-import").returncode, 0)
+
     def test_daily_splits_complete_weeks_and_excludes_previous_cutoff(self):
         rows = "2026-12-08,1,20,5%,10\n2026-12-01,1,5,20%,2\n"
         rows += "".join(f"2026-12-0{i},0,0,0%,0\n" for i in range(2, 8))

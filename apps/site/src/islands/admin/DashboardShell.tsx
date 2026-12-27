@@ -16,6 +16,15 @@ import { DASHBOARD_SECTIONS, type DashboardSection } from './sections.ts';
 
 const blogWorkspace = import.meta.env.PUBLIC_BLOG_WORKSPACE === '1';
 
+const AcquisitionPage = lazy(() => import('./acquisition/AcquisitionPage.tsx'));
+// The independently shipped performance report owns its component and API.
+// A build without it must never expose an empty destination.
+const vitals = import.meta.glob<{ VitalsPage: React.ComponentType }>('./vitals/VitalsPage.tsx');
+const loadVitals = vitals['./vitals/VitalsPage.tsx'];
+const VitalsPage = loadVitals
+  ? lazy(() => loadVitals().then((module) => ({ default: module.VitalsPage })))
+  : null;
+
 const ArticlesPage = lazy(() =>
   import('./articles/ArticlesPage.tsx').then((module) => ({ default: module.ArticlesPage })),
 );
@@ -78,6 +87,16 @@ export function DashboardShell({
                   (s.custom === 'articles' || getCollection(s.collection)) &&
                   (!s.adminOnly || canManageUsers(role)),
               ),
+              ...(VitalsPage && role === 'admin'
+                ? [
+                    {
+                      label: 'Web Vitals',
+                      collection: 'webVitals',
+                      adminOnly: true,
+                      custom: 'vitals' as const,
+                    },
+                  ]
+                : []),
               ...(cloudInquiries
                 ? [
                     {
@@ -95,6 +114,15 @@ export function DashboardShell({
   const [active, setActive] = useState(sections[0]?.collection ?? '');
   const [initialArticleId, setInitialArticleId] = useState<string | null>(null);
   useEffect(() => {
+    const target = new URLSearchParams(window.location.search).get('section');
+    const report = sections.find(
+      (item) =>
+        (item.custom === 'acquisition' || item.custom === 'vitals') && item.custom === target,
+    );
+    if (report) {
+      setActive(report.collection);
+      return;
+    }
     const articleId = readArticleLocation(window.location.search);
     const articles = sections.find((section) => section.custom === 'articles');
     if (articleId && articles) {
@@ -115,6 +143,8 @@ export function DashboardShell({
     const url = new URL(window.location.href);
     url.searchParams.delete('section');
     url.searchParams.delete('article');
+    if (selected.custom === 'acquisition' || selected.custom === 'vitals')
+      url.searchParams.set('section', selected.custom);
     window.history.replaceState(
       window.history.state,
       '',
@@ -194,7 +224,15 @@ export function DashboardShell({
       </aside>
 
       <main className="min-w-0 flex-1 overflow-auto">
-        {section?.custom === 'articles' ? (
+        {section?.custom === 'acquisition' ? (
+          <Suspense fallback={<p className="p-6">Loading acquisition…</p>}>
+            <AcquisitionPage />
+          </Suspense>
+        ) : section?.custom === 'vitals' && VitalsPage ? (
+          <Suspense fallback={<p className="p-6">Loading Web Vitals…</p>}>
+            <VitalsPage />
+          </Suspense>
+        ) : section?.custom === 'articles' ? (
           <Suspense fallback={<p className="p-6">Loading articles…</p>}>
             <ArticlesPage
               key={initialArticleId ?? 'list'}

@@ -6,6 +6,7 @@
  */
 import { ArticlePublicationModeSchema } from '@vibelingan-channel/articles/release-store';
 import { setAdapter } from '@vibelingan-channel/db';
+import { acquisitionStore } from '@vibelingan-channel/db/acquisition';
 import { readArticleQueueStatus } from '@vibelingan-channel/db/article-release-source';
 import { createCloudBaseArticleRepository } from '@vibelingan-channel/db/article-repository';
 import { createCatalogPreparationAuthority } from '@vibelingan-channel/db/catalog-preparation-authority';
@@ -37,6 +38,7 @@ const articleDeliveryMode = ArticlePublicationModeSchema.parse(
 const salesCapture = salesCaptureFromEnv(process.env);
 const salesAfterSave = submissionDelivery(configuredWebsiteDelivery());
 const config: AdminHttpConfig = {
+  acquisition: acquisitionStore(cloudStorageSdk().database()),
   catalogSeoRecording: Boolean(readCatalogSeoRecordingConfig(process.env)),
   articleDeliveryMode,
   ...(salesCapture ? { salesCapture } : {}),

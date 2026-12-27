@@ -6315,3 +6315,48 @@ test('health reports applied Blog settings without returning a repository or cre
   assert(!JSON.stringify(data).includes(config.jwtSecret));
   assert(!JSON.stringify(data).includes('articleRepository'));
 });
+
+test('acquisition enforces live admin role for read & import, rejects fake sources and generic collection access', async () => {
+  const store = setup({ users: [], searchInsights: [{ _id: 'supplychainsai-web-v1', days: [] }] });
+  const token = await adminToken();
+  const end = '2026-12-18';
+  const data = { operation: 'read', length: 7 };
+  const batch = {
+    operation: 'import',
+    property: 'https://supplychainsai.com/',
+    type: 'web',
+    days: [{ date: end, impressions: 1, position: 3, clicks: 0 }],
+  };
+  let reads = 0;
+  const options: AdminConfig = {
+    ...config,
+    acquisition: {
+      read: async () => {
+        reads++;
+        return [];
+      },
+      save: async () => {
+        throw Error('invalid request reached storage');
+      },
+      records: async () => ({ oem: [], products: null }),
+    },
+  };
+  const run = (data: unknown) =>
+    handleAdminRequest({ action: 'acquisition', data, token }, options);
+  expectErr(await handleAdminRequest({ action: 'acquisition', data }, options), 'UNAUTHORIZED');
+  assert.equal((await run(data)).ok, true);
+  expectErr(await run({ ...batch, source: 'api' }), 'BAD_REQUEST');
+  expectErr(await run({ ...batch, property: 'https://other.example/' }), 'BAD_REQUEST');
+  expectErr(await run({ ...batch, days: [{ ...batch.days[0], pairs: [] }] }), 'BAD_REQUEST');
+  expectErr(
+    await call('get', { collection: 'searchInsights', id: 'supplychainsai-web-v1' }, token),
+    'FORBIDDEN',
+  );
+  const user = store.users?.[0];
+  assert.ok(user);
+  user.role = 'contributor';
+  for (const cmd of [data, batch]) expectErr(await run(cmd), 'FORBIDDEN');
+  user.status = 'suspended';
+  expectErr(await run(data), 'UNAUTHORIZED');
+  assert.equal(reads, 1);
+});

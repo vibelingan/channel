@@ -109,7 +109,7 @@ def read_query_pages(path):
     return summarize(entries)
 
 
-def read_daily(path, start, end, previous_end):
+def read_daily(path, start, end, previous_end, admin_import=False):
     """Use the property chart only. Page totals can double-count and queries are redacted."""
     by_date = {}
     with path.open(encoding="utf-8-sig", newline="") as source:
@@ -146,6 +146,17 @@ def read_daily(path, start, end, previous_end):
         if day not in by_date:
             raise ValueError(f"missing date {day}; use a complete daily export")
 
+    if admin_import:
+        if days > 90:
+            raise ValueError("Select at most 90 days for the admin import")
+        return {
+            "property": "https://supplychainsai.com/", "type": "web",
+            "days": [
+                {"date": day.isoformat(), "clicks": c, "impressions": n, "position": pos}
+                for day, (c, n, pos) in sorted(by_date.items())
+            ],
+        }
+
     def period(first, last):
         values = [by_date[first + timedelta(days=i)] for i in range((last - first).days + 1)]
         clicks = sum(c for c, _, _ in values)
@@ -177,6 +188,8 @@ def main():
     parser.add_argument("--daily", type=Path, help="Search Console daily CSV (English or Simplified Chinese)")
     parser.add_argument("--previous-end", type=date.fromisoformat,
                         help="Also report the days after the previous inclusive cutoff")
+    parser.add_argument("--admin-import", action="store_true",
+                        help="Confirm unfiltered supplychainsai.com web chart and output admin JSON")
     parser.add_argument("--queries", type=Path)
     parser.add_argument("--pages", type=Path)
     parser.add_argument(
@@ -198,6 +211,11 @@ def main():
         "top_position_cutoff": 10,
     }
     try:
+        if args.admin_import:
+            if not args.daily or args.queries or args.query_pages or args.previous_end:
+                parser.error("--admin-import requires --daily alone with the date range")
+            print(json.dumps(read_daily(args.daily, args.start, args.end, None, admin_import=True)))
+            return
         if args.daily:
             report["daily"] = read_daily(args.daily, args.start, args.end, args.previous_end)
         if args.queries:

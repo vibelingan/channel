@@ -61,6 +61,7 @@ import {
   update,
   updateDoc,
 } from '@vibelingan-channel/db';
+import type { AcquisitionStore } from '@vibelingan-channel/db/acquisition';
 import type { CatalogPreparationAuthority } from '@vibelingan-channel/db/catalog-preparation-jobs';
 import {
   type PriceSummaryBackfillReader,
@@ -194,8 +195,10 @@ import { CatalogValidationSchema, catalogValidationMessage } from './catalog-val
 import { cleanupOrphanUploadImage } from './orphan-upload-cleanup.ts';
 import { cleanupSourceMediaImage } from './source-media-cleanup.ts';
 
+import { acquisitionAction } from './acquisition.ts';
 import type { OwnedFinalContinuationStep } from './catalog-operation-final-continue.ts';
 export interface AdminConfig {
+  acquisition?: AcquisitionStore;
   salesCapture?: SalesCaptureScope;
   salesAfterSave?: (kind: 'oem' | 'product', id: string) => Promise<void>;
   jwtSecret: string;
@@ -667,6 +670,9 @@ export async function handleAdminRequest(
     if (!claims) return err('UNAUTHORIZED', 'This session is no longer valid.');
 
     switch (req.action) {
+      case 'acquisition':
+        if (claims.role !== 'admin') return err('FORBIDDEN', 'Admin permission is required.');
+        return await acquisitionAction(req.data, claims.sub, config);
       case 'articleMedia': {
         if (claims.role !== 'admin') return err('FORBIDDEN', 'Admin permission is required.');
         if (!config.articleRepository)

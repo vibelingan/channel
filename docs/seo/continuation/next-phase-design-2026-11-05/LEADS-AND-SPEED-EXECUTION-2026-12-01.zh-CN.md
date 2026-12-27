@@ -78,3 +78,55 @@ python3 scripts/seo-opportunities.py \
 本轮从官网读取项目简报文章中的一张约 97 KB 配图三次。本机新连接首字节为 4.18–5.43 秒，随后下载用 2.95–3.91 秒。Blog 服务响应头里的处理时间为 0.74–1.04 秒。本机网络等待明显，单凭此次测量无法判定慢点发生在网络哪一段。先在匹配的网络上分别测从打开页面到发现图片、服务处理和传输，确认它是否为首屏主要内容。确有服务端瓶颈时，再评估合并或并行读取文章公开状态与图片记录，并验证撤文、改图和私有预览。现有 `packages/db/src/article-public-reader.ts` 在送出图片前检查对应文章仍然公开，下一次试验继续保留这项检查。
 
 301 单独验收。测试子域的加速归属 TXT 和接入 CNAME 仍未发布。已向 DNSPod 发起记录查询，接口明确回复当前 CloudBase 凭证没有此域名的读取权限。公网复查显示，两种带 www 的入口都一跳 301 到正式 HTTPS 地址，保留 `/headphones/?page=2`。裸域 HTTP 仍返回 200。先让 DNSPod 读到截图中的验证 TXT，再验证测试子域的证书、接入和一跳跳转。[腾讯云归属权操作说明](https://cloud.tencent.com/document/product/1552/70789)
+
+## 管理员查看官网获客（12 月 25 日任务）
+
+本轮只做本地。后台在现有 /admin 增加 Acquisition，复用 DashboardShell、移动端 Select、会话检查和表格样式。真实网页性能由独立的 vitals 模块提供。无 GA4、模型调用或访客追踪。各记录只属于 supplychainsai.com 这个站点的专用环境。
+
+1. 管理员通过现有 `call('acquisition', data)` 查看最近 7 天或 28 天及上一等长时段。后台每次核对会话和当前用户角色。使用美国太平洋日期，展示缺日和真实零值，点击率按合计计算，平均排名按展示量加权估算。周目标沿用 200 次展示。
+2. 日任务由可信运行机独立执行。Google 只读权限仅用于该站点的最终网页搜索数据。按日期取属性总量，再分日取搜索词和页面组合。后者有匿名隐藏和行数上限，只能用来找机会。人工回退使用同属性、未筛选的完整日期导出，操作人确认文件来源。服务端按日期替换，官方数据优先，事务中检查管理员撤权和重复导入。只保留最近 90 个已结束的日期范围，每天限制明细大小。
+3. 询盘按原记录的创建时间、入口、状态和可跟进联系资料汇总。管理请求最多读取一份搜索快照和两类询盘的分页数据，不给前端发联系人、原始表单、用户 ID 或会话。按已保存记录计数，不按通知次数、访客或成交计数。旧 OEM 表没有可靠的流量渠道和人工录入标志。未知来源不归因给 Google。
+4. 验收覆盖管理员、非管理员、被撤权、直接访问、同步未授权、坏数据、导入重放、时间边界、跨客户排除、数据缺失和页面渲染。上线前单独验收真实 Google 查询、数据库写入、后台操作和计划任务。
+
+### 启用与回退
+
+本地代码写好了。以下步骤供主会话发布时使用。未安装定时器，未改生产数据库。
+
+1. 技术侧准备独立 Linux 任务机或已批准的现有运行机。站点所有者在 Google Search Console 的 `https://supplychainsai.com/` 网址前缀资源内打开「设置 → 用户和权限」，只把本任务服务账号的邮箱加为受限用户。服务账号是同步程序专用的 Google 身份。Google 项目需启用 Search Console API。技术侧将对应凭据文件放在任务机受保护的位置，设 `GSC_SERVICE_ACCOUNT_FILE` 指向该文件。不使用 GA4、个人浏览器或网站管理员密码。停用时移除此授权并撤销任务凭据。[Google 权限](https://support.google.com/webmasters/answer/7687615) · [站点核对](https://developers.google.com/webmaster-tools/v1/sites/get) · [搜索查询](https://developers.google.com/webmaster-tools/v1/searchanalytics/query)
+2. 在仓库根目录执行 `pnpm --filter @vibelingan-channel/db exec node --import tsx src/gsc-cli.ts --check`。只访问 Google，核对 `webmasters.readonly`、站点、受限或更高的查看权限和真实报表。没有返回日期不算数据验收。不会打印凭据、搜索词或联系人。候选版本的 `--check` 在缺少服务账号文件时已退出，未请求 Google。
+3. 由网站发布程序按 `scripts/cloudbase-nosql-resources.mjs` 建立私有集合 `searchInsights`，在发布管理函数和站点前核实权限。网站前端不能直接访问该集合。管理员通过专用操作导入，普通列表、读取和编辑都被注册表的 `adminAccess: 'none'` 阻止。后台采用现有用户身份，查看时复核一次，导入时还在写事务里复核一次。自动任务使用独立的腾讯云临时身份，只需读取和整体替换这个站点的搜索快照以及相关事务权限。技术侧必须核实真实授权范围，不能假定云端已有按单个集合隔离的权限。无需将 Google 凭据配置进网站。
+4. 安装系统需有 `/usr/bin/node` 22.13.0 或项目兼容版本、无登录权限的 `channel-insights` 用户、`/opt/channel` 只读源码和锁定依赖（含 tsx）。由受信任的凭据管理程序在每次运行前更新 `/run/channel-insights/gsc.env`，只让系统服务管理器读。文件给出 `GSC_SERVICE_ACCOUNT_FILE`、独立核准的 `GSC_TARGET_ENV`、`TCB_ENV` 及短期的 `TENCENTCLOUD_SECRETID`、`TENCENTCLOUD_SECRETKEY`、`TENCENTCLOUD_SESSIONTOKEN`。两项环境必须一致。Google 凭据文件须能被服务用户读取，放在受保护的非家目录位置。没有持续供应临时凭据的机制时保留人工导入，不启用无人值守任务。
+5. 在已批准的运行机上由运维安装以下两个文件。每日 UTC 16:30 运行一次，停机错过的时间由 systemd 补触发。任务按太平洋日历重查前 7 天，首次或中断超过一周可用同一环境执行上面命令并将 `--check` 改成 `--backfill`，读取前 28 天再保存。日任务为 `--sync`。没有可保存日期时返回失败，缺哪天就显示哪天缺数据。超过 28 天的空缺可用人工导入补足。关闭时先停用定时器，确认已运行的任务结束后再撤销凭据。仅回退程序，保留已存数据。
+
+```sh
+install -m 0644 scripts/seo/systemd/channel-gsc.service scripts/seo/systemd/channel-gsc.timer /etc/systemd/system/
+systemd-analyze verify /etc/systemd/system/channel-gsc.service /etc/systemd/system/channel-gsc.timer
+systemctl daemon-reload
+systemctl enable --now channel-gsc.timer
+systemctl list-timers channel-gsc.timer
+journalctl -u channel-gsc.service
+```
+
+管理员可在 `/admin/?section=acquisition` 打开「Import Search Console data」。从这个站点的网页搜索表现导出未筛选、日期齐全的中英文 Dates.csv，检查时区和最终日期，勾选确认后导入。日期文件不含站点身份，无法自动证明导出范围。超过 90 天的文件用现有脚本裁出所需日期后选 JSON。日期、指标和连续性由服务端再校验，手动数据不能带搜索词、冒充 API 或覆盖已同步的日期。
+
+```sh
+python3 scripts/seo-opportunities.py --daily Dates.csv --start YYYY-MM-DD --end YYYY-MM-DD --admin-import > output/search-import.json
+```
+
+### 数据边界与调用次数
+
+- 自动任务先向 Google 换一次令牌，再查一次站点权限、一次属性日表，最后每个有数据的日期取一次搜索词和页面组合。日任务最多 10 次 Google 请求，28 天补录最多 31 次。每次 15 秒超时，日任务总上限 4 分钟。失败后整批不提交，无自动重试。服务只打印站点、权限、日期和变更天数。日志中 Google 拒绝和腾讯云写入失败应分别排查。
+- 快照以站点和网页搜索类型固定文档 ID，按日期合并后在一次事务内整体替换。相同内容不写，重新导入按日期替换，不会累加。只读最近 90 天，每次保存时清掉更早日期，停机期间不会自行删除。每日日表来自 byProperty，明细来自 byPage，按 Google 返回顺序至多 20 行、7,200 字节，去掉网址参数、片段并过滤含 @ 的查询和过长标签。每次最多展示 50 种组合，按展示量排序。不能用样本加总推算全站。无点击且不足 5 次展示的词单列样本少，达到 5 次后用平均位置 10 区分先查搜索结果还是改善排名。
+- 普通查看发 1 次管理请求，后台读一次用户、一份快照，每类询盘每页 100 条，按唯一 ID 翻页，最多 20 页。超过上限或读取异常时明确提示询盘不可用。商品询盘在原功能开关关闭时排除并注明。OEM 用已保存的 `oemProjects`，根据助手提交的同意标记分开计数。商品用 `catalogQuoteRequests` 的目标和意图。两类均要求状态合法、联系人、公司和邮箱有效。按集合和记录 ID 去重，已关闭的记录仍计入当时提交数。保存了客户标识的记录要求匹配当前销售配置，缺少配置即排除。历史无标识记录限本站独立库使用，旧 OEM 记录可能含手工录入，无法证明都来自公开表单。没有按人去重或排除不同 ID 的重复提交。统计不证明商机质量。
+- 性能模块与本页分开。构建时若存在 `apps/site/src/islands/admin/vitals/VitalsPage.tsx` 的具名组件 `VitalsPage`（无必填参数），管理员可从 Web Vitals 或 `/admin/?section=vitals` 打开。没有组件时隐藏入口。组件自行使用经过鉴权的读取服务。现有私有命令不能直接交给浏览器执行，尚未联调。
+
+### 本地验证和审查
+
+核对了管理入口 `DashboardShell.tsx`、`handler.ts`、数据保存路径 `sales-inquiry-submission.ts`、`catalog-quote.ts`、`assistant-inquiry.ts` 以及 `scripts/seo-opportunities.py`。把“Google 带来的询盘”改成“按提交入口统计的已保存询盘”。这些记录能说明用户通过哪个入口提交，缺少可靠的站外来源，无法证明来自哪次搜索。
+
+- 使用 Google 接口文档、CloudBase 文档工具和本地安装包核对请求与返回格式。当前没有 Context7。核对版本为 `@cloudbase/node-sdk` 3.17.2、`@cloudbase/database` 1.4.3 和 `wx-server-sdk` 4.0.2。Node 22.13.0 的 `pnpm verify:cloudbase-sdk` 通过。专项测试在本机替换了网络传输，只验证请求、解析、事务和写入回执。
+- 共享包、数据库包、管理函数三套测试分别通过 371、2,771、678 项。另做专项验证，覆盖文件导入、重复提交和重新读取、并发覆盖优先级、撤权、跨客户排除、分页、数据缺失、页面输出转义及 Google 拒绝请求后保留原数据。离线测试中，导入 7 天后再次导入只改动 0 天，读取显示 70 次展示、7 次点击。故意在隔离副本去掉官方数据优先规则，重放测试如预期失败。
+- 数据库资源检查通过 25 项。用 `python3 -B -m unittest scripts/seo/test_gsc_schedule.py scripts/seo/test_opportunities.py` 复查任务和导入。测试读取原定时器、服务和命令，改成本地安装目录与 Node 路径运行，在缺少凭据时退出。尚未在 Linux 核对 systemd 载入、准时执行、停机补跑和凭据续期。
+- 管理函数与离线商品样本的网站构建通过。构建检查覆盖 21 个 HTML 文件、12 个可收录网址、站点地图和所有权文件。管理页面保留 noindex。站点和本地服务器的整套测试均未跑完，未做浏览器操作或线上验证。工程扫描发现导入表单未标明提交方法，已明确使用 POST。复查仍有 18 项超出原有基线的结果，均在本次修改之外，没有改动这些文件。
+
+主会话合并后先在隔离环境用授权账号复查管理员入口、人工导入、Google 真实查询与同日再次同步、数据库读回、非管理员拒绝和询盘分组。核对运行机实际日志和私有集合权限后再启用日任务。已有的性能读取命令仍单独使用。

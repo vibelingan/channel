@@ -1523,6 +1523,15 @@ export const COLLECTIONS: readonly CollectionDef[] = [
     ],
   },
   {
+    name: 'searchInsights',
+    label: 'Private Search Console reports',
+    description: 'Site-level acquisition analytics, accessible through the admin report only.',
+    hideFromNav: true,
+    adminAccess: 'none',
+    searchableFields: [],
+    fields: [],
+  },
+  {
     name: 'catalogDetailApprovals',
     label: 'Private Catalog Approval Jobs',
     description:

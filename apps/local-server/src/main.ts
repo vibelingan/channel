@@ -82,6 +82,7 @@ const adapter = new JsonFileAdapter(
   readCatalogSeoRecordingConfig(process.env),
 );
 config.articleRepository = adapter.articleRepository;
+config.acquisition = adapter.acquisition;
 setAdapter(adapter);
 
 // The DB stays file-backed locally, but media UPLOADS always mint a real

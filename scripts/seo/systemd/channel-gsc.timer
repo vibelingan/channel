@@ -1,0 +1,10 @@
+[Unit]
+Description=Collect finalized Google web search reports daily
+
+[Timer]
+OnCalendar=*-*-* 16:30:00 UTC
+Persistent=true
+Unit=channel-gsc.service
+
+[Install]
+WantedBy=timers.target
