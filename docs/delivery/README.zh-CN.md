@@ -1,5 +1,9 @@
 # SEO / Blog：当前进度与执行入口
 
+## 2026 年 12 月 28 日，先恢复动态服务
+
+[官网故障、用量与恢复核对](../seo/continuation/next-phase-design-2026-11-05/HEALTH-2026-12-28.zh-CN.md)记录了 Blog、商品接口不可用和静态页仍可读取的区别。恢复前不要切换域名或用异常的地图做通知。[项目技能及多端实验](../../.claude/skills/channel-seo/references/quality-program.md)包含新环境安装和复核命令。最新搜索平台数据仍以下面的 12 月 24 日复查为准。
+
 ## 2026 年 12 月 24 日，Google 搜索复查
 
 [同期数据、实际搜索词与逐页检查](../seo/continuation/next-phase-design-2026-11-05/08-search-and-outcomes.zh-CN.md)已更新。12 月和 11 月各取前 21 天，网站在 Google 网页搜索中从 83 次展示、1 次点击增至 243 次展示、5 次点击。已为验样指南和工厂视频观看页各请求一次重新抓取，Google 已接受，尚未确认收录。两篇同名代工指南均已收录，待核实付费打样条件再决定去留。未改网站、文章或商品。

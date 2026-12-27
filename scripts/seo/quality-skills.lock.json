@@ -1,0 +1,11 @@
+{
+  "files": {
+    "technical-seo-audit/SKILL.md": "6464d6c727e26e9b9ada76f12cefc1161543ca5eba6dc5a96bcfa90a52054d5c",
+    "technical-seo-audit/references/demand-and-rollout.md": "3a8ab3a26d477efcb84018fbfe7ccbf515f30070d2a7b913f5d4ddeba1a1cad4",
+    "technical-seo-audit/references/search-console.md": "5b06fcf59d9eeaa30785fa959fae50118e9b23fcba62d7b16588fd95119a106b",
+    "web-performance-audit/SKILL.md": "517f05e3e32ee8f1be9f0a2d22cd8a10f826df184b23a91aaf21f70e898e9320",
+    "web-performance-audit/references/evidence-patterns.md": "7b74265c3c8868f74aab1a9b051f78b9d483a7c6b90eb27c3c69cf9b7dcd751f",
+    "web-performance-audit/references/experiment-and-recovery.md": "d194e094524d2a30d457eb24e9977634af51ae22b63df8a60fa37e0b582d8f2c"
+  },
+  "revision": "b14b793f883548de5fde7933fc2beca684467d74"
+}

@@ -31,6 +31,17 @@ class ReadbackTest(unittest.TestCase):
                     },
                     b"",
                 )
+            if path.startswith("/api/products?"):
+                if defect == "outage":
+                    return 400, {}, b'{"message":"InsufficientBalance secret"}'
+                return 200, {}, b'{"ok":true,"data":{"items":[{}]}}'
+            if path == audit.MAPS[2]:
+                if defect == "outage":
+                    return 503, {}, b'{"code":"SERVICE_FORBIDDEN","message":"secret"}'
+                if defect == "invalid":
+                    return 200, {}, b'not xml'
+                if defect == "timeout":
+                    raise TimeoutError("secret")
             if path in audit.MAPS:
                 index = path == audit.MAPS[0]
                 tag, entry = ("sitemapindex", "sitemap") if index else ("urlset", "url")
@@ -45,7 +56,9 @@ class ReadbackTest(unittest.TestCase):
                 return 200, {}, f"<{tag}>{links}</{tag}>".encode()
             headers = {"cache-control": "no-cache"}
             if host == audit.PILOT and defect != "exposed":
-                headers["x-robots-tag"] = "noindex"
+                headers["x-robots-tag"] = (
+                    ["googlebot:noindex", "bingbot: index"] if defect == "partial" else "noindex"
+                )
             if path == audit.PRODUCT and defect == "private":
                 headers["x-robots-tag"] = "none"
             url = origin + ("/" if defect == "canonical" else path)
@@ -61,13 +74,38 @@ class ReadbackTest(unittest.TestCase):
             contextlib.redirect_stdout(output),
         ):
             status = audit.main()
-        return status, json.loads(output.getvalue())["errors"]
+        self.result = json.loads(output.getvalue())
+        return status, self.result["errors"]
 
     def test_healthy(self):
         self.assertEqual(self.check_site(), (0, []))
 
+    def test_outage_does_not_abort_or_mislabel_missing_urls(self):
+        for defect in ("outage", "timeout", "invalid"):
+            with self.subTest(defect=defect):
+                code, errors = self.check_site(defect)
+                self.assertEqual(code, 1)
+                self.assertIn(audit.MAPS[2], errors)
+                self.assertIsNone(self.result["distinct_child_urls"])
+                self.assertIsNone(self.result["public_html"][-1]["mapped"])
+                self.assertTrue(self.result["apex"]["exact301"])
+                self.assertNotIn("secret", json.dumps(self.result))
+                if defect == "outage":
+                    self.assertEqual(self.result["public_api"]["problem"], "InsufficientBalance")
+                    self.assertEqual(self.result["map_checks"][audit.MAPS[2]]["status"], 503)
+
+    def test_directive_scope(self):
+        self.assertEqual(audit.exclusions(["googlebot:index", "bingbot:noindex"]), {"bingbot"})
+        self.assertEqual(audit.exclusions(["googlebot:index", "noindex"]), audit.BOTS)
+        self.assertEqual(audit.exclusions("otherbot: none, noindex"), set())
+        self.assertEqual(audit.exclusions("otherbot:none, GoogleBot: nofollow, NOINDEX"), {"googlebot"})
+        page = audit.Page()
+        page.feed('<meta name="bingbot" content="none"><meta name="robots" content="index">')
+        self.assertEqual(page.excluded, {"bingbot"})
+
     def test_no_false_success(self):
         for reason in (
+            "partial",
             "temporary",
             "lost",
             "overlap",

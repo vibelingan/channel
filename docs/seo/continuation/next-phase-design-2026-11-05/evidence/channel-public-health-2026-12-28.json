@@ -1,0 +1,406 @@
+{
+  "scope": "SupplyChainsAI shared environment, UTC+08:00, 2026-12-28",
+  "units": "database reads, not visitors or cash",
+  "source": "CloudBase queryEnv usage, FLEXDB ReadRequests + metrics DbRead sum",
+  "daily": [
+    [
+      "2026-12-01",
+      30992,
+      619.84
+    ],
+    [
+      "2026-12-02",
+      16422,
+      328.44
+    ],
+    [
+      "2026-12-03",
+      17036,
+      340.72
+    ],
+    [
+      "2026-12-04",
+      16985,
+      339.7
+    ],
+    [
+      "2026-12-05",
+      16547,
+      330.94
+    ],
+    [
+      "2026-12-06",
+      16919,
+      338.38
+    ],
+    [
+      "2026-12-07",
+      17240,
+      344.8
+    ],
+    [
+      "2026-12-08",
+      21706,
+      434.12
+    ],
+    [
+      "2026-12-09",
+      17979,
+      359.58
+    ],
+    [
+      "2026-12-10",
+      16854,
+      337.08
+    ],
+    [
+      "2026-12-11",
+      16319,
+      326.38
+    ],
+    [
+      "2026-12-12",
+      16520,
+      330.4
+    ],
+    [
+      "2026-12-13",
+      16309,
+      326.18
+    ],
+    [
+      "2026-12-14",
+      38195,
+      763.9
+    ],
+    [
+      "2026-12-15",
+      60348,
+      1206.96
+    ],
+    [
+      "2026-12-16",
+      19384,
+      387.68
+    ],
+    [
+      "2026-12-17",
+      64536,
+      1290.72
+    ],
+    [
+      "2026-12-18",
+      21771,
+      435.42
+    ],
+    [
+      "2026-12-19",
+      24154,
+      483.08
+    ],
+    [
+      "2026-12-20",
+      1297133,
+      25942.66
+    ],
+    [
+      "2026-12-21",
+      1401827,
+      28036.54
+    ],
+    [
+      "2026-12-22",
+      1359146,
+      27182.92
+    ],
+    [
+      "2026-12-23",
+      1399404,
+      27988.08
+    ],
+    [
+      "2026-12-24",
+      1341128,
+      26822.56
+    ],
+    [
+      "2026-12-25",
+      1337139,
+      26742.78
+    ],
+    [
+      "2026-12-26",
+      1392544,
+      27850.88
+    ],
+    [
+      "2026-12-27",
+      938747,
+      18774.94
+    ]
+  ],
+  "fiveMinutes": [
+    [
+      "2026-12-20T02:30",
+      58
+    ],
+    [
+      "2026-12-20T02:35",
+      58
+    ],
+    [
+      "2026-12-20T02:40",
+      52
+    ],
+    [
+      "2026-12-20T02:45",
+      55
+    ],
+    [
+      "2026-12-20T02:50",
+      63
+    ],
+    [
+      "2026-12-20T02:55",
+      54
+    ],
+    [
+      "2026-12-20T03:00",
+      3877
+    ],
+    [
+      "2026-12-20T03:05",
+      7410
+    ],
+    [
+      "2026-12-20T03:10",
+      8816
+    ],
+    [
+      "2026-12-20T03:15",
+      9228
+    ],
+    [
+      "2026-12-20T03:20",
+      8187
+    ],
+    [
+      "2026-12-20T03:25",
+      4943
+    ],
+    [
+      "2026-12-20T03:30",
+      4682
+    ],
+    [
+      "2026-12-20T03:35",
+      4492
+    ],
+    [
+      "2026-12-20T03:40",
+      5667
+    ],
+    [
+      "2026-12-20T03:45",
+      3910
+    ],
+    [
+      "2026-12-20T03:50",
+      8131
+    ],
+    [
+      "2026-12-20T03:55",
+      8818
+    ],
+    [
+      "2026-12-20T04:00",
+      5635
+    ],
+    [
+      "2026-12-20T04:05",
+      4691
+    ],
+    [
+      "2026-12-20T04:10",
+      4049
+    ],
+    [
+      "2026-12-20T04:15",
+      4302
+    ],
+    [
+      "2026-12-20T04:20",
+      7816
+    ],
+    [
+      "2026-12-20T04:25",
+      10334
+    ],
+    [
+      "2026-12-20T04:30",
+      5298
+    ],
+    [
+      "2026-12-20T04:35",
+      4582
+    ],
+    [
+      "2026-12-20T04:40",
+      4342
+    ],
+    [
+      "2026-12-20T04:45",
+      5026
+    ]
+  ],
+  "environmentCreditLimit": 330000,
+  "usedIncludedCredits": 330000,
+  "enableOverrun": false,
+  "website": {
+    "utc": "2026-12-27T17:58:23.834929+00:00",
+    "errors": [
+      "public product list",
+      "/blog/sitemap.xml",
+      "/blog/cost-to-prototype-tool-and-land-a-product-from-china/",
+      "apex redirect",
+      "pilot /blog/cost-to-prototype-tool-and-land-a-product-from-china/"
+    ],
+    "map_checks": {
+      "/sitemap-index.xml": {
+        "status": 200
+      },
+      "/sitemap-0.xml": {
+        "status": 200
+      },
+      "/blog/sitemap.xml": {
+        "status": 503,
+        "problem": "SERVICE_FORBIDDEN"
+      }
+    },
+    "public_api": {
+      "status": 400,
+      "problem": "InsufficientBalance"
+    },
+    "map_counts": {
+      "/sitemap-index.xml": 2,
+      "/sitemap-0.xml": 580,
+      "/blog/sitemap.xml": null
+    },
+    "distinct_child_urls": null,
+    "public_html": [
+      {
+        "path": "/",
+        "status": 200,
+        "canonical": [
+          "https://supplychainsai.com/"
+        ],
+        "h1": 1,
+        "noindex": false,
+        "blocked_bots": [],
+        "mapped": true
+      },
+      {
+        "path": "/oem/",
+        "status": 200,
+        "canonical": [
+          "https://supplychainsai.com/oem/"
+        ],
+        "h1": 1,
+        "noindex": false,
+        "blocked_bots": [],
+        "mapped": true
+      },
+      {
+        "path": "/headphones/",
+        "status": 200,
+        "canonical": [
+          "https://supplychainsai.com/headphones/"
+        ],
+        "h1": 1,
+        "noindex": false,
+        "blocked_bots": [],
+        "mapped": true
+      },
+      {
+        "path": "/products/p-01121e8b-9503-4095-a889-0742a14c7f4c/",
+        "status": 200,
+        "canonical": [
+          "https://supplychainsai.com/products/p-01121e8b-9503-4095-a889-0742a14c7f4c/"
+        ],
+        "h1": 1,
+        "noindex": false,
+        "blocked_bots": [],
+        "mapped": true
+      },
+      {
+        "path": "/blog/cost-to-prototype-tool-and-land-a-product-from-china/",
+        "status": 503,
+        "problem": "SERVICE_FORBIDDEN"
+      }
+    ],
+    "apex": {
+      "method": "GET",
+      "path": "/headphones/?page=2&from=seo%20check",
+      "status": 200,
+      "exact301": false
+    },
+    "pilot": [
+      {
+        "method": "GET",
+        "path": "/headphones/?page=2&from=seo%20check",
+        "status": 301,
+        "exact301": true,
+        "head301": true,
+        "https": 200,
+        "same": true,
+        "noindex": true,
+        "cache": "no-cache",
+        "edge": "MISS",
+        "bytes": 125595,
+        "sha256": "1c79b6df0513758b82711d0df7cdfbc14154e68c5252d08635ee21674e494a72"
+      },
+      {
+        "method": "GET",
+        "path": "/products/p-01121e8b-9503-4095-a889-0742a14c7f4c/",
+        "status": 301,
+        "exact301": true,
+        "head301": true,
+        "https": 200,
+        "same": true,
+        "noindex": true,
+        "cache": "no-cache",
+        "edge": "MISS",
+        "bytes": 84132,
+        "sha256": "df054cd7c41206c53e1de44937157ad1a3ec52cf1429efb93b60517d5fd5a76a"
+      },
+      {
+        "method": "GET",
+        "path": "/blog/cost-to-prototype-tool-and-land-a-product-from-china/",
+        "status": 301,
+        "exact301": true,
+        "head301": true,
+        "https": 503,
+        "same": false,
+        "noindex": false,
+        "cache": null,
+        "edge": "MISS",
+        "bytes": 221,
+        "sha256": "31b94836676949d656cbfb5d3bdcd573872446101792dd2250f348f929a54b43"
+      },
+      {
+        "method": "GET",
+        "path": "/favicon.ico",
+        "status": 301,
+        "exact301": true,
+        "head301": true,
+        "https": 200,
+        "same": true,
+        "noindex": true,
+        "cache": "no-cache",
+        "edge": "MISS",
+        "bytes": 3332,
+        "sha256": "1ab3fdd21a673954bd8353b1e170e14b88a9dc1850eb5686e3e8c7038833d8e4"
+      }
+    ]
+  }
+}

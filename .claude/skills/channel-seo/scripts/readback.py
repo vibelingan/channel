@@ -4,6 +4,7 @@ import argparse
 import hashlib
 import http.client
 import json
+import re
 import sys
 import xml.etree.ElementTree as ET
 from datetime import UTC, datetime
@@ -22,7 +23,7 @@ class Page(HTMLParser):
     def __init__(self):
         super().__init__()
         self.canonical = []
-        self.noindex = False
+        self.excluded = set()
         self.h1 = 0
 
     def handle_starttag(self, tag, attrs):
@@ -34,9 +35,32 @@ class Page(HTMLParser):
             "googlebot",
             "bingbot",
         ):
-            self.noindex |= blocked(a.get("content", ""))
+            who = a["name"].lower()
+            if blocked(a.get("content", "")):
+                self.excluded.update(BOTS if who == "robots" else [who])
         if tag == "h1":
             self.h1 += 1
+
+
+BOTS = {"googlebot", "bingbot"}
+
+
+def exclusions(fields):
+    """Keep each X-Robots-Tag boundary. Unscoped directives apply to both bots."""
+    result = set()
+    for value in ([fields] if isinstance(fields, str) else fields):
+        scope = BOTS
+        for part in value.lower().split(","):
+            agent, sep, directive = part.partition(":")
+            agent = agent.strip()
+            if sep and re.fullmatch(r"[a-z0-9_*-]+", agent) and agent not in {
+                "max-snippet", "max-image-preview", "max-video-preview", "unavailable_after"
+            }:
+                scope = BOTS if agent == "*" else BOTS & {agent}
+                part = directive
+            if blocked(part):
+                result.update(scope)
+    return result
 
 
 def blocked(value):
@@ -55,13 +79,36 @@ def fetch(host, path, secure=True, method="GET"):
         data = res.read(LIMIT + 1)
         if len(data) > LIMIT:
             raise ValueError("unexpected response size")
-        return res.status, {k.lower(): res.getheader(k) for k in res.headers}, data
+        headers = {k.lower(): res.getheader(k) for k in res.headers}
+        headers["x-robots-tag"] = res.headers.get_all("x-robots-tag", [])
+        return res.status, headers, data
     finally:
         conn.close()
 
 
+def probe(host, path, secure=True, method="GET"):
+    try:
+        return fetch(host, path, secure, method)
+    except (OSError, http.client.HTTPException, ValueError) as exc:
+        return None, {"failure": type(exc).__name__}, b""
+
+
+def reason(headers, data):
+    # Never include arbitrary server messages, access tokens or HTML in the report.
+    try:
+        payload = json.loads(data)
+    except (ValueError, RecursionError):
+        payload = {}
+    if isinstance(payload, dict):
+        if "InsufficientBalance" in str(payload.get("message", "")):
+            return "InsufficientBalance"
+        if payload.get("code") in ("SERVICE_FORBIDDEN", "FUNCTIONS_INVOCATION_FAILED"):
+            return payload["code"]
+    return headers.get("failure", "unexpected response")
+
+
 def check_redirect(host, path, method):
-    status, headers, _ = fetch(host, path, False, method)
+    status, headers, _ = probe(host, path, False, method)
     ok = status == 301 and headers.get("location") == "https://" + host + path
     return {"method": method, "path": path, "status": status, "exact301": ok}
 
@@ -75,9 +122,34 @@ def main():
     result = {"utc": datetime.now(UTC).isoformat(), "errors": []}
     errors = result["errors"]
     maps, pages = {}, []
+    result["map_checks"] = {}
+    result["public_api"] = {}
+    status, headers, data = probe(MAIN, "/api/products?page=1&pageSize=1&media=responsive-v1")
+    try:
+        response = json.loads(data)
+    except (ValueError, RecursionError):
+        response = None
+    api = result["public_api"]
+    api["status"] = status
+    if not (
+        status == 200 and isinstance(response, dict) and response.get("ok") is True
+        and isinstance(response.get("data"), dict)
+        and isinstance(response["data"].get("items"), list) and response["data"]["items"]
+    ):
+        errors.append("public product list")
+        api["problem"] = reason(headers, data)
     for path in MAPS:
-        status, headers, data = fetch(MAIN, path)
-        root = ET.fromstring(data)
+        status, headers, data = probe(MAIN, path)
+        record = result["map_checks"][path] = {"status": status}
+        try:
+            if status != 200:
+                raise ValueError
+            root = ET.fromstring(data)
+        except (ET.ParseError, ValueError, LookupError):
+            errors.append(path)
+            maps[path] = None
+            record["problem"] = reason(headers, data) if status != 200 else "invalid XML"
+            continue
         links = [x.text for x in root.findall("./*/{*}loc")]
         kind = "sitemapindex" if path == MAPS[0] else "urlset"
         if (
@@ -89,30 +161,37 @@ def main():
         ):
             errors.append(path)
         maps[path] = set(links)
-    if maps[MAPS[0]] != {"https://" + MAIN + p for p in MAPS[1:]}:
+    if maps[MAPS[0]] is not None and maps[MAPS[0]] != {"https://" + MAIN + p for p in MAPS[1:]}:
         errors.append("unexpected child maps")
-    if maps[MAPS[1]] & maps[MAPS[2]]:
+    if (maps[MAPS[1]] or set()) & (maps[MAPS[2]] or set()):
         errors.append("child overlap")
-    result["map_counts"] = {p: len(urls) for p, urls in maps.items()}
-    result["distinct_child_urls"] = len(maps[MAPS[1]] | maps[MAPS[2]])
+    result["map_counts"] = {p: None if urls is None else len(urls) for p, urls in maps.items()}
+    result["distinct_child_urls"] = (None if any(maps[p] is None for p in MAPS[1:]) else len(maps[MAPS[1]] | maps[MAPS[2]]))
     for path in SAMPLES:
-        status, headers, data = fetch(MAIN, path)
+        status, headers, data = probe(MAIN, path)
+        if status != 200:
+            pages.append({"path": path, "status": status, "problem": reason(headers, data)})
+            errors.append(path)
+            continue
         page = Page()
-        page.feed(data.decode("utf-8"))
+        page.feed(data.decode("utf-8", errors="replace"))
+        bots = page.excluded | exclusions(headers.get("x-robots-tag", []))
+        child = maps[MAPS[2] if path == ARTICLE else MAPS[1]]
         url = "https://" + MAIN + path
         row = {
             "path": path,
             "status": status,
             "canonical": page.canonical,
             "h1": page.h1,
-            "noindex": page.noindex or blocked(headers.get("x-robots-tag", "")),
-            "mapped": url in maps[MAPS[2] if path == ARTICLE else MAPS[1]],
+            "noindex": bool(bots),
+            "blocked_bots": sorted(bots),
+            "mapped": None if child is None else url in child,
         }
         pages.append(row)
         if (
             status != 200
             or row["noindex"]
-            or not row["mapped"]
+            or row["mapped"] is False
             or not page.h1
             or page.canonical != [url]
         ):
@@ -127,12 +206,12 @@ def main():
         for sample in (path, PRODUCT, ARTICLE, "/favicon.ico"):
             row = check_redirect(PILOT, sample, "GET")
             row["head301"] = check_redirect(PILOT, sample, "HEAD")["exact301"]
-            status, headers, data = fetch(PILOT, sample)
-            normal, _, source = fetch(MAIN, sample)
+            status, headers, data = probe(PILOT, sample)
+            normal, _, source = probe(MAIN, sample)
             row.update(
                 https=status,
                 same=source == data,
-                noindex=blocked(headers.get("x-robots-tag", "")),
+                noindex=exclusions(headers.get("x-robots-tag", [])) == BOTS,
                 cache=headers.get("cache-control"),
                 edge=headers.get("eo-cache-status"),
                 bytes=len(data),
