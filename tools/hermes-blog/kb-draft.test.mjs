@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { kbDraftRequest } from './kb-draft.mjs';
+import { BlogToolError } from './client.mjs';
+import { saveKbDocument } from './draft.mjs';
+import { kbDraftRequest, kbImportOperation } from './kb-draft.mjs';
 const binding = {
   siteId: 'supplychainsai.com',
   integrationId: 'hermes-client',
@@ -40,4 +42,60 @@ test('workspace and site binding cannot come from a model or another customer do
   ])
     assert.throws(() => kbDraftRequest(binding, input));
   assert.throws(() => kbDraftRequest({ ...binding, siteId: 'other.example' }, source));
+});
+
+test('the unimported check only reads the fixed receipt and rejects untrusted fields', async () => {
+  const seen = [];
+  const client = { getImport: (id) => seen.push(id) };
+  const check = { documentId: 42, workspaceId: binding.workspaceId, checkImportOnly: true };
+  await saveKbDocument(client, binding, check);
+  for (const extra of [{ workspaceId: 'other' }, { article: source.article }, { publish: true }])
+    await assert.rejects(saveKbDocument(client, binding, { ...check, ...extra }));
+  assert.deepEqual(seen, [kbImportOperation(binding, 42, binding.workspaceId)]);
+});
+
+test('unknown outcomes, unrelated conflicts and authorization failures never turn into a source update', async () => {
+  for (const error of [
+    new BlogToolError('no response'),
+    new BlogToolError('invalid article', 400),
+    new BlogToolError('unauthorized', 401),
+    new BlogToolError('forbidden', 403),
+    new BlogToolError('unknown conflict', 409),
+    new BlogToolError('occupied', 409, {
+      code: 'CONFLICT',
+      serverMessage: 'The draft identity is already occupied.',
+    }),
+    new BlogToolError('limit', 429),
+    new BlogToolError('unavailable', 503),
+  ]) {
+    const client = {
+      createDraft: async () => {
+        throw error;
+      },
+      getPublication: () => assert.fail('must not attempt to resolve this error by syncing'),
+    };
+    await assert.rejects(saveKbDocument(client, binding, source), (e) => e === error);
+  }
+});
+
+test('only a creation conflict, never a failed read-back, can start a source sync', async () => {
+  const conflict = new BlogToolError('conflict', 409, {
+    code: 'CONFLICT',
+    serverMessage: 'This draft request was already used for different content.',
+  });
+  let reads = 0;
+  const client = {
+    createDraft: async () => ({ operationId: kbImportOperation(binding, 42, binding.workspaceId) }),
+    getImport: async () => {
+      throw conflict;
+    },
+    getPublication: () => {
+      reads++;
+    },
+  };
+  await assert.rejects(saveKbDocument(client, binding, source), (error) => error === conflict);
+  await assert.rejects(
+    saveKbDocument({ ...client, createDraft: async () => undefined }, binding, source),
+  );
+  assert.equal(reads, 0);
 });

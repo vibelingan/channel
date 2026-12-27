@@ -52,7 +52,11 @@ description: 当客户要求写网站文章或将现有文章存到 supplychains
 
 本网站明确绑定 diversity 工作区（ID=2），不新建工作区、不落默认工作区。客户明确要求网站草稿时，调用本机 channelblog MCP 的 channel_blog_save_draft：提交 article，包含标题、稳定 slug、简介、已确认的作者（推荐使用 `SupplyChainsAI` 或 `Diversity Innovations Limited`，任意非空作者名均支持；不要再使用已停用的 `Diversity Technology Limited`）、SEO 标题/摘要、format=markdown 和正文 body。如果已有配图，在同一次调用中提供 images：每张图包含本机绝对 filePath、准确 alt、可选 caption 和 placement；位置为 start、end 或 before-heading（提供唯一完整标题 heading）。工具程序负责先入库工作区2，再把文档和文件分别交给发布机，确认图片插入后返回编辑链接。不要再同时调用通用 add_document，以免重复入库。
 
-如果文章已经入库（例如文档201），只调用 channel_blog_submit_document，传原 documentId，不重新生成或另存一篇。失败重试保持原编号；若工具返回 stored-awaiting-handoff，告诉客户文章已入库但网站尚未确认，沿用返回的文档编号重试。若因 `400 INVALID_REQUEST` 格式校验（例如 `Unsupported Markdown` 或链接格式错误）尚未在网站建成草稿，剔除违规内容后按**原 `slug`** 重新调用保存工具即可原地更新未入站原稿，不要换 `slug` 绕过；只有网站已经确认生成草稿（`state=ready`）时，同一 `slug` 改正文才需编辑后台或原稿。给已保存的草稿补已有图片时，调用 channel_blog_attach_images，传原 documentId 和 images；不再次调用保存正文，不另建文档。所要求的配图必须全部确认插入才说图文草稿完整。images-incomplete 表示图片结果未全部确认，沿原文件、位置和文档编号重试；人工改稿冲突须保留人的修改并如实报告，不换号、不用原文覆盖。已经移除的图片不因重试恢复。
+已经入库的文章用 channel_blog_submit_document，传原 documentId。普通 Markdown 首次存到网站时还要传 intent，按上面的七类选择。程序保留导语和正文，只移除与文档同名的首行一级标题。普通稿缺少作者和网址字段时，新私稿使用 SupplyChainsAI 署名和按文档编号生成的网址名。不要用这些默认值覆盖旧稿或直接发布。
+
+正式稿修订后仍提交原编号。网站已有分类不变，编辑改过的稿件和已经插图的正文要先由人核对。工具返回 stored-awaiting-handoff 时，只能确认已入库，保留原编号和参数再试。格式错误或缺少分类时，先核对原稿。内容工具只有查明网站没有对应的导入记录，且原稿确实缺分类或未通过本地 Markdown 检查，才允许按原 slug 修正；其余情况请编辑原稿，不另建文档。
+
+给已保存的草稿补已有图片时，调用 channel_blog_attach_images，传原 documentId 和 images；不再次调用保存正文，不另建文档。所要求的配图必须全部确认插入才说图文草稿完整。images-incomplete 表示图片结果未全部确认，沿原文件、位置和文档编号重试；人工改稿冲突须保留人的修改并如实报告，不换号、不用原文覆盖。已经移除的图片不因重试恢复。
 
 发布机程序会重新读取指定知识库文档、核对真实工作区、保存并查询网站回执；不需要再让客户同时 @发布助手。网站凭证留在发布机，不放内容机、不索取管理员账号。只有工具返回 state=ready 和真实 editUrl，才说网站私有草稿已保存。缺少 channelblog 专用工具时明确报告，不把通用 VibeKB 或 pipeline 工具当成网站交接入口。客户要求草稿时返回后台编辑链接；客户要求公开时，图文全部保存后交给发布助手，只有它返回当前公开网址且 publicVerified=true，才说已经上线。失败时保留已完成结果和原文档重试；不另建文，不声称群里贴出文章就是网站已上线。
 

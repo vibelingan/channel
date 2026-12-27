@@ -106,6 +106,8 @@ class RelayTests(unittest.TestCase):
         # 2. Transient handoff failure during pre-check (503 reply or transport timeout): fail closed without mutating KB.
         for fail_exec in (
             lambda *args: {"ok": False, "status": 503, "message": "unavailable"},
+            lambda *args: {"ok": False, "status": 400, "code": "INVALID_REQUEST"},
+            lambda *args: {"ok": False, "status": 404, "code": "NOT_FOUND", "serverMessage": "Route not found."},
             lambda *args: (_ for _ in ()).throw(relay.subprocess.TimeoutExpired(cmd="ssh", timeout=12)),
         ):
             transient = relay.invoke(config, "save", {"article": ARTICLE}, kb=self.kb, execute=fail_exec)
@@ -114,15 +116,14 @@ class RelayTests(unittest.TestCase):
             self.assertEqual(self.kb.updates, 0)
             self.assertEqual(self.kb.documents[7]["content"], original_content)
 
-        # 3. Never imported (website refuses uncategorized new article with INVALID_REQUEST): backfill intent and submit.
+        # 3. Never imported (lookup returned the specific missing import error): backfill intent and submit.
         calls = []
         def handoff(command, payload):
             calls.append((command[-1], payload, relay.parse_document(self.kb.documents[7]).get("intent")))
             if len(calls) == 1:
-                return {"ok": False, "state": "operation-unconfirmed", "status": 400,
-                        "code": "INVALID_REQUEST",
-                        "serverMessage": "Choose one of the seven categories (intent) for a new article; nothing was saved.",
-                        "message": "网站拒绝了草稿请求（HTTP 400 INVALID_REQUEST）。"}
+                self.assertEqual(payload, {"documentId": 7, "checkImportOnly": True})
+                return {"ok": False, "state": "operation-unconfirmed", "status": 404,
+                        "code": "NOT_FOUND", "serverMessage": "Draft import not found."}
             return ready
         saved = relay.invoke(config, "save", {"article": ARTICLE}, kb=self.kb, execute=handoff)
         self.assertEqual(saved["state"], "ready")
@@ -130,8 +131,22 @@ class RelayTests(unittest.TestCase):
         self.assertEqual(self.kb.adds, 0)
         self.assertEqual(self.kb.updates, 1)
         self.assertEqual(relay.parse_document(self.kb.documents[7]), ARTICLE)
-        self.assertEqual(calls, [("channel-blog-submit", {"documentId": 7}, None),
+        self.assertEqual(calls, [("channel-blog-submit", {"documentId": 7, "checkImportOnly": True}, None),
                                  ("channel-blog-submit", {"documentId": 7}, "oem-development")])
+
+    def test_a_valid_pending_source_and_a_concurrent_kb_edit_are_never_replaced(self):
+        ident = relay.save_source(self.kb, ARTICLE)
+        with self.assertRaisesRegex(ValueError, "请编辑原稿"):
+            relay.save_source(self.kb, {**ARTICLE, "body": "New words"}, lambda _: True)
+        doc = self.kb.documents[ident]
+        doc["content"] = doc["content"].replace("## Prepare", "<script>")
+        def check(_):
+            doc["content"] = doc["content"].replace("<script>", "Editor was here")
+            return True
+        with self.assertRaises(relay.UnconfirmedLegacyCheck):
+            relay.save_source(self.kb, ARTICLE, check)
+        self.assertIn("Editor was here", doc["content"])
+        self.assertEqual(self.kb.updates, 0)
 
     def test_category_handoff_has_one_target_one_of_seven_and_the_fixed_command(self):
         ident = relay.save_source(self.kb, ARTICLE)
@@ -245,6 +260,74 @@ class RelayTests(unittest.TestCase):
         self.assertEqual(result["articleId"], identity)
         self.assertEqual(self.kb.adds, 1)
 
+    def test_plain_markdown_uses_one_document_both_roles_preserve_intro_and_category(self):
+        title = "A clear enquiry"
+        body = "Opening words.\r\n\r\n## Prepare\r\n\r\n[Original](https://example.com)\r\n"
+        doc = {"id": 42, "workspace_id": 2, "title": title, "content": f"# {title}\r\n\r\n{body}"}
+        self.kb.documents[42] = doc
+        content = {"siteId": relay.SITE, "workspaceId": 2, "role": "content",
+                   "sshConfig": "/private/ssh", "sshHost": "publisher"}
+        publisher = {"siteId": relay.SITE, "workspaceId": 2, "role": "publisher",
+                     "python": "python3", "lockedInvoke": "lock.py", "node": "node",
+                     "invokeBundle": "invoke.mjs", "credentialFile": "/private/config"}
+        calls = []
+        def save(command, payload):
+            self.assertNotIn("--publication", command)
+            calls.append(payload)
+            article = "article-" + "a" * 64
+            return {"state": "ready", "articleId": article,
+                    "editUrl": "https://supplychainsai.com/admin/?section=articles&article=" + article}
+        def handoff(command, payload):
+            self.assertEqual(command[-1], "channel-blog-submit")
+            self.assertEqual(payload, {"documentId": 42, "intent": "quality"})
+            return relay.invoke(publisher, "submit", payload, self.kb, save)
+        result = relay.invoke(content, "submit", {"documentId": 42, "intent": "quality"}, self.kb, handoff)
+        self.assertEqual(result["documentId"], 42)
+        self.assertEqual(calls[0], {"documentId": 42, "workspaceId": "2", "article": {
+            "title": title, "slug": "vibekb-42", "authorName": "SupplyChainsAI",
+            "format": "markdown", "body": body, "intent": "quality"}})
+        with self.assertRaises(ValueError):
+            relay.invoke(publisher, "publish", {"documentId": 42, "approval": {}}, self.kb, save)
+        doc["content"] = "No headings required."
+        relay.invoke(publisher, "submit", {"documentId": 42}, self.kb, save)
+        self.assertNotIn("intent", calls[1]["article"])
+        self.assertEqual(calls[1]["article"]["body"], doc["content"])
+        self.assertEqual(self.kb.adds + self.kb.updates, 0)
+
+    def test_invalid_sources_do_not_fall_back_to_plain_text_or_change_category(self):
+        config = {"siteId": relay.SITE, "workspaceId": 2, "role": "content"}
+        doc = {"id": 42, "workspace_id": 2, "title": "Original"}
+        self.kb.documents[42] = doc
+        for text in ["# Different\n\nText", "# Original\n", relay.SOURCE_PREFIX + "{broken",
+                     "channel-blog-source-v2\n{}", '{"channelBlogSource":1,',
+                     "# Original\n\nAuthor: A\n\n## Intro\n\nText", "![Photo](https://example.com/p.jpg)",
+                     "<script>bad()</script>", '{"channelBlogSource":1,"siteId":"wrong"}',
+                     "# Original\nAuthor: A\nSlug: text\nIntent: wholesale\n\n## Body\nKeep."]:
+            doc["content"] = text
+            result = relay.invoke(config, "submit", {"documentId": 42, "intent": "quality"},
+                                  self.kb, lambda *a: self.fail("must not hand off"))
+            self.assertEqual(result["documentId"], 42)
+            self.assertEqual(result["status"], "article-format-invalid")
+            self.assertFalse(result["ok"])
+        with self.assertRaises(ValueError):
+            relay.invoke(config, "submit", {"documentId": 42, "intent": "other"}, self.kb)
+
+    def test_unimported_check_only_looks_up_the_bound_doc_never_submits_text(self):
+        ident = relay.save_source(self.kb, ARTICLE)
+        publisher = {"siteId": relay.SITE, "workspaceId": 2, "role": "publisher",
+                     "python": "python3", "lockedInvoke": "lock.py", "node": "node",
+                     "invokeBundle": "invoke.mjs", "credentialFile": "/private/config"}
+        def check(command, payload):
+            self.assertEqual(payload, {"documentId": ident, "workspaceId": "2", "checkImportOnly": True})
+            self.assertNotIn("--publication", command)
+            return {"ok": False, "status": 404, "code": "NOT_FOUND", "serverMessage": "Draft import not found."}
+        result = relay.invoke(publisher, "submit", {"documentId": ident, "checkImportOnly": True}, self.kb, check)
+        self.assertEqual(result["status"], 404)
+        self.kb.documents[ident]["workspace_id"] = 1
+        with self.assertRaises(ValueError):
+            relay.invoke(publisher, "submit", {"documentId": ident, "checkImportOnly": True}, self.kb,
+                         lambda *args: self.fail("wrong workspace"))
+
     def test_existing_markdown_metadata_is_parsed_without_body_rewriting(self):
         body = "## Prepare\n\nKeep this exact text.\n"
         doc = {"id": 201, "workspace_id": 2, "title": "A clear enquiry", "content":
@@ -334,15 +417,14 @@ class RelayTests(unittest.TestCase):
         self.assertFalse(transient["ok"])
         self.assertEqual(self.kb.updates, 0)
 
-        # Unimported on website (400 INVALID_REQUEST Unsupported Markdown html) -> updates doc 393 in place and submits!
+        # Confirmed absent via read-only lookup after Markdown validation failed -> updates doc 393 in place and submits!
         calls = []
         def handoff(command, payload):
             calls.append((command[-1], payload, relay.parse_document(self.kb.documents[393])["body"]))
             if len(calls) == 1:
-                return {"ok": False, "state": "operation-unconfirmed", "status": 400,
-                        "code": "INVALID_REQUEST",
-                        "serverMessage": "Unsupported Markdown html at line 3",
-                        "message": "网站拒绝了草稿请求（HTTP 400 INVALID_REQUEST：Unsupported Markdown html at line 3）。"}
+                self.assertEqual(payload, {"documentId": 393, "checkImportOnly": True})
+                return {"ok": False, "state": "operation-unconfirmed", "status": 404,
+                        "code": "NOT_FOUND", "serverMessage": "Draft import not found."}
             return ready
         saved = relay.invoke(config, "save", {"article": fixed_article}, kb=self.kb, execute=handoff)
         self.assertEqual(saved["state"], "ready")

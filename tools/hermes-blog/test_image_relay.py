@@ -21,8 +21,8 @@ class ImageTransfer(unittest.TestCase):
         self.config = {'imageSourceRoot': str(self.source), 'imageOutbox': str(self.root/'outbox'), 'imageInbox': str(self.root/'inbox')}
         self.payload = {'documentId': 203, 'images': [{'filePath': str(self.file), 'alt': 'Headphones and a notebook', 'placement': {'type':'start'}}]}
         self.addCleanup(patch.stopall)
-        patch('image_relay.connect_kb', return_value=object()).start()
-        patch('image_relay.fetch_document', return_value={'id':203,'workspace_id':2}).start()
+        self.kb = patch('image_relay.connect_kb').start().return_value
+        self.kb.call.return_value = {'id':203, 'workspace_id':2, 'title':'Guide', 'content':'# Guide\n\nOriginal words.'}
 
     def frame(self, manifest, data=None):
         return io.BytesIO(images.canonical(manifest)+b'\n'+(self.bytes if data is None else data))
@@ -37,6 +37,14 @@ class ImageTransfer(unittest.TestCase):
         self.assertEqual(received.stat().st_mode & 0o777,0o700)
         self.assertEqual(images.receive(self.config,self.frame(manifest)),received)
         self.assertEqual(len(list(received.glob('*.png'))),1)
+
+    def test_both_sides_recheck_the_workspace_for_plain_markdown(self):
+        _, manifest = images.prepare(self.config, self.payload)
+        self.kb.call.return_value['workspace_id'] = 1
+        with self.assertRaisesRegex(ValueError, '工作区'):
+            images.receive(self.config, self.frame(manifest))
+        with self.assertRaisesRegex(ValueError, '工作区'):
+            images.prepare(self.config, self.payload)
 
     def test_truncation_wrong_hash_extra_bytes_and_oversize_rejected(self):
         _, manifest = images.prepare(self.config,self.payload)

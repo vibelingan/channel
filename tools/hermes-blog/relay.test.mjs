@@ -50,6 +50,8 @@ for (const role of ['content', 'publisher']) {
     for (const arguments_ of [
       { documentId: 201, workspaceId: 1 },
       { documentId: 201, publish: true },
+      { documentId: 201, checkImportOnly: true },
+      { documentId: 201, intent: 'unknown' },
       { documentId: '201' },
     ]) {
       const result = await client.callTool({ name, arguments: arguments_ });

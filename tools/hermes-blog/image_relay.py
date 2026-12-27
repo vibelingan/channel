@@ -78,7 +78,7 @@ def prepare(config, payload):
     if set(payload) != {'documentId', 'images'} or not isinstance(payload['images'], list) or not 1 <= len(payload['images']) <= 20:
         raise ValueError("A document and 1 to 20 images are required")
     ident = document_id(payload['documentId'])
-    fetch_document(connect_kb(config), ident)
+    fetch_document(connect_kb(config), ident, plain_draft=True)
     source_root = Path(config['imageSourceRoot']).resolve(strict=True)
     images, snapshots = [], []
     for value in payload['images']:
@@ -153,7 +153,7 @@ def receive(config, stream):
     if not isinstance(manifest, dict) or set(manifest) != {'version', 'documentId', 'workspaceId', 'images'} or manifest['version'] != 1 or manifest['workspaceId'] != '2' or not isinstance(manifest['images'], list) or not 1 <= len(manifest['images']) <= 20:
         raise ValueError("Image manifest is invalid")
     ident = document_id(manifest['documentId'])
-    fetch_document(connect_kb(config), ident)
+    fetch_document(connect_kb(config), ident, plain_draft=True)
     names = set()
     for image in manifest['images']:
         if not isinstance(image, dict) or set(image) != {'fileName', 'mimeType', 'byteSize', 'checksumSha256', 'alt', 'caption', 'placement'}:

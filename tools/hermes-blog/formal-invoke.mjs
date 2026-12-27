@@ -2,8 +2,8 @@ import { isAbsolute } from 'node:path';
 import { z } from 'zod';
 import { createBlogToolClient, formatBlogToolFailure } from './client.mjs';
 import { readPrivateJson } from './credential-file.mjs';
+import { saveKbDocument } from './draft.mjs';
 import { completeImageJob } from './image-client.mjs';
-import { kbDraftRequest } from './kb-draft.mjs';
 import { maintainCredentialFile } from './maintenance.mjs';
 import { publishKbDocument, setArticleCategory } from './publication.mjs';
 
@@ -99,10 +99,7 @@ try {
           JSON.stringify(await publishKbDocument(client, binding, selected, input.approval)),
         );
     } else {
-      const input = kbDraftRequest(binding, source);
-      const created = await client.createDraft(input);
-      const confirmed = await client.getImport(created.operationId);
-      console.log(JSON.stringify(confirmed));
+      console.log(JSON.stringify(await saveKbDocument(client, binding, source)));
     }
   }
 } catch (error) {

@@ -145,6 +145,12 @@ export function createBlogToolClient(config, { request = fetchFully, pause = del
     if (!response) throw new BlogToolError('保存结果尚未确认。请保留同一个请求号和正文后再重试。');
     if (![200, 201].includes(response.status)) {
       const detail = failureDetail(response.body);
+      if (response.status === 401 || response.status === 403)
+        throw new BlogToolError(
+          `网站拒绝了草稿工具的身份凭证或权限（HTTP ${response.status}）。请保留原文档编号，由发布机维护者检查连接和授权。`,
+          response.status,
+          { code: detail.code },
+        );
       const code =
         typeof detail.code === 'string' && /^[A-Z0-9_]{1,48}$/.test(detail.code)
           ? ` ${detail.code}`

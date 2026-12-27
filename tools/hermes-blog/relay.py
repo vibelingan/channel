@@ -155,34 +155,54 @@ def validate_article(value):
     return dict(value)
 
 
-def parse_document(document):
+LEGACY_FIELDS = {"SEO title": "seoTitle", "Intro": "excerpt", "Author": "authorName",
+                 "Slug": "slug", "Intent": "intent"}
+
+
+def parse_document(document, *, plain_draft=False):
     if document.get("workspace_id") != WORKSPACE:
         raise ValueError("文章不在 diversity 工作区，未提交网站")
-    content = document.get("content", "")
+    content = document.get("content")
+    title = document.get("title")
+    if not isinstance(content, str) or not isinstance(title, str):
+        raise ValueError("知识库文章需要文字标题和 Markdown 正文")
     try:
         envelope = json.loads(content.removeprefix(SOURCE_PREFIX))
     except ValueError:
         envelope = None
-    if isinstance(envelope, dict):
-        if set(envelope) != {"channelBlogSource", "siteId", "article"} or envelope["channelBlogSource"] != 1 or envelope["siteId"] != SITE:
+    if isinstance(envelope, dict) or content.lstrip().startswith(("channel-blog-source-", "{")):
+        if (not isinstance(envelope, dict) or set(envelope) != {"channelBlogSource", "siteId", "article"}
+                or envelope["channelBlogSource"] != 1 or envelope["siteId"] != SITE):
             raise ValueError("知识库文章格式与站点不符")
         article = validate_article(envelope["article"])
     else:
         # Existing document 201 uses a title followed by explicit metadata, then H2正文.
         parts = content.split("\n## ", 1)
+        lines = parts[0].splitlines()
+        # A partial metadata block must never be imported as body text with a new author/URL.
+        if plain_draft and not any(line.partition(":")[0].strip() in LEGACY_FIELDS and ":" in line
+                                   for line in lines):
+            first, _, rest = content.partition("\n")
+            if first.startswith("# "):
+                if first.rstrip() != "# " + title:
+                    raise ValueError("文章标题与知识库记录不一致")
+                content = re.sub(r"\A(?:[ \t]*\r?\n)+", "", rest)
+            article = validate_article({
+                "title": title, "format": "markdown", "body": content,
+                "authorName": "SupplyChainsAI", "slug": f"vibekb-{document_id(document.get('id'))}",
+            })
+            validate_markdown_body(article["body"])
+            return article
         if len(parts) != 2:
             raise ValueError("现有文章缺少明确的正文起点")
-        lines = parts[0].splitlines()
-        if not lines or lines[0] != "# " + document.get("title", ""):
+        if not lines or lines[0] != "# " + title:
             raise ValueError("文章标题与知识库记录不一致")
-        labels = {"SEO title": "seoTitle", "Intro": "excerpt", "Author": "authorName", "Slug": "slug",
-                  "Intent": "intent"}
-        article = {"title": document["title"], "format": "markdown", "body": "## " + parts[1]}
+        article = {"title": title, "format": "markdown", "body": "## " + parts[1]}
         for line in lines[1:]:
             if not line.strip():
                 continue
             name, separator, value = line.partition(":")
-            field = labels.get(name)
+            field = LEGACY_FIELDS.get(name)
             if not separator or not field or field in article:
                 raise ValueError("文章元数据需要整理，未猜测或改写正文")
             article[field] = value.strip()
@@ -200,12 +220,19 @@ def document_id(value):
     return value
 
 
-def fetch_document(kb, value):
+def read_document(kb, value):
     ident = document_id(value)
     document = kb.call("get_document", {"document_id": ident})
-    if document.get("id") != ident:
+    if document_id(document.get("id")) != ident:
         raise ValueError("知识库返回了不同文档")
-    parse_document(document)
+    if document.get("workspace_id") != WORKSPACE:
+        raise ValueError("文章不在 diversity 工作区，未提交网站")
+    return document
+
+
+def fetch_document(kb, value, *, plain_draft=False):
+    document = read_document(kb, value)
+    parse_document(document, plain_draft=plain_draft)
     return document
 
 
@@ -240,27 +267,27 @@ def save_source(kb, value, confirm_unimported=None):
         stored = json.loads(document["content"].removeprefix(SOURCE_PREFIX))
         if stored != expected:
             same_without_intent = {**stored["article"], "intent": None} == {**article, "intent": None}
-            if same_without_intent:
-                if ("intent" not in stored["article"] and "intent" in article
-                        and confirm_unimported is not None and confirm_unimported(document["id"])):
-                    kb.call("update_document", {"document_id": document["id"], "title": article["title"],
-                                                "content": SOURCE_PREFIX + json.dumps(expected, ensure_ascii=False),
-                                                "workspace": str(WORKSPACE)})
-                    updated = fetch_document(kb, document["id"])
-                    if json.loads(updated["content"].removeprefix(SOURCE_PREFIX)) != expected:
-                        raise ValueError("知识库保存内容未确认，未提交网站")
-                    return document["id"]
-                raise ValueError("同一文章已保存过，只是分类不同；改分类请用 channel_blog_set_category，不另建文")
-            if ("intent" in article and confirm_unimported is not None
+            # A missing import alone is not permission to replace a valid KB draft awaiting handoff.
+            repairable = same_without_intent and "intent" not in stored["article"]
+            if not same_without_intent:
+                try:
+                    validate_markdown_body(stored["article"]["body"])
+                except ValueError:
+                    repairable = True
+            if not (repairable and "intent" in article and confirm_unimported is not None
                     and confirm_unimported(document["id"])):
-                kb.call("update_document", {"document_id": document["id"], "title": article["title"],
-                                            "content": SOURCE_PREFIX + json.dumps(expected, ensure_ascii=False),
-                                            "workspace": str(WORKSPACE)})
-                updated = fetch_document(kb, document["id"])
-                if json.loads(updated["content"].removeprefix(SOURCE_PREFIX)) != expected:
-                    raise ValueError("知识库保存内容未确认，未提交网站")
-                return document["id"]
-            raise ValueError("同一文章已有不同内容，请编辑原稿，不另建文")
+                if same_without_intent:
+                    raise ValueError("同一文章已保存过，只是分类不同；改分类请用 channel_blog_set_category，不另建文")
+                raise ValueError("同一文章已有不同内容，请编辑原稿，不另建文")
+            latest = read_document(kb, document["id"])
+            if latest.get("title") != document["title"] or latest.get("content") != document["content"]:
+                raise UnconfirmedLegacyCheck(document["id"])
+            kb.call("update_document", {"document_id": document["id"], "title": article["title"],
+                                        "content": SOURCE_PREFIX + json.dumps(expected, ensure_ascii=False),
+                                        "workspace": str(WORKSPACE)})
+            updated = fetch_document(kb, document["id"])
+            if json.loads(updated["content"].removeprefix(SOURCE_PREFIX)) != expected:
+                raise ValueError("知识库保存内容未确认，未提交网站")
         return document["id"]
     if "intent" not in article:
         raise ValueError("新文章必须在七个分类中选择一个，未入库")
@@ -356,7 +383,7 @@ def invoke(config, operation, payload, kb=None, execute=run_json):
         else:
             selected = {"intent": payload["intent"], "approval": payload["approval"]}
             if "documentId" in payload:
-                ident = fetch_document(kb or connect_kb(config), payload["documentId"])["id"]
+                ident = fetch_document(kb or connect_kb(config), payload["documentId"], plain_draft=True)["id"]
                 selected.update({"documentId": ident, "workspaceId": str(WORKSPACE)})
             else:
                 selected["slug"] = payload["slug"]
@@ -375,19 +402,33 @@ def invoke(config, operation, payload, kb=None, execute=run_json):
                         "--get-import", payload["operationId"]], {})
     if operation not in ("save", "submit") or (operation == "save" and config["role"] != "content"):
         raise ValueError("此连接不支持该操作")
-    if set(payload) != ({"article"} if operation == "save" else {"documentId"}):
+    # Internal SSH probe only. Never send a KB body to the website to check whether it exists.
+    if (config["role"] == "publisher" and operation == "submit"
+            and set(payload) == {"documentId", "checkImportOnly"} and payload["checkImportOnly"] is True):
+        ident = document_id(payload["documentId"])
+        read_document(kb or connect_kb(config), ident)
+        return execute([config["python"], config["lockedInvoke"], "--node", config["node"],
+                        "--bundle", config["invokeBundle"], "--credential", config["credentialFile"]],
+                       {"documentId": ident, "workspaceId": str(WORKSPACE), "checkImportOnly": True})
+    if operation == "save":
+        if set(payload) != {"article"}:
+            raise ValueError("草稿任务字段不正确")
+    elif (set(payload) not in ({"documentId"}, {"documentId", "intent"})
+          or ("intent" in payload and payload["intent"] not in INTENTS)):
         raise ValueError("草稿任务字段不正确")
     kb = kb or connect_kb(config)
     def confirm_unimported(existing_id):
         try:
             probe = execute(["/usr/bin/ssh", "-F", config["sshConfig"], "-o", "BatchMode=yes",
                              "-o", "ConnectTimeout=12", config["sshHost"], "channel-blog-submit"],
-                            {"documentId": existing_id})
+                            {"documentId": existing_id, "checkImportOnly": True})
         except (ValueError, OSError, subprocess.TimeoutExpired) as exc:
             raise UnconfirmedLegacyCheck(existing_id) from exc
         if valid_draft_receipt(probe):
             return False
-        if probe.get("ok") is False and probe.get("code") == "INVALID_REQUEST":
+        # A bad source (400) says nothing about whether a previous version was imported.
+        if (probe.get("ok") is False and probe.get("status") == 404 and probe.get("code") == "NOT_FOUND"
+                and probe.get("serverMessage") == "Draft import not found."):
             return True
         raise UnconfirmedLegacyCheck(existing_id)
     if operation == "save":
@@ -399,19 +440,31 @@ def invoke(config, operation, payload, kb=None, execute=run_json):
                     "message": "原稿尚未确认是否已导入网站，暂未改写；连接恢复后请重试。"}
     else:
         ident = document_id(payload["documentId"])
-    document = fetch_document(kb, ident)
+    document = read_document(kb, ident)
+    try:
+        article = parse_document(document, plain_draft=True)
+        if "intent" in payload:
+            if "intent" in article and article["intent"] != payload["intent"]:
+                raise ValueError("分类与原稿不符。改分类请用 channel_blog_set_category。")
+            article["intent"] = payload["intent"]
+    except ValueError as error:
+        return {"ok": False, "documentId": ident, "workspaceId": WORKSPACE,
+                "status": "article-format-invalid", "message": str(error)}
     if config["role"] == "content":
+        handoff = {"documentId": ident}
+        if "intent" in payload:
+            handoff["intent"] = payload["intent"]
         try:
             result = execute(["/usr/bin/ssh", "-F", config["sshConfig"], "-o", "BatchMode=yes",
                               "-o", "ConnectTimeout=12", config["sshHost"], "channel-blog-submit"],
-                             {"documentId": ident})
+                             handoff)
         except (ValueError, OSError, subprocess.TimeoutExpired):
             return {"ok": False, "documentId": ident, "workspaceId": WORKSPACE,
                     "status": "stored-awaiting-handoff", "message": "文章已入库，网站草稿尚未确认；重试请沿用此文档编号。"}
     else:
         result = execute([config["python"], config["lockedInvoke"], "--node", config["node"],
                           "--bundle", config["invokeBundle"], "--credential", config["credentialFile"]],
-                         {"documentId": ident, "workspaceId": str(WORKSPACE), "article": parse_document(document)})
+                         {"documentId": ident, "workspaceId": str(WORKSPACE), "article": article})
     if result.get("ok") is False: return {**result, "documentId": ident, "workspaceId": WORKSPACE}
     if not valid_draft_receipt(result):
         raise ValueError("网站草稿结果身份未确认")

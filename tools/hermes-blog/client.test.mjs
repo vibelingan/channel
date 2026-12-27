@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import test from 'node:test';
-import { createBlogToolClient, readBlogToolConfig } from './client.mjs';
+import { createBlogToolClient, formatBlogToolFailure, readBlogToolConfig } from './client.mjs';
 const config = {
   apiOrigin: 'https://diversity-123-d9grnqfux221323bb-1443560658.ap-shanghai.app.tcloudbase.com',
   siteOrigin: 'https://supplychainsai.com',
@@ -87,7 +87,6 @@ test('an isolated content task cannot create a second draft by changing its key'
   assert.equal((await client.createDraft(input)).articleId, receipt.articleId);
 });
 test('website error codes and bounded explanations survive into BlogToolError and structured failure output', async () => {
-  const { formatBlogToolFailure } = await import('./client.mjs');
   const serverMessage =
     'Choose one of the seven categories (intent) for a new article; nothing was saved.';
   let captured;
@@ -152,4 +151,33 @@ test('website error codes and bounded explanations survive into BlogToolError an
     state: 'operation-unconfirmed',
     message: '网站操作尚未确认，请保留原任务检查连接或凭证维护记录。',
   });
+});
+
+test('401 and 403 identify the access problem without retrying or reflecting private text', async () => {
+  for (const status of [401, 403]) {
+    let calls = 0;
+    const client = createBlogToolClient(config, {
+      request: async () => {
+        calls++;
+        return {
+          status,
+          body: Buffer.from(
+            JSON.stringify({
+              ok: false,
+              error: { code: 'UNAUTHORIZED', message: config.credential },
+            }),
+          ),
+        };
+      },
+    });
+    await assert.rejects(client.createDraft(input), (error) => {
+      const result = formatBlogToolFailure(error);
+      assert.equal(result.status, status);
+      assert.equal(result.code, 'UNAUTHORIZED');
+      assert.match(result.message, /身份凭证或权限/);
+      assert(!JSON.stringify(result).includes(config.credential));
+      return true;
+    });
+    assert.equal(calls, 1);
+  }
 });

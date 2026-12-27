@@ -15,6 +15,7 @@ import {
 } from '../../packages/db/src/article-repository.ts';
 import { articleSdkFixture } from '../../packages/db/src/article-sdk-fixture.test-helper.ts';
 import { BlogToolError, createBlogToolClient } from './client.mjs';
+import { saveKbDocument } from './draft.mjs';
 import { draftInput } from './input.mjs';
 import { kbDraftRequest, kbSourceHash } from './kb-draft.mjs';
 import { publishKbDocument, setArticleCategory } from './publication.mjs';
@@ -26,6 +27,12 @@ const binding = {
 const secret = 'f'.repeat(64);
 const credential = `publisher.${secret}`;
 const now = Date.parse('2020-01-01T00:00:00Z');
+const config = {
+  apiOrigin: 'https://diversity-123-d9grnqfux221323bb-1443560658.ap-shanghai.app.tcloudbase.com',
+  siteOrigin: 'https://supplychainsai.com',
+  integrationId: binding.integrationId,
+  credential,
+};
 const selected = {
   documentId: 42,
   workspaceId: '2',
@@ -96,16 +103,7 @@ function fixture(t, publicationClock = () => now + 1000) {
     );
     return { status: r.statusCode, headers: new Headers(r.headers), body: Buffer.from(r.body) };
   };
-  const client = createBlogToolClient(
-    {
-      apiOrigin:
-        'https://diversity-123-d9grnqfux221323bb-1443560658.ap-shanghai.app.tcloudbase.com',
-      siteOrigin: 'https://supplychainsai.com',
-      integrationId: binding.integrationId,
-      credential,
-    },
-    { request, pause: async () => {} },
-  );
+  const client = createBlogToolClient(config, { request, pause: async () => {} });
   return {
     ...f,
     client,
@@ -425,4 +423,193 @@ test('a category replay reports what it did; errors say whether the draft holds 
     ask,
   );
   assert.match(busy.message, /另有一次发布正在进行或待核查/);
+});
+
+const revised = {
+  ...selected,
+  article: {
+    ...selected.article,
+    title: 'Revised',
+    body: `New opening.\n\n${selected.article.body}`,
+  },
+};
+test('private saves revise one KB article, retain its website category, and replay without a release', async (t) => {
+  const f = fixture(t);
+  const first = await saveKbDocument(f.client, binding, selected);
+  const root = '/api/integrations/v1/article-drafts';
+  const path = `${root}/${first.operationId}`;
+  const create = [
+    ['POST', root],
+    ['GET', path],
+  ];
+  assert.deepEqual(f.calls, create);
+  await setArticleCategory(f.client, binding, {
+    documentId: selected.documentId,
+    workspaceId: selected.workspaceId,
+    intent: 'quality',
+    approval: { messageRef: 'category-1', instruction: '用验厂与品质分类' },
+  });
+  f.calls.length = 0;
+  const saved = await saveKbDocument(f.client, binding, revised);
+  assert.deepEqual(f.calls, [
+    ['POST', root],
+    ['GET', `${path}/publication`],
+    ['POST', `${path}/source`],
+    ['GET', path],
+  ]);
+  assert.equal(saved.revision, 3);
+  assert.equal(saved.articleId, first.articleId);
+  assert.equal(saved.sourceSynced, true);
+  f.calls.length = 0;
+  assert.equal((await saveKbDocument(f.client, binding, revised)).articleId, first.articleId);
+  assert.deepEqual(f.calls, create);
+  const row = await f.repo.get({ actorId: 'admin', articleId: first.articleId });
+  assert.equal(row.revision, 3);
+  assert.equal(row.content.intent, 'quality');
+  assert.equal(row.content.title, 'Revised');
+  assert.match(JSON.stringify(row.content.body), /New opening/);
+  assert.equal(row.published, null);
+  assert.equal([...f.rows.keys()].filter((k) => k.startsWith('articleDrafts/')).length, 1);
+  assert.equal([...f.rows.keys()].filter((k) => k.startsWith('articleReleaseTasks/')).length, 0);
+});
+
+test('a KB revision stays private when a previous version is already public', async (t) => {
+  const f = fixture(t);
+  const first = await publishKbDocument(f.client, binding, selected, approval, {
+    request: f.request,
+  });
+  const accepted = () => f.rows.get(`articleAccepted/${first.articleId}`);
+  const original = structuredClone(accepted());
+  assert.equal(original.publication.content.title, selected.article.title);
+  f.calls.length = 0;
+  const saved = await saveKbDocument(f.client, binding, revised);
+  assert.equal(saved.revision, 2);
+  assert.deepEqual(accepted(), original);
+  assert.equal(
+    (await f.repo.get({ actorId: 'admin', articleId: first.articleId })).content.title,
+    'Revised',
+  );
+  assert(!f.calls.some(([method, path]) => method === 'POST' && path.endsWith('/publication')));
+});
+
+test('a human edit before or during source sync wins, including after a category change', async (t) => {
+  const f = fixture(t, Date.now);
+  const first = await saveKbDocument(f.client, binding, selected);
+  const read = () => f.repo.get({ actorId: 'admin', articleId: first.articleId });
+  const before = await read();
+  const client = {
+    ...f.client,
+    syncSource: async (...args) => {
+      await f.repo.save({
+        actorId: 'admin',
+        articleId: before.id,
+        expectedRevision: before.revision,
+        content: { ...before.content, title: 'Reviewed by editor' },
+      });
+      return f.client.syncSource(...args);
+    },
+  };
+  await assert.rejects(saveKbDocument(client, binding, revised), { status: 409 });
+  await setArticleCategory(f.client, binding, {
+    documentId: selected.documentId,
+    workspaceId: selected.workspaceId,
+    intent: 'quality',
+    approval: { messageRef: 'category-2', instruction: '用验厂与品质分类' },
+  });
+  f.calls.length = 0;
+  await assert.rejects(saveKbDocument(f.client, binding, revised), /人工修改/);
+  assert.equal(f.calls.length, 2);
+  assert.equal((await read()).content.title, 'Reviewed by editor');
+});
+
+test('default metadata never overwrites a previous author or URL; revoked access stops before sync', async (t) => {
+  const f = fixture(t);
+  const first = await saveKbDocument(f.client, binding, selected);
+  const plain = { ...revised, article: { ...revised.article, slug: 'vibekb-42' } };
+  await assert.rejects(saveKbDocument(f.client, binding, plain), /作者和网址/);
+  f.rows.delete(`articleIntegrations/${publicationAccessId('publisher')}`);
+  f.calls.length = 0;
+  await assert.rejects(saveKbDocument(f.client, binding, revised), { status: 401 });
+  assert.equal(f.calls.length, 2);
+  assert.equal((await f.repo.get({ actorId: 'admin', articleId: first.articleId })).revision, 1);
+});
+
+test('an uncategorized new Markdown draft is refused; the same ID with a category saves once', async (t) => {
+  const f = fixture(t);
+  const raw = {
+    ...selected,
+    article: {
+      title: 'An ordinary document',
+      slug: 'vibekb-42',
+      authorName: 'SupplyChainsAI',
+      format: 'markdown',
+      body: 'An opening without a heading.\n\n## Details\n\nOne paragraph.',
+    },
+  };
+  await assert.rejects(saveKbDocument(f.client, binding, raw), {
+    status: 400,
+    code: 'INVALID_REQUEST',
+  });
+  assert(![...f.rows.keys()].some((k) => k.startsWith('articleDrafts/')));
+  const categorized = { ...raw, article: { ...raw.article, intent: 'wholesale' } };
+  const created = await saveKbDocument(f.client, binding, categorized);
+  assert.equal(created.replayed, false);
+  const again = await saveKbDocument(f.client, binding, categorized);
+  assert.equal(again.replayed, true);
+  const row = await f.repo.get({ actorId: 'admin', articleId: created.articleId });
+  assert.equal(again.articleId, row.id);
+  assert.equal(row.content.intent, 'wholesale');
+  assert.equal(row.revision, 1);
+  assert.match(JSON.stringify(row.content.body), /An opening without a heading/);
+  assert.equal(row.published, null);
+});
+
+test('a lost source update reply replays the identical request, even after the first write committed', async (t) => {
+  const f = fixture(t);
+  const first = await saveKbDocument(f.client, binding, selected);
+  const attempts = [];
+  const client = createBlogToolClient(config, {
+    pause: async () => {},
+    request: async (method, url, options) => {
+      const response = await f.request(method, url, options);
+      if (url.endsWith('/source')) {
+        attempts.push(options.body.toString());
+        if (attempts.length === 1)
+          throw Object.assign(new Error('reply lost'), { code: 'ECONNRESET' });
+      }
+      return response;
+    },
+  });
+  const saved = await saveKbDocument(client, binding, revised);
+  assert.equal(attempts.length, 2);
+  assert.equal(attempts[0], attempts[1]);
+  assert.equal(saved.articleId, first.articleId);
+  assert.equal(saved.revision, 2);
+  assert.equal(saved.replayed, true);
+  assert.equal((await f.repo.get({ actorId: 'admin', articleId: first.articleId })).revision, 2);
+});
+
+test('a metadata-only KB revision keeps placed images; a text revision cannot discard them', async (t) => {
+  const f = fixture(t);
+  const first = await saveKbDocument(f.client, binding, selected);
+  const id = first.articleId;
+  // Seed the shape left by the image service. Its real upload/attach path is in image-store.integration.ts.
+  const stored = structuredClone(f.rows.get(`articleDrafts/${id}`));
+  const image = {
+    type: 'articleImage',
+    attrs: { mediaId: 'cover', alt: 'Original cover', caption: 'Photo', align: 'center' },
+  };
+  stored.draft.content.body.document.content.splice(1, 0, image);
+  stored.draft.revision++;
+  f.put('articleDrafts', id, stored);
+  const meta = { ...selected, article: { ...selected.article, title: 'New heading' } };
+  assert.equal((await saveKbDocument(f.client, binding, meta)).revision, 3);
+  await assert.rejects(
+    saveKbDocument(f.client, binding, revised),
+    (error) => error.status === 409 && /image placement/.test(error.serverMessage),
+  );
+  const row = await f.repo.get({ actorId: 'admin', articleId: id });
+  assert.equal(row.revision, 3);
+  assert.deepEqual(row.content.body, stored.draft.content.body);
+  assert.equal(row.published, null);
 });

@@ -40,6 +40,17 @@ for (const role of ['content', 'publisher']) {
       assert(!article.required.includes('intent'));
       assert.match(article.properties.intent.description, /新文章必须选一个/);
     }
+    const submit = tools.find(
+      (tool) =>
+        tool.name ===
+        (role === 'content' ? 'channel_blog_submit_document' : 'channel_blog_create_draft'),
+    );
+    assert.deepEqual(
+      submit.inputSchema.properties.intent.enum,
+      draftInput.shape.intent.unwrap().options,
+    );
+    assert.deepEqual(submit.inputSchema.required, ['documentId']);
+    assert.deepEqual(Object.keys(submit.inputSchema.properties).sort(), ['documentId', 'intent']);
     const category = tools.find((tool) => tool.name === 'channel_blog_set_category');
     assert.deepEqual(
       category.inputSchema.properties.category.enum,

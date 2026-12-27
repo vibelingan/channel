@@ -72,6 +72,15 @@ export async function createRelayServer(path) {
     }
   }
   const document = z.object({ documentId: z.number().int().positive().safe() }).strict();
+  const draftDocument = document
+    .extend({
+      intent: articleCategory
+        .optional()
+        .describe(
+          `普通 Markdown 首次存入网站时选择一个分类：${categoryChoices}。重试沿用原参数，不能用它改分类。`,
+        ),
+    })
+    .strict();
   const images = z
     .array(
       z
@@ -275,8 +284,8 @@ export async function createRelayServer(path) {
       'channel_blog_submit_document',
       {
         description:
-          '将已经入库 diversity 的指定文章交给发布机保存网站私有草稿。超时重试使用原 documentId，不重新入库。',
-        inputSchema: document,
+          '将 diversity 的指定文章交给发布机保存或修订同一篇网站私有草稿。普通 Markdown 新稿须选分类。重试保留原参数，不重新入库。',
+        inputSchema: draftDocument,
         annotations: { destructiveHint: false, idempotentHint: true, openWorldHint: true },
       },
       (args) => call('submit', args),
@@ -286,8 +295,8 @@ export async function createRelayServer(path) {
       'channel_blog_create_draft',
       {
         description:
-          '从 diversity 读取指定 VibeKB 文档，保存网站私有草稿。只接收真实文档编号，任务编号由程序生成，不公开。',
-        inputSchema: document,
+          '从 diversity 读取指定 VibeKB 文档，保存或修订同一篇网站私有草稿。普通 Markdown 新稿须选分类。任务编号由程序生成，不公开。',
+        inputSchema: draftDocument,
         annotations: { destructiveHint: false, idempotentHint: true, openWorldHint: true },
       },
       (args) => call('submit', args),

@@ -15,7 +15,7 @@ def build(output):
         "skills/channel-blog-writing/SKILL.md": (source.parent / "skills/channel-blog-writing/SKILL.md").read_bytes(),
     }
     manifest = {
-        "version": "2026-12-17-content-7-markdown-rules",
+        "version": "2026-12-28-content-8-private-drafts",
         "targetAgentId": "xianqu-agent1",
         "credentialIncluded": False,
         "websiteToolsIncluded": False,
@@ -46,4 +46,5 @@ def build(output):
 
 if __name__ == "__main__":
     root = Path(__file__).resolve().parents[3]
+    # Keep the artifact path consumed by seo-blog-server.yml. The manifest identifies the version.
     print(json.dumps(build(root / "output/channel-blog-content-kit-2026-12-17.zip")))

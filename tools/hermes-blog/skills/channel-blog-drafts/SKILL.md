@@ -21,7 +21,7 @@ description: 发布助手从 diversity 知识库读取指定成稿，按客户�
 
 业主在群里要求给文章归类或改分类时，调用 channel_blog_set_category：documentId 填这篇的知识库文档编号；没有知识库文档的官网文章，articleUrl 填公开网址或网址名。category 按文章主要回答的买家问题自己从七个里选，instruction 传客户原话，已有 requestRef 一并传。只改分类，不改正文；后台有人改过的文章也可以改。按返回的 message 如实回复：outcome=published 表示访客已经看到；saved-to-draft 表示存入草稿，这篇有未发布的修改或尚未公开，下次发布后显示；release-in-progress 表示存入草稿，但这篇另有一次发布正在进行或待核查，这次没有重新发布；unchanged 表示已是该分类。工具报错时照 message 原样转告：只有写明“未做改动”的才是什么都没改，写明“存入草稿”的分类已保存但访客还看不到。工具不会公开私有或已撤回的文章。从未公开的草稿没有网址，请编辑在后台设分类。
 
-同一篇文章再次保存时，内容有任何不同都会被拒绝，提示编辑原稿，不另建文；只差分类时改用 channel_blog_set_category。发布时同步修订过的知识库原稿不改分类：文章已有分类就保留，原稿写的分类不会覆盖它；只有文章还没有分类时才采用原稿的分类。要改现有文章的分类，只能用 channel_blog_set_category（或由编辑在后台改）。
+知识库已修订的正式原稿可按原编号再次存草稿。网站已有分类继续保留，只有未分类文章才采用来源分类。只想改分类时用 channel_blog_set_category，或由编辑在后台修改。
 
 ## 使用网站工具
 
@@ -29,7 +29,9 @@ description: 发布助手从 diversity 知识库读取指定成稿，按客户�
 
 查询：channel_blog_get_publication 读当前状态。只有 state=published、publicVerified=true 和真实 publicUrl 一起返回时，才报告“已发布”，给出可访问网址。若工具说提交成功但页面未确认，保留同一篇查询和重试，不另建文。
 
-草稿：channel_blog_create_draft 只传 documentId，channel_blog_get_import 查询自己导入的草稿。state=ready 和真实 editUrl 表示私有草稿保存成功，不能称为公开上线。
+存草稿时调用 channel_blog_create_draft，传原 documentId。已有普通 Markdown 可以直接存私稿，保留导语、链接和正文，只移除与知识库标题一致的首行一级标题。没有分类的新稿还要传 intent，按上面七类选择，不猜作者或另建文档。普通稿首次保存使用 SupplyChainsAI 署名和按文档编号生成的网址名；不能靠这些默认值覆盖旧稿。有自动生成的网址名且正文已改变时，到后台核对原稿，保留作者和网址。公开发布仍需正式字段和客户明确授权。
+
+正式原稿改过后用同一编号提交。网站允许时只更新私有草稿，已有公开版不变。原样重试保留编号和分类参数。用 channel_blog_get_import 查询这次连接的导入回执，state=ready 加真实 editUrl 表示已导入，不能据此断言已经公开或后台当前没有其他修改。
 
 撤回：只有客户明确要求撤回或已授权测试清理，才调用 channel_blog_withdraw_document，说明原话及请求引用。保留私有稿，不删除文章或媒体。普通失败不要擅自撤回客户已经公开的文章。
 

@@ -10,7 +10,7 @@
 
 ## 安装前核对分类支持
 
-网站分类固定为七个，新稿必须选一个，不能清除。先由维护人员确认网站、发布机和内容机的交稿工具已更新：`channel_blog_save_draft` 的说明写明 `article.intent` 七选一且新文章必填，并且两台机器都有 `channel_blog_set_category`。此包只更新写作说明，不会更新工具；工具未更新前不要安装此版，否则新稿会因缺少分类工具而无法按说明处理。
+网站分类固定为七个，新稿必须选一个，不能清除。先由维护人员确认网站、发布机和内容机的交稿工具已更新：`channel_blog_save_draft` 的说明写明 `article.intent` 七选一且新文章必填，并且两台机器都有 `channel_blog_set_category`。内容机的 channel_blog_submit_document 和发布机的 channel_blog_create_draft 还必须能接收可选的 intent。此包只更新写作说明，不会更新工具；工具未更新前不要安装此版，否则新稿会因缺少分类工具而无法按说明处理。
 
 ## 安装
 
