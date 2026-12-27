@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { catalogGalleryImageSizes } from '../presentation/responsive-images.ts';
 import { createImagePrefetchQueue } from './catalog-image-prefetch.ts';
+import { canPrefetchGallery, galleryPrefetchImages } from './use-catalog-image-prefetch.ts';
 
 const tick = () => new Promise<void>((resolve) => setImmediate(resolve));
 test('image queue deduplicates queued/in-flight/completed URLs and limits concurrency', async () => {
@@ -46,4 +48,50 @@ test('failed speculation drains the queue; navigation stops only queued work', a
 test('invalid concurrency cannot silently stall a queue', () => {
   for (const n of [0, -1, 1.5, Number.POSITIVE_INFINITY])
     assert.throws(() => createImagePrefetchQueue(async () => {}, n));
+});
+
+test('storefront warms only alternate sized photos at their click URL, within one batch', () => {
+  const api = 'https://api.example.test';
+  const first = `${api}/api/images/first`;
+  const alternate = `${api}/api/images/alternate`;
+  const other = `${api}/api/images/other`;
+  const extra = `${api}/api/images/extra`;
+  const foreign = 'https://other.example.test/api/images/foreign';
+  const presentation = Object.fromEntries(
+    [first, alternate, other, extra, foreign].map((url) => [
+      url,
+      [160, 640].map((width) => ({ url: `${url}?w=${width}`, width, height: width })),
+    ]),
+  );
+  const sources = [
+    first,
+    foreign,
+    `${api}/api/images/original`,
+    alternate,
+    alternate,
+    other,
+    extra,
+  ];
+  assert.deepEqual(
+    galleryPrefetchImages(sources, first, presentation, api),
+    ['alternate', 'other'].map((name) => ({
+      src: `/api/images/${name}`,
+      sizes: catalogGalleryImageSizes,
+      srcSet: `/api/images/${name}?w=160 160w, /api/images/${name}?w=640 640w`,
+    })),
+  );
+  assert.deepEqual(galleryPrefetchImages(sources, first, undefined, api), []);
+  assert.deepEqual(galleryPrefetchImages([], first, presentation, api), []);
+  assert.equal(galleryPrefetchImages([alternate], first, presentation)[0]?.src, alternate);
+});
+
+test('slow links and data saver skip idle photos, including 3G', () => {
+  const api = 'https://api.example.test';
+  for (const effectiveType of ['slow-2g', '2g', '3g']) {
+    assert.equal(canPrefetchGallery({ effectiveType }, api), false);
+  }
+  assert.equal(canPrefetchGallery({ effectiveType: '4g', saveData: true }), false);
+  assert.equal(canPrefetchGallery({ effectiveType: '4g' }, api), true);
+  assert.equal(canPrefetchGallery(undefined, api), true);
+  assert.equal(canPrefetchGallery({ effectiveType: '3g' }), true, 'preserve catalog expansion');
 });

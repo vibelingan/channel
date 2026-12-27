@@ -272,14 +272,18 @@ test(
               }),
         );
         await page.goto(`${origin}gallery-test?variant=red-sku`);
-        const mount = (props: CatalogVariantGalleryProps) =>
+        const mount = (props: CatalogVariantGalleryProps, apiOrigin?: string) =>
           page.evaluate(
-            async ({ modulePath, props }) => {
+            async ({ modulePath, props, apiOrigin }) => {
               const harness: typeof import('../testing/variant-gallery-browser-harness.tsx') =
                 await import(modulePath);
-              harness.renderVariant(props);
+              harness.renderVariant(props, apiOrigin);
             },
-            { modulePath: '/src/catalog/testing/variant-gallery-browser-harness.tsx', props },
+            {
+              modulePath: '/src/catalog/testing/variant-gallery-browser-harness.tsx',
+              props,
+              apiOrigin,
+            },
           );
         const frame = page.locator('[data-gallery-frame]');
         const mainImage = frame.locator('img');
@@ -338,7 +342,7 @@ test(
             })),
             before,
           );
-          await page.screenshot({ path: `/tmp/channel-gallery-ui-${width}.png` });
+          await page.screenshot({ path: join(tmpdir(), `channel-gallery-ui-${width}.png`) });
         }
 
         const broken = variant({ images: ['/broken-red.jpg'] });
@@ -405,9 +409,11 @@ test(
           outputs.set(width, await createCatalogWebImage(original, 'image/png', width));
         const source = '/api/images/responsive-20261118';
         const selectedSizes: number[] = [];
+        const photoRequests: string[] = [];
         const unrequestedDefaultReads: string[] = [];
         await page.route('**/api/images/**', (route) => {
           const url = new URL(route.request().url());
+          photoRequests.push(url.href);
           if (url.pathname.endsWith('/responsive-20261118') && !url.searchParams.has('w'))
             unrequestedDefaultReads.push(url.href);
           if (url.pathname.endsWith('/responsive-fallback') && url.searchParams.has('w'))
@@ -431,6 +437,8 @@ test(
           window.Image = new Proxy(NativeImage, {
             construct(target, args) {
               const image = Reflect.construct(target, args) as HTMLImageElement;
+              const data = document.documentElement.dataset;
+              data.prefetchCount = String(Number(data.prefetchCount ?? 0) + 1);
               image.addEventListener('load', () => {
                 document.documentElement.dataset.prefetchSource = image.currentSrc;
               });
@@ -485,6 +493,54 @@ test(
         await page.locator('[data-gallery-thumbnail="0"]').click();
         await expect(mainImage).toHaveJSProperty('complete', true);
         await page.screenshot({ path: join(screenshots, 'gallery-desktop.png'), fullPage: true });
+        // Separate loopback origins reproduce the storefront's two public image routes.
+        const api = new URL(origin.replace('127.0.0.1', 'localhost')).origin;
+        const white = variant({ id: 'white', images: [`${api}/api/images/white`] });
+        const black = variant({ id: 'black', images: [`${api}/api/images/black`] });
+        const raw = variant({ id: 'raw', images: [`${api}/api/images/raw`] });
+        const storefront = galleryProps({
+          productId: 'site-gallery',
+          images: [],
+          variants: [white, black, raw],
+          imagePresentation: Object.fromEntries(
+            [white, black].map(({ images: [photo] }) => [
+              photo,
+              imagePresentation[source].map((size) => ({
+                ...size,
+                url: size.url.replace(source, photo),
+              })),
+            ]),
+          ),
+        });
+        await page.evaluate(() => {
+          document.documentElement.dataset.prefetchCount = '0';
+          Object.defineProperty(navigator, 'connection', {
+            configurable: true,
+            value: { effectiveType: '4g' },
+          });
+        });
+        const choose = (v: CatalogDetailVariant) =>
+          mount({ ...storefront, selection: { status: 'selected', variant: v } }, api);
+        photoRequests.length = 0;
+        await choose(white);
+        const blackImage = `${origin}api/images/black?w=640`;
+        const whiteImage = `${origin}api/images/white?w=640`;
+        await expect(mainImage).toHaveJSProperty('currentSrc', whiteImage);
+        await expect(page.locator('html')).toHaveAttribute('data-prefetch-source', blackImage);
+        assert.deepEqual(
+          photoRequests,
+          [whiteImage, blackImage],
+          'Only two prepared photos before selection',
+        );
+        await choose(black);
+        await expect(mainImage).toHaveJSProperty('currentSrc', blackImage);
+        await mainImage.evaluate((img: HTMLImageElement) => img.decode());
+        await choose(raw);
+        await expect(mainImage).toHaveJSProperty('currentSrc', `${origin}api/images/raw`);
+        await mainImage.evaluate((img: HTMLImageElement) => img.decode());
+        assert.equal(photoRequests.at(-1), `${origin}api/images/raw`);
+        await expect(page.locator('html')).toHaveAttribute('data-prefetch-count', '1');
+
         const fallbackSource = '/api/images/responsive-fallback';
         await mount(
           galleryProps({

@@ -24,7 +24,7 @@ interface Props {
    * because the shopper tapped it (it selected its configuration).
    */
   initialSource?: string;
-  onMainImageLoad?: () => void;
+  onMainImageLoad?: (source: string) => void;
   mainImagePriority?: 'high' | 'low' | 'auto';
 }
 
@@ -241,7 +241,7 @@ function GallerySession({
           loading="eager"
           fetchPriority={mainImagePriority}
           preferSiteImage={!!activeSource && activeSource === siteImageSource}
-          onLoad={onMainImageLoad}
+          onLoad={activeSource && onMainImageLoad ? () => onMainImageLoad(activeSource) : undefined}
           imageClassName="h-full w-full object-contain"
         />
       </div>

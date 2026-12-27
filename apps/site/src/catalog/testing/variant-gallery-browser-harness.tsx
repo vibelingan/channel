@@ -2,6 +2,7 @@ import { type ComponentProps, createElement } from 'react';
 import { flushSync } from 'react-dom';
 import { type Root, createRoot } from 'react-dom/client';
 import { Gallery } from '../../islands/shop/Gallery.tsx';
+import { CatalogHeroImageApiOrigin } from '../../islands/shop/ProductMedia.tsx';
 import {
   CatalogVariantGallery,
   type CatalogVariantGalleryProps,
@@ -17,13 +18,15 @@ function galleryRoot(): Root {
   return root;
 }
 
-export function renderVariant(props: CatalogVariantGalleryProps): void {
+export function renderVariant(props: CatalogVariantGalleryProps, apiOrigin?: string): void {
   const target = galleryRoot();
   flushSync(() =>
     target.render(
       <div className="mx-auto grid min-w-0 max-w-6xl gap-6 px-4 lg:grid-cols-2">
         <div className="min-w-0">
-          <CatalogVariantGallery {...props} />
+          <CatalogHeroImageApiOrigin.Provider value={apiOrigin}>
+            <CatalogVariantGallery {...props} />
+          </CatalogHeroImageApiOrigin.Provider>
         </div>
         <output data-gallery-selected-id>
           {props.selection.status === 'selected'

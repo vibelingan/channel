@@ -1,7 +1,8 @@
 import type { CatalogDetailVariant } from '@vibelingan-channel/shared/catalog-detail';
 import type { CatalogImagePresentation } from '@vibelingan-channel/shared/catalog-image-presentation';
-import { useState } from 'react';
+import { useContext, useState } from 'react';
 import { Gallery, boundedGalleryImages } from '../../islands/shop/Gallery.tsx';
+import { CatalogHeroImageApiOrigin } from '../../islands/shop/ProductMedia.tsx';
 import { catalogVariantLabels } from '../application/catalog-variant-labels.ts';
 import {
   configurationForPhoto,
@@ -23,7 +24,7 @@ export interface CatalogVariantGalleryProps {
   sourceImages?: readonly string[];
   loadingImages?: boolean;
   unavailableLabel: string;
-  onMainImageLoad?: () => void;
+  onMainImageLoad?: (source: string) => void;
   /** Choosing a photo that belongs to exactly one configuration selects it. */
   onSelectVariant?: (variantId: string, tappedPhoto?: string) => void;
   /** The photo whose tap selected the current configuration; shown first. */
@@ -114,13 +115,17 @@ function Session({
 
 /** One selection/gallery state owner shared by buyer routes and authenticated preview. */
 export function CatalogVariantGallery(props: CatalogVariantGalleryProps) {
-  const [loadedIdentity, setLoadedIdentity] = useState('');
+  const apiOrigin = useContext(CatalogHeroImageApiOrigin);
+  const [firstLoad, setFirstLoad] = useState<{ product: string; source: string }>();
   const [tapped, setTapped] = useState<{ variantId: string; source: string }>();
   const productIdentity = JSON.stringify([props.productId, props.revision]);
   useCatalogImagePrefetch(
-    props.resolveImage ? [] : props.variants.flatMap((v) => v.images),
-    loadedIdentity === productIdentity,
+    props.resolveImage
+      ? []
+      : props.variants.flatMap((v) => (apiOrigin ? v.images.slice(0, 1) : v.images)),
+    firstLoad?.product === productIdentity ? firstLoad.source : undefined,
     props.imagePresentation,
+    apiOrigin,
   );
   const key = JSON.stringify([
     props.productId,
@@ -133,7 +138,12 @@ export function CatalogVariantGallery(props: CatalogVariantGalleryProps) {
     <Session
       key={key}
       {...props}
-      onMainImageLoad={() => setLoadedIdentity(productIdentity)}
+      onMainImageLoad={(source) => {
+        // A subsequent color change should not requeue the previous hero.
+        setFirstLoad((first) =>
+          first?.product === productIdentity ? first : { product: productIdentity, source },
+        );
+      }}
       {...(tapped && tapped.variantId === selectedId ? { tappedPhoto: tapped.source } : {})}
       {...(onSelectVariant
         ? {
