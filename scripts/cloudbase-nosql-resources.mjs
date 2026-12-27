@@ -1,4 +1,5 @@
 export const REQUIRED_NOSQL_RESOURCES = [
+  { collectionName: 'webVitalsDaily', permission: 'ADMINONLY', indexes: [] },
   { collectionName: 'searchInsights', permission: 'ADMINONLY', indexes: [] },
   // The read-only Admin import menu is deployed even when the optional Excel
   // worker is disabled. Missing collections must not turn an empty list into 500.

@@ -2,6 +2,8 @@
 
 ## 2026 年 12 月 28 日，先恢复动态服务
 
+[四项改动的联测和发布条件](../seo/continuation/next-phase-design-2026-11-05/INTEGRATION-2026-12-28.zh-CN.md)包含后台截图和命令。已用本地样本验证。不会自动向 Google 取数或向访客采样，启用还需要服务恢复、站点授权及线上验收。
+
 [官网故障、用量与恢复核对](../seo/continuation/next-phase-design-2026-11-05/HEALTH-2026-12-28.zh-CN.md)记录了 Blog、商品接口不可用和静态页仍可读取的区别。恢复前不要切换域名或用异常的地图做通知。[项目技能及多端实验](../../.claude/skills/channel-seo/references/quality-program.md)包含新环境安装和复核命令。最新搜索平台数据仍以下面的 12 月 24 日复查为准。
 
 ## 2026 年 12 月 24 日，Google 搜索复查

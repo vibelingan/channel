@@ -198,6 +198,9 @@ import { cleanupSourceMediaImage } from './source-media-cleanup.ts';
 import { acquisitionAction } from './acquisition.ts';
 import type { OwnedFinalContinuationStep } from './catalog-operation-final-continue.ts';
 export interface AdminConfig {
+  readVitals?: (
+    days: 7 | 28,
+  ) => ReturnType<typeof import('@vibelingan-channel/db/web-vitals').readWebVitalsReport>;
   acquisition?: AcquisitionStore;
   salesCapture?: SalesCaptureScope;
   salesAfterSave?: (kind: 'oem' | 'product', id: string) => Promise<void>;
@@ -670,6 +673,21 @@ export async function handleAdminRequest(
     if (!claims) return err('UNAUTHORIZED', 'This session is no longer valid.');
 
     switch (req.action) {
+      case 'webVitalsReport': {
+        if (claims.role !== 'admin') return err('FORBIDDEN', 'Admin permission is required.');
+        const input = z
+          .object({ days: z.union([z.literal(7), z.literal(28)]) })
+          .strict()
+          .safeParse(req.data);
+        if (!input.success) return err('BAD_REQUEST', 'Choose 7 or 28 days.');
+        if (!config.readVitals)
+          return err('INTERNAL_ERROR', 'Performance reporting is unavailable.');
+        try {
+          return ok(await config.readVitals(input.data.days));
+        } catch {
+          return err('INTERNAL_ERROR', 'Could not load performance measurements.');
+        }
+      }
       case 'acquisition':
         if (claims.role !== 'admin') return err('FORBIDDEN', 'Admin permission is required.');
         return await acquisitionAction(req.data, claims.sub, config);

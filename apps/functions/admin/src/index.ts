@@ -13,6 +13,7 @@ import { createCatalogPreparationAuthority } from '@vibelingan-channel/db/catalo
 import { readCatalogSeoRecordingConfig } from '@vibelingan-channel/db/catalog-seo-requests';
 import { cloudBaseAdapter, cloudStorageSdk, initCloudBase } from '@vibelingan-channel/db/cloudbase';
 import { salesCaptureFromEnv } from '@vibelingan-channel/db/sales-inquiry-submission';
+import { readWebVitalsReport } from '@vibelingan-channel/db/web-vitals';
 import { setMediaStorage } from '@vibelingan-channel/media-storage';
 import { createCloudBaseMediaStorage } from '@vibelingan-channel/media-storage/cloudbase';
 import { optionalEnv, requireEnv } from '@vibelingan-channel/shared';
@@ -38,6 +39,7 @@ const articleDeliveryMode = ArticlePublicationModeSchema.parse(
 const salesCapture = salesCaptureFromEnv(process.env);
 const salesAfterSave = submissionDelivery(configuredWebsiteDelivery());
 const config: AdminHttpConfig = {
+  readVitals: (days) => readWebVitalsReport(cloudStorageSdk().database(), days),
   acquisition: acquisitionStore(cloudStorageSdk().database()),
   catalogSeoRecording: Boolean(readCatalogSeoRecordingConfig(process.env)),
   articleDeliveryMode,

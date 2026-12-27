@@ -111,18 +111,21 @@ export function DashboardShell({
     [role, localInquiries, cloudInquiries],
   );
 
-  const [active, setActive] = useState(sections[0]?.collection ?? '');
+  const [active, setActive] = useState(() => {
+    const target =
+      typeof window === 'undefined'
+        ? null
+        : new URLSearchParams(window.location.search).get('section');
+    const selected = sections.find(
+      (s) => (s.custom === 'acquisition' || s.custom === 'vitals') && s.custom === target,
+    );
+    return selected?.collection ?? sections[0]?.collection ?? '';
+  });
   const [initialArticleId, setInitialArticleId] = useState<string | null>(null);
   useEffect(() => {
-    const target = new URLSearchParams(window.location.search).get('section');
-    const report = sections.find(
-      (item) =>
-        (item.custom === 'acquisition' || item.custom === 'vitals') && item.custom === target,
-    );
-    if (report) {
-      setActive(report.collection);
-      return;
-    }
+    // Report deep links already selected their section before the first list could mount.
+    const section = new URLSearchParams(window.location.search).get('section');
+    if (section === 'acquisition' || section === 'vitals') return;
     const articleId = readArticleLocation(window.location.search);
     const articles = sections.find((section) => section.custom === 'articles');
     if (articleId && articles) {

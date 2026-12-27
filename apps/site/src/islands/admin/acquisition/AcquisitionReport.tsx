@@ -19,9 +19,9 @@ function Table({
     <div className="mt-3 overflow-x-auto rounded-lg border border-slate-200">
       <table
         aria-label={label}
-        className="w-full text-right text-sm tabular-nums [&_td]:px-3 [&_td]:py-3 [&_th]:px-3 [&_th]:py-3 [&_th]:font-medium [&_tr]:border-b [&_tr]:border-slate-100 [&_tr:last-child]:border-0"
+        className="w-full text-right text-sm tabular-nums max-md:block max-md:[&_tbody]:block max-md:[&_tr]:grid max-md:[&_tr]:grid-cols-2 max-md:[&_th]:col-span-full max-md:[&_th]:bg-slate-50 max-md:[&_td]:text-left max-md:[&_td]:[overflow-wrap:anywhere] [&_td]:px-3 [&_td]:py-3 [&_th]:px-3 [&_th]:py-3 [&_th]:font-medium [&_tr]:border-b [&_tr]:border-slate-100 [&_tr:last-child]:border-0"
       >
-        <thead className="whitespace-nowrap bg-slate-50 text-slate-600">
+        <thead className="max-md:sr-only whitespace-nowrap bg-slate-50 text-slate-600">
           <tr>
             {columns.map((name) => (
               <th key={name} scope="col" className="first:text-left">
@@ -35,6 +35,16 @@ function Table({
     </div>
   );
 }
+function Value({ label, children }: { label: string; children: React.ReactNode }) {
+  return (
+    <td>
+      <span aria-hidden="true" className="mb-1 block text-xs text-slate-600 md:hidden">
+        {label}
+      </span>
+      {children}
+    </td>
+  );
+}
 function SummaryRow({ period }: { period: Overview['current'] }) {
   return (
     <tr>
@@ -42,15 +52,15 @@ function SummaryRow({ period }: { period: Overview['current'] }) {
         {period.start} – {period.end}
       </th>
       {period.missing.length ? (
-        <td colSpan={4} className="text-amber-800">
+        <td colSpan={4} className="col-span-full text-amber-800">
           Incomplete · {period.missing.length} missing days
         </td>
       ) : (
         <React.Fragment>
-          <td>{format(period.impressions)}</td>
-          <td>{format(period.clicks)}</td>
-          <td>{period.ctr === null ? '—' : `${format(period.ctr)}%`}</td>
-          <td>{format(period.position)}</td>
+          <Value label="Impressions">{format(period.impressions)}</Value>
+          <Value label="Clicks">{format(period.clicks)}</Value>
+          <Value label="CTR">{period.ctr === null ? '—' : `${format(period.ctr)}%`}</Value>
+          <Value label="Avg. position">{format(period.position)}</Value>
         </React.Fragment>
       )}
     </tr>
@@ -119,10 +129,10 @@ export function AcquisitionReport({ data }: { data: Overview }) {
                   <th scope="row" className="text-left">
                     {day.date}
                   </th>
-                  <td>{day.source === 'api' ? 'API' : 'Manual'}</td>
-                  <td>{format(day.impressions)}</td>
-                  <td>{format(day.clicks)}</td>
-                  <td>{format(day.position || null)}</td>
+                  <Value label="Source">{day.source === 'api' ? 'API' : 'Manual'}</Value>
+                  <Value label="Impressions">{format(day.impressions)}</Value>
+                  <Value label="Clicks">{format(day.clicks)}</Value>
+                  <Value label="Position">{format(day.position || null)}</Value>
                 </tr>
               ))}
             </Table>
@@ -146,8 +156,8 @@ export function AcquisitionReport({ data }: { data: Overview }) {
                   <th scope="row" className="text-left">
                     {label}
                   </th>
-                  <td>{format(inquiries.current[key])}</td>
-                  <td>{format(inquiries.previous[key])}</td>
+                  <Value label="Selected period">{format(inquiries.current[key])}</Value>
+                  <Value label="Previous period">{format(inquiries.previous[key])}</Value>
                 </tr>
               ))}
             </Table>
@@ -181,10 +191,10 @@ export function AcquisitionReport({ data }: { data: Overview }) {
                     {p.query}
                     <span className="mt-1 block font-normal text-slate-500">{p.page}</span>
                   </th>
-                  <td>{format(p.impressions)}</td>
-                  <td>{format(p.clicks)}</td>
-                  <td>{format(p.position)}</td>
-                  <td>{groups[p.group]}</td>
+                  <Value label="Impressions">{format(p.impressions)}</Value>
+                  <Value label="Clicks">{format(p.clicks)}</Value>
+                  <Value label="Position">{format(p.position)}</Value>
+                  <Value label="Review">{groups[p.group]}</Value>
                 </tr>
               ))}
             </Table>

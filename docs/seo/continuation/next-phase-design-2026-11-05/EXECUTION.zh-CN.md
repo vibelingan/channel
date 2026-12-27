@@ -1,5 +1,9 @@
 # 本轮执行计划：评审后按风险分段交付
 
+## 12 月 28 日，四个模块合并后在本地联测
+
+[本次交付、截图和复现步骤](INTEGRATION-2026-12-28.zh-CN.md)包括获客与询盘统计、访客性能、商品换图、Blog 私有草稿。对照了 DashboardShell、AcquisitionPage、VitalsPage、管理函数、浏览器请求和[官网回读](HEALTH-2026-12-28.zh-CN.md)。把“商品正常”修正为“商品初始页面能打开，浏览器请求最新信息时收到 400”。未修改云端和公开文章。
+
 ## 12 月 24 日，Bing、采购意图和主域永久跳转试验
 
 完成 Bing 站点复查、五类网页核对、四类测试地址的 HTTP 升级以及交付程序的本地验证。主域仍直连，测试域留有带 noindex 的验证路由。参见 [测试与上线条件](03-discovery-and-urls.zh-CN.md)、[首屏与真实用户](06-page-performance.zh-CN.md)、[搜索到询盘](08-search-and-outcomes.zh-CN.md) 和 [项目技能](../../../../.claude/skills/channel-seo/SKILL.md)。

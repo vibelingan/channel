@@ -1,4 +1,4 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery } from '@tanstack/react-query';
 import { overview, parseDates, property, shiftDate } from '@vibelingan-channel/shared/acquisition';
 import { useState } from 'react';
 import { z } from 'zod';
@@ -11,7 +11,6 @@ const importResult = z.object({ changed: z.number().int().nonnegative() });
 function ManualImport({ onSaved }: { onSaved: (end: string) => void }) {
   const [file, setFile] = useState<File | null>(null);
   const [confirmed, setConfirmed] = useState(false);
-  const client = useQueryClient();
   const save = useMutation({
     mutationFn: async (input: File) => {
       if (input.size > 65536) throw new Error('Select a Dates.csv or JSON file up to 64 KB.');
@@ -31,10 +30,7 @@ function ManualImport({ onSaved }: { onSaved: (end: string) => void }) {
       );
       return { ...result, end };
     },
-    onSuccess: async (result) => {
-      onSaved(result.end);
-      await client.invalidateQueries({ queryKey: ['acquisition'] });
-    },
+    onSuccess: (result) => onSaved(result.end),
     retry: false,
   });
   return (
@@ -146,7 +142,13 @@ export default function AcquisitionPage() {
           Latest report
         </button>
       </header>
-      <ManualImport onSaved={setEnd} />
+      <ManualImport
+        onSaved={(savedEnd) => {
+          // Changing dates already triggers one read. Refresh explicitly only for the same key.
+          if (savedEnd === end) void report.refetch();
+          else setEnd(savedEnd);
+        }}
+      />
       {report.isError ? (
         <p className="text-rose-800" role="alert">
           Could not load this report. Check your access and date range.{' '}

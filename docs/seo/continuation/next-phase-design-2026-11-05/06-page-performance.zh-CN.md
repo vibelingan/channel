@@ -10,7 +10,7 @@
 
 ### 获客后台接入约定
 
-本模块只写公开采集路由、私有数据库函数和命令行。主会话把下列读取放在后台已有的授权检查之后，不要把数据库身份、原始集合或报表接到访客接口。
+12 月 28 日已在原分支加上 /admin/?section=vitals 和管理函数的 webVitalsReport 操作。[后台联测](INTEGRATION-2026-12-28.zh-CN.md)在本机使用模拟数据通过。线上没有开启采集。以下调用放在后台已有的权限检查之后。
 
 ```ts
 import { readWebVitalsReport } from '@vibelingan-channel/db/web-vitals';
@@ -19,8 +19,8 @@ import { readWebVitalsReport } from '@vibelingan-channel/db/web-vitals';
 const report = await readWebVitalsReport(cloudStorageSdk().database(), days);
 ```
 
-- 由获客后台核验现有登录凭据并查当前用户状态与报表权限。建议主会话在 `apps/functions/admin/src/handler.ts` 的 `authenticate` 和 `revalidateSession` 之后接入读取，首版只允许 `claims.role === 'admin'`。现有 `canAccessAdmin` 还允许 contributor 进入后台，单靠页面可见性会扩大读取范围。匿名、停用或无权用户不能触发读取。服务端用已有 Channel 环境的 Node SDK，只读取本环境的 `webVitalsDaily`。公开 API 不接受后台凭据，没有公开读数路由。后台响应应禁止共享缓存。浏览器只取报表，不直接连数据库。
-- `days` 是 1 至 28 的整数，默认 7。含今天，按服务端 UTC 日期统计，今天尚未结束。每个日期只读一个指定文档，最多 28 次。服务端自行生成时间，不能把测试用的第三个参数透传给网页。返回 `{from, through, rows}`，两端都是 YYYY-MM-DD。成功且 `rows: []` 表示该窗口没有样本。未配置、无权限、数据库异常和数据损坏应分别报告，不能一律显示成零。
+- 由获客后台核验现有登录凭据并查当前用户状态与报表权限。已在 `apps/functions/admin/src/handler.ts` 的 `authenticate` 和 `revalidateSession` 之后接入读取，当前只允许 `claims.role === 'admin'`。现有 `canAccessAdmin` 还允许 contributor 进入后台，单靠页面可见性会扩大读取范围。匿名、停用或无权用户不能触发读取。服务端用已有 Channel 环境的 Node SDK，只读取本环境的 `webVitalsDaily`。公开 API 不接受后台凭据，没有公开读数路由。后台响应应禁止共享缓存。浏览器只取报表，不直接连数据库。
+- `days` 是 1 至 28 的整数，默认 7。含今天，按服务端 UTC 日期统计，今天尚未结束。管理接口和页面只接受 7 或 28 天。每个日期只读一个指定文档，最多 28 次。服务端自行生成时间，不能把测试用的第三个参数透传给网页。返回 `{from, through, rows}`，两端都是 YYYY-MM-DD。成功且 `rows: []` 表示该窗口没有样本。未配置、无权限、数据库异常和数据损坏应分别报告，不能一律显示成零。
 - 每行有 `template`（home、marketing、product、collection、article、blog、video）、`device`（mobile 表示初始窗口小于 768 CSS 像素，其余为 desktop）、`version`（页面构建 SHA）、`samples`（收到的有效页面报告数）、`noInteraction`（浏览器确认没有交互）和 `inpUnavailable`（没有可靠交互读数）。`lcpMs` 表示最大内容出现时间，`inpMs` 表示交互到画面响应的时间，均为毫秒。`cls` 表示布局偏移，保留千分位。每项是 `{n, p75}`，无有效值时为 `{n:0,p75:null}`。应始终显示各自的 n。界面不能把 null 变成零或判为达标。每行满足 `samples = inpMs.n + noInteraction + inpUnavailable`。不提供独立访客人数，也不和询盘、账户或搜索词逐人关联。
 - 网站只采集主动授权后抽中的匿名页面。登录、自动测试、浏览器隐私信号、站点标记的内部流量和已知预览入口会跳过。窗口首次隐藏后不再重复发送。未加载完便退出、浏览器不支持或网络失败会少计。公网请求可伪造，未标记的内部访问仍有混入风险。数据用于观察趋势，不代表所有买家。
 
