@@ -2,10 +2,10 @@
 locale: en-US
 
 meta:
-  title: OEM Development
+  title: OEM Manufacturing for Electronics
   description: >-
-    One-stop OEM development service — from product design and mold tooling to
-    mass production, quality control, and global logistics.
+    Start with a sketch or a product specification. See how we review prototypes,
+    plan tooling and manage production, then send your project brief for a quote.
 
 hero:
   eyebrow: OEM / ODM Development
