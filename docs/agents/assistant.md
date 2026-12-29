@@ -36,6 +36,11 @@ One conversation, several turns, event types per turn:
    read the stream until `final`, `error` or `run.failed`.
 
 The BFF address is printed at the end of every deploy run ("AI BFF address").
+A bare greeting ("Hello") is answered from fixed text without the model or the
+knowledge base: if it comes back and a real question does not, the queue, the
+worker and the database are fine and the fault is behind the worker. The
+turn-scoped stream (`/api/ai/v2/…/events?turn=<idempotencyKey>`) also shows
+each `tool.progress` action, which says how far a failed turn got.
 Always test **at least four turns in one conversation**; single questions hid
 the worst bug below for a day. For about a minute after a deploy the worker is
 cold: runs queue and streams end empty. Wait, then test.
@@ -67,6 +72,7 @@ model's raw text when a turn throws: that is how the blank reply was found.
 | "Our team needs to confirm that detail" for a question the public documents answer (samples, lead time) | `final`, no citations | The model answered from general knowledge with no knowledge step; the publication gate refuses an answer that cites nothing | The engine looks the visitor's question up once and asks again (`ebd2c03c`) |
 | A whole-sentence question finds nothing | search returns "无命中" | Literal search needs the exact words | Semantic search for the public workspace (KB side) |
 | Real-model probe dies with `provider_request_rejected` | relay answers 502 | The relay only allowed `stream:false`; the engine streams | Relay accepts the streaming form (`a576091d`) |
+| Every real question fails after about 4 s; "Hello" is still answered | `tool.progress(model_answer)`, then `run.failed(transient)` | The first attempt's model call threw. The job is retried 2 s later, the retry finds the run already marked running and closes it as failed ("reclaimed" in `worker.ts`), so the visitor always sees `transient` whatever the real error was | Read `outbox_attempt_failed` in the worker's log: `quota` is a 429 from the model provider, `invalid_request` a 401/403, `unavailable` anything else. Then fix the model key or plan; the worker is fine |
 
 When a turn fails, find out which of three it is before touching code: the
 knowledge base (search it directly with the read-only key), the model (replay

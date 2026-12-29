@@ -73,6 +73,18 @@ upload/cleanup timings for making a deploy faster: the project skill
     any other test that fails only sometimes.
   Read step names and timings (`gh run view <id> --json jobs`) before
   touching code.
+- `Function is Unavailable, AvailableStatus = InsufficientBalance` from any
+  function (HTTP 400) together with `SERVICE_FORBIDDEN: Your server is
+  isolated` from a CloudRun service (HTTP 503) means the Tencent Cloud account
+  has run out of balance. Functions and CloudRun stop; static pages keep
+  loading. No code change fixes it and a deploy cannot be verified: the owner
+  tops up the account, then everything answers again by itself. Call
+  `/api/health` before starting any deploy (2026-12-28: found only because a
+  pre-deploy question to the assistant returned 503; that deploy was cancelled
+  during its test job).
+- A push-triggered run does not start when the pushed commit's message carries
+  `[skip ci]`, and that includes tags: an `ai-cloudrun-deploy-inspect-*` tag
+  must point at a commit without it, or nothing runs and nothing says why.
 - `Deploy Test` and the manual `E2E` workflow share the concurrency group
   `cloudbase-deploy-test`. A new push replaces a PENDING run in that group,
   including a queued E2E run.
