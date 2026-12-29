@@ -11,10 +11,17 @@ import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { chromium } from '@playwright/test';
 import { createAiBffServer } from '../../apps/ai-bff/src/server.ts';
-import { handleOutboxItem, runWorkerPool } from '../../apps/ai-worker/src/worker.ts';
+import { workerLink } from '../../apps/ai-bff/src/worker-wake.ts';
+import { WorkerWake } from '../../apps/ai-worker/src/wake.ts';
+import {
+  createWorkerHealthServer,
+  handleOutboxItem,
+  runWorkerPool,
+} from '../../apps/ai-worker/src/worker.ts';
 import { createServer } from '../../apps/site/node_modules/vite/dist/node/index.js';
 import { FakeEngine } from '../../packages/ai-engine/src/fake-engine.ts';
 import { createStoreWithDatabase } from '../../packages/ai-store/src/docstore-driver.ts';
+import { createWakeProtocol } from '../../packages/ai-store/src/job-wake.ts';
 import { selectAiStore } from '../../packages/ai-store/src/runtime.ts';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
@@ -37,7 +44,15 @@ const runtime = () => selectAiStore(env, (binding) => createStoreWithDatabase(bi
 const api = runtime();
 const jobs = runtime();
 const origins = new Set();
-const server = createAiBffServer(api.store, {
+const wake = new WorkerWake();
+const protocol = createWakeProtocol({
+  ...env,
+  AI_CHAT_START_MODE: 'serve',
+  CLOUDBASE_APIKEY: crypto.randomUUID(),
+});
+const linkStop = new AbortController();
+let server;
+const bffConfig = {
   allowedOrigins: origins,
   credentialTtlSeconds: 600,
   engineId: 'fake',
@@ -49,7 +64,7 @@ const server = createAiBffServer(api.store, {
   ssePollMs: 250,
   sseHeartbeatMs: 15000,
   sseMaxDurationMs: 55000,
-});
+};
 const config = {
   pollMs: 250,
   leaseSeconds: 90,
@@ -129,6 +144,11 @@ async function prepare(browser, origin) {
   });
   return { page, requests };
 }
+const health = createWorkerHealthServer(jobs.store, engine, {
+  isStarted: () => true,
+  protocol,
+  wake,
+});
 let web;
 let browser;
 let pool;
@@ -137,6 +157,11 @@ const cacheDir = await mkdtemp(join(tmpdir(), 'chat-load-'));
 try {
   await api.ready();
   await jobs.ready();
+  health.listen(0, host);
+  await once(health, 'listening');
+  const link = workerLink(`http://127.0.0.1:${health.address().port}`, protocol, linkStop.signal);
+  server = createAiBffServer(api.store, bffConfig, { wake: link });
+  link.start();
   server.listen(0, host);
   await once(server, 'listening');
   const proxy = `http://${host}:${server.address().port}`;
@@ -177,6 +202,7 @@ try {
   origins.add(origin);
   pool = runWorkerPool(
     {
+      wake,
       pollMs: config.pollMs,
       claim: () => jobs.store.claimNextOutbox(config.leaseSeconds),
       handle: (item) => handleOutboxItem(jobs.store, engine, config, item),
@@ -184,6 +210,11 @@ try {
       onError: (e) => errors.push(String(e)),
     },
     concurrency,
+  );
+  for (let i = 0; i < 100 && !link.connected(); i++) await wait(20);
+  assert.ok(
+    link.connected() && wake.connected(),
+    'signed wake link must be established before the browser run',
   );
   if (releaseProbe) {
     for (const args of [['--legacy'], []]) {
@@ -201,16 +232,20 @@ try {
       console.log(args.length ? 'v1' : 'v2', stdout.trim());
     }
     assert.equal(runs, 20);
+    assert.equal(wake.takeCounts().hints, 20);
     assert.deepEqual(errors, []);
   } else {
     await loadTen(origin);
   }
 } finally {
   stop = true;
+  linkStop.abort();
+  wake.notify();
+  health.close();
   await browser?.close();
   await web?.close();
   await pool;
-  if (server.listening) await new Promise((resolve) => server.close(resolve));
+  if (server?.listening) await new Promise((resolve) => server.close(resolve));
   await Promise.all([api.store.close(), jobs.store.close()]);
   fixture.close();
   await rm(cacheDir, { recursive: true, force: true });
@@ -253,6 +288,7 @@ async function loadTen(origin) {
   assert.ok(submitSpreadMs <= 1000, 'the ten submissions were not simultaneous enough');
   assert.equal(sessions.size, 10);
   assert.equal(runs, 10);
+  assert.equal(wake.takeCounts().hints, 10);
   assert.ok(peak <= concurrency && (delayMs < 1500 || peak === concurrency));
   for (const r of results) {
     // The server can end a healthy stream after 55s while the task is still queued.

@@ -32,6 +32,7 @@ import {
   type EventRow,
   type SnapshotRow,
   createDocumentStore,
+  createWakeProtocol,
   isDatabaseUnavailable,
   selectAiStore,
 } from '@vibelingan-channel/ai-store';
@@ -41,6 +42,7 @@ import {
   InquirySubmissionChanged,
   configuredInquiryClient,
 } from './inquiry-client.ts';
+import { workerLink } from './worker-wake.ts';
 
 export interface AiBffConfig {
   allowedOrigins: ReadonlySet<string>;
@@ -84,6 +86,7 @@ export const MAX_QUESTION_CHARS = 2000;
 
 export interface AiBffServerOptions {
   inquiryClient?: InquiryClient;
+  wake?: Pick<ReturnType<typeof workerLink>, 'connected' | 'notify'>;
   /**
    * False while startup is still waiting for the database. Until then every
    * route except liveness answers 503, so a visitor gets "try again shortly"
@@ -134,7 +137,12 @@ export function createAiBffServer(
         }
         try {
           const database = await store.health();
-          json(response, 200, { status: 'ready', database, service: 'channel-ai-bff' });
+          json(response, 200, {
+            status: 'ready',
+            database,
+            service: 'channel-ai-bff',
+            ...(options.wake ? { workerWake: options.wake.connected() } : {}),
+          });
         } catch {
           json(response, 503, { status: 'unavailable', database: 'unavailable' });
         }
@@ -292,6 +300,9 @@ export function createAiBffServer(
           error(response, 429, 'RATE_LIMITED', 'Too many questions', requestId);
           return;
         }
+        // Only a committed, new run has a job to pick up. A queued follow-up
+        // is promoted and signalled by the finishing worker.
+        if (accepted.run && !accepted.replayed) void options.wake?.notify();
         const payload: AppendMessageResponse = {
           messageId: accepted.messageId,
           runId: accepted.run?.id ?? null,
@@ -342,6 +353,7 @@ export function createAiBffServer(
             error(response, 409, 'CONFLICT', 'Turn changed', requestId);
             return;
           }
+          void options.wake?.notify();
           json(response, 202, await store.getChatTurn(route.conversationId, route.operationKey));
           return;
         }
@@ -356,6 +368,7 @@ export function createAiBffServer(
           route.conversationId,
           conversation.controlVersion,
         );
+        if (cancelled) void options.wake?.notify();
         json(response, cancelled ? 202 : 200, { cancelled });
         return;
       }
@@ -781,7 +794,11 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   // instead of a refused connection, for as long as the outage lasts.
   let ready = false;
   const stopping = new AbortController();
+  const protocol = createWakeProtocol(process.env);
+  const origin = process.env.AI_WORKER_INTERNAL_ORIGIN;
+  const wake = origin && protocol ? workerLink(origin, protocol, stopping.signal) : undefined;
   const server = createAiBffServer(store, config, {
+    ...(wake ? { wake } : {}),
     isReady: () => ready,
     ...(process.env.AI_INQUIRY_ENABLED === '1'
       ? {
@@ -812,6 +829,7 @@ if (import.meta.url === `file://${process.argv[1]}`) {
     if (!stopping.signal.aborted) {
       // Successful checks on a candidate do not authorize serving visitors.
       ready = !runtime.candidate;
+      if (ready) wake?.start();
       const event = runtime.candidate ? 'bff_candidate_checked' : 'ready';
       console.log(JSON.stringify({ level: 'info', event }));
     }

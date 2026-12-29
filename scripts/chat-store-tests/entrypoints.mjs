@@ -15,10 +15,11 @@ Object.assign(process.env, {
   AI_DOCSTORE_ENV: 'offline-env',
   AI_DOCSTORE_NAMESPACE: namespace,
   AI_CHAT_START_MODE: mode,
+  CLOUDBASE_APIKEY: crypto.randomUUID(),
+  AI_WORKER_INTERNAL_ORIGIN: 'http://fixture.ai-worker.local.mkch2f03.com:8080',
   AI_WORKER_POLL_MS: '40',
   AI_SSE_POLL_MS: '40',
-  // A resting worker asks for work once a second (IDLE_POLL_MS), whatever
-  // AI_WORKER_POLL_MS says: the stream must outlast one such pause and the answer.
+  // Far shorter than the 15 s safety sweep: a missing wake must fail the test.
   AI_SSE_MAX_DURATION_MS: '2500',
 });
 const cold = `${process.env.SCRATCH}/apps`;
@@ -33,6 +34,14 @@ Server.prototype.listen = function (port, host, cb) {
 const savedConnect = Socket.prototype.connect;
 Socket.prototype.connect = function (...args) {
   const conf = Array.isArray(args[0]) ? args[0][0] : args[0];
+  if (
+    conf.host === 'fixture.ai-worker.local.mkch2f03.com' &&
+    Number(conf.port) === 8080 &&
+    servers[1]?.listening
+  ) {
+    conf.host = '127.0.0.1';
+    conf.port = servers[1].address().port;
+  }
   if (conf.host !== '127.0.0.1' || !servers.some((s) => s.address()?.port === Number(conf.port)))
     throw new Error('external_network_blocked');
   return savedConnect.apply(this, args);
@@ -166,18 +175,31 @@ if (mode === 'candidate') {
   assert.equal(events.includes('worker_started'), false);
   assert.equal(engine.rows(namespace).length, 1);
 } else {
-  assert.ok(jobReads > 0);
+  let linked = false;
+  for (let i = 0; i < 20 && !linked; i++) {
+    linked = JSON.parse((await http(0, '/api/ai/readyz')).text).workerWake === true;
+    if (!linked) await wait(50);
+  }
+  assert.ok(linked, 'the real bundles exchanged a signed, database-free probe');
+  assert.ok(jobReads >= 1 && jobReads <= 2);
+  await wait(1100);
+  const idleReads = jobReads;
+  await wait(1100);
+  assert.equal(jobReads, idleReads, 'no per-second poll');
+
   const created = await http(0, '/api/ai/conversations', { locale: 'en' });
   assert.equal(created.code, 201);
   const { conversationId, credential } = JSON.parse(created.text);
   const path = `/api/ai/conversations/${conversationId}`;
-  const msg = await http(
-    0,
-    `${path}/messages`,
-    { message: 'What is your MOQ?', idempotencyKey: crypto.randomUUID() },
-    credential,
-  );
+  const question = { message: 'What is your MOQ?', idempotencyKey: crypto.randomUUID() };
+  assert.equal((await http(0, `${path}/messages`, question, 'not-this-visitor')).code, 401);
+  assert.equal(jobReads, idleReads);
+  const start = Date.now();
+  const msg = await http(0, `${path}/messages`, question, credential);
   assert.equal(msg.code, 202);
+  await until(() => jobReads > idleReads);
+  assert.ok(Date.now() - start < 800, 'the first job interrupted the idle wait');
+  const pickupMs = Date.now() - start;
   const stream = await http(0, `${path}/events`, undefined, credential);
   assert.equal(stream.code, 200);
   const kinds = stream.text
@@ -185,7 +207,12 @@ if (mode === 'candidate') {
     .filter((l) => l.startsWith('data: '))
     .map((l) => JSON.parse(l.slice(6)).type);
   assert.ok(kinds.includes('final'), JSON.stringify(kinds));
+  const beforeReplay = jobReads;
+  assert.equal((await http(0, `${path}/messages`, question, credential)).code, 200);
+  await wait(200);
+  assert.equal(jobReads, beforeReplay, 'a replay does not wake the pool');
   roundtrip = {
+    pickupMs,
     create: created.code,
     message: msg.code,
     stream: stream.code,

@@ -36,7 +36,9 @@ import {
   type AiStorePort,
   type OutboxItem,
   type RunExecutionContext,
+  type WakeProtocol,
   createDocumentStore,
+  createWakeProtocol,
   isDatabaseUnavailable,
   selectAiStore,
 } from '@vibelingan-channel/ai-store';
@@ -49,6 +51,7 @@ import {
   parseProductPlan,
 } from './product-workflow.ts';
 import { FIXED_REPLIES, fixedReply, screenVisitorMessage, smallTalkStreak } from './screen.ts';
+import { WorkerWake } from './wake.ts';
 
 export interface WorkerConfig {
   catalog?: PublicCatalog;
@@ -308,6 +311,10 @@ export async function processOne(
   return handleOutboxItem(store, engine, config, item);
 }
 
+function retrySeconds(attempts: number) {
+  return Math.min(60, 2 ** Math.min(attempts, 5));
+}
+
 /** Run one claimed job to its end. The pool claims; this never reads the queue. */
 export async function handleOutboxItem(
   store: AiStorePort,
@@ -349,7 +356,7 @@ export async function handleOutboxItem(
       id: item.id,
       claimEpoch: item.claimEpoch,
       category: failure.category,
-      delaySeconds: Math.min(60, 2 ** Math.min(item.attempts, 5)),
+      delaySeconds: retrySeconds(item.attempts),
       maxAttempts: config.maxAttempts,
       runId: item.runId,
       type: item.type,
@@ -938,6 +945,8 @@ async function cancelRun(
 }
 
 export interface WorkerHealthServerOptions {
+  wake?: WorkerWake;
+  protocol?: WakeProtocol;
   /** False until startup has reached the knowledge base and the database. */
   isStarted?: () => boolean;
 }
@@ -948,6 +957,28 @@ export function createWorkerHealthServer(
   options: WorkerHealthServerOptions = {},
 ): Server {
   return createServer(async (request, response) => {
+    if (
+      request.method === 'POST' &&
+      request.url === '/internal/jobs/wake' &&
+      options.wake &&
+      options.protocol
+    ) {
+      request.resume();
+      if (!options.isStarted?.()) {
+        response.writeHead(503).end();
+        return;
+      }
+      const hint = request.headers['x-chat-wake'];
+      const action = typeof hint === 'string' && options.protocol.accept(hint);
+      if (!action || typeof hint !== 'string') {
+        response.writeHead(403).end();
+        return;
+      }
+      if (action !== 'duplicate') options.wake.confirmLink();
+      if (action === 'job') options.wake.receiveJob();
+      response.writeHead(204, { 'x-chat-received': options.protocol.receipt(hint) }).end();
+      return;
+    }
     if (request.method !== 'GET') {
       response.writeHead(404).end();
       return;
@@ -1084,6 +1115,7 @@ async function retryStartupStep(
  * billed read, around the clock: 1 s is 86,400 reads a day for one instance.
  */
 export const IDLE_POLL_MS = 1_000;
+export const RECOVERY_POLL_MS = 15_000;
 
 /**
  * How long after its last job the pool keeps asking at `pollMs`. A visitor in
@@ -1093,6 +1125,7 @@ export const IDLE_POLL_MS = 1_000;
 export const ACTIVE_WINDOW_MS = 120_000;
 
 export interface WorkerLoopOptions<T = OutboxItem> {
+  wake?: Pick<WorkerWake, 'connected' | 'wait' | 'notify'>;
   /** Ask the store for the next job; null when nothing is due. */
   claim: () => Promise<T | null>;
   /** Run one claimed job to its end. */
@@ -1124,7 +1157,10 @@ function checkConcurrency(value: number): number {
  * their own, so an idle worker read the database `concurrency` times per
  * `pollMs` all day (4 loops at 250 ms: 1.38 million reads a day).
  *
- * The pool is active while a job runs and for `activeWindowMs` after the last
+ * With a wake link, a committed job or a freed slot interrupts the wait.
+ * A sweep recovers missed notifications. During rollout a worker that has
+ * not heard from a new BFF yet keeps the previous resting interval.
+ * Without a link the pool is active while a job runs and for `activeWindowMs` after the last
  * one, and polls every `pollMs`; otherwise it rests and polls every
  * `idlePollMs`. A found job is followed by the next poll at once, so jobs
  * queued together are claimed one after another with no pause in between.
@@ -1189,8 +1225,14 @@ export async function runWorkerPool<T = OutboxItem>(
         .finally(() => {
           lastWorkAt = now();
           running.delete(task);
+          // The transaction may also have promoted the next queued turn.
+          options.wake?.notify();
         });
       running.add(task);
+      continue;
+    }
+    if (options.wake) {
+      await options.wake.wait(options.wake.connected() ? RECOVERY_POLL_MS : idlePollMs);
       continue;
     }
     const active = running.size > 0 || now() - lastWorkAt < activeWindowMs;
@@ -1286,11 +1328,17 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   // never opened its port.
   let started = false;
   const stopping = new AbortController();
-  const healthServer = createWorkerHealthServer(store, engine, { isStarted: () => started });
+  const protocol = createWakeProtocol(process.env);
+  const wake = protocol ? new WorkerWake() : undefined;
+  const healthServer = createWorkerHealthServer(store, engine, {
+    isStarted: () => started,
+    ...(wake && protocol ? { wake, protocol } : {}),
+  });
   healthServer.listen(envNumber('PORT', 8080), '0.0.0.0');
   const shutdown = (): void => {
     started = false;
     stopping.abort();
+    wake?.notify();
   };
   process.once('SIGTERM', shutdown);
   process.once('SIGINT', shutdown);
@@ -1347,16 +1395,41 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   } else if (databaseReady && !runtime.candidate && !stopping.signal.aborted) {
     started = true;
     console.log(JSON.stringify({ level: 'info', event: 'worker_started', concurrency }));
+    // One aggregate per instance. Empty claims are application-level checks,
+    // not an invoice: SDK retries and reads in other services are separate.
+    const summary =
+      wake &&
+      setInterval(() => {
+        console.log(
+          JSON.stringify({
+            level: 'info',
+            event: 'worker_queue_window',
+            linked: wake.connected(),
+            ...wake.takeCounts(),
+          }),
+        );
+      }, 300_000).unref();
     await runWorkerPool(
       {
-        claim: () => store.claimNextOutbox(config.leaseSeconds),
-        handle: (item) => handleOutboxItem(store, engine, config, item),
+        claim: async () => {
+          const item = await store.claimNextOutbox(config.leaseSeconds);
+          wake?.recordClaim(item !== null);
+          return item;
+        },
+        ...(wake ? { wake } : {}),
+        handle: async (item) => {
+          const result = await handleOutboxItem(store, engine, config, item);
+          if (wake && result === 'retried') {
+            setTimeout(() => wake.notify(), retrySeconds(item.attempts) * 1000).unref();
+          }
+        },
         pollMs: config.pollMs,
         shouldStop: () => stopping.signal.aborted,
         sleep: (ms) => delay(ms, stopping.signal),
       },
       concurrency,
     );
+    clearInterval(summary);
   }
 
   // Finish outstanding work and health requests before retiring the shared pool.

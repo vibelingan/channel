@@ -96,12 +96,21 @@ above what visitors could cause, flat around the clock.
 - The worker finds work by asking the chat collection for due jobs. Every
   empty poll is one billed read, all day, so count pollers and pauses before
   suspecting traffic: reads a day = pollers × 86,400 ÷ pause in seconds.
-- One poller per worker instance (`runWorkerPool` in
-  `apps/ai-worker/src/worker.ts`) polls every 250 ms while a job runs and for
-  two minutes after the last one, and once a second otherwise
-  (`IDLE_POLL_MS`, `ACTIVE_WINDOW_MS`). An idle instance makes 86,400 reads a
-  day, whatever `AI_WORKER_CONCURRENCY` is. The first question after two
-  quiet minutes is picked up within 1 s instead of 250 ms.
+- With the document-store credential configured, the BFF sends a signed
+  wake hint to the private worker after it commits a job. The deploy reads
+  the worker's internal address from CloudRun. The BFF checks that link
+  every 30 seconds without touching the queue. Look for `workerWake: true`
+  at the BFF's `/api/ai/readyz` and `worker_queue_window` in worker logs.
+  Each five-minute record counts hints, empty checks and jobs claimed on
+  that instance. It excludes failed attempts, SDK retries and other services.
+- The pool checks on startup, drains due jobs, checks again on completion
+  and wakes on hints or scheduled retries. With a working link the safety
+  sweep is every 15 seconds (20 checks per five minutes per idle instance).
+  When the link has never worked, or after 90 seconds without a signed
+  request, it checks once a second. The store owns claims and cancellation.
+- Before push, `c85e53bf` used a single poller per instance at 250 ms during
+  a job and for two minutes afterwards, then every second (86,400/day).
+  This is still the legacy path without the shared runtime credential.
 - Up to `8e6be5c3` each of the `AI_WORKER_CONCURRENCY` loops polled on its
   own every 250 ms: 4 loops made 1.38 million reads a day. The console showed
   1.30–1.43 million a day from 2026-12-20, after the chat moved from
@@ -112,8 +121,8 @@ above what visitors could cause, flat around the clock.
   configures no HTTP probe for it; the BFF's rate limits are two small
   transactions per request. While a question is being answered the worker
   checks its claim every 200 ms (2 reads), the BFF's event stream polls every
-  250 ms (`AI_SSE_POLL_MS`, 1–2 reads) and the poller is at 250 ms: about 20
-  reads a second for the length of one answer.
+  250 ms (`AI_SSE_POLL_MS`, 1–2 reads) and the old pool also polled every 250 ms.
+  The new wake path only changes the last of these three costs.
 - One poll runs at a time. A poll that hangs holds up new questions until the
   store gives up on it (document store: 5 s, then one more try); answers
   already running go on. A poll that fails both tries is logged as
@@ -130,7 +139,7 @@ above what visitors could cause, flat around the clock.
   new version running. The plan's usage page counts once a day.
 - Cost, from the December 2026 usage page: 243,900 resource points for 12.18
   million database calls, about 0.02 a call. The old loops burned about
-  27,600 points a day of a 330,000-point month; one idle instance now costs
+  27,600 points a day of a 330,000-point month; one idle instance polling every second costs
   about 1,700 a day.
 - To measure without the cloud: the offline fixture in
   `scripts/chat-store-tests/fixture.mjs` runs the real driver and database

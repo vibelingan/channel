@@ -25,3 +25,4 @@ export {
   selectAiStore,
   STORE_METHODS,
 } from './runtime.ts';
+export { createWakeProtocol, type WakeProtocol } from './job-wake.ts';

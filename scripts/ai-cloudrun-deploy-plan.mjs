@@ -138,7 +138,8 @@ export function assertServiceMutationAllowed(def) {
     );
 }
 
-export function bffReady(body, backend) {
+export function bffReady(body, backend, requireWake = false) {
+  if (requireWake && body?.workerWake !== true) return false;
   const isolation = backend === 'docstore' ? 'snapshot' : 'read committed';
   return (
     body?.status === 'ready' &&
@@ -404,6 +405,25 @@ export function deployedConfigProblems(def, config) {
   }
 
   return problems;
+}
+
+// Only CloudRun's private service record supplies this target. Never use the
+// public DefaultDomainName or an address supplied in an incoming request.
+export function workerWakeOrigin(config, envId) {
+  const domain = config?.InternalDomain;
+  if (
+    config?.ServerName !== 'ai-worker' ||
+    config.EnvId !== envId ||
+    config.InternalAccess !== 'open' ||
+    config.OpenAccessTypes?.length !== 1 ||
+    config.OpenAccessTypes[0] !== 'VPC' ||
+    Number(config.Port) !== 8080 ||
+    typeof domain !== 'string' ||
+    !/^[a-z0-9-]+\.ai-worker\.[a-z0-9-]+\.mkch2f03\.com$/.test(domain)
+  ) {
+    throw new Error('Missing or invalid private worker address');
+  }
+  return `http://${domain}:8080`;
 }
 
 /** The BFF's public address, as CloudRun assigned it. */

@@ -605,3 +605,37 @@ test('reviewed GLM uses its own key and cannot inherit incompatible options or c
   ])
     assert.throws(() => args(fields), /reviewed GLM/);
 });
+
+test('wake target comes only from the verified private worker in the same environment', async () => {
+  const { workerWakeOrigin } = await import('./ai-cloudrun-deploy-plan.mjs');
+  const valid = {
+    ...deployedConfig(worker),
+    EnvId: 'env-fixture',
+    ServerName: 'ai-worker',
+    InternalDomain: 'pool.ai-worker.region.mkch2f03.com',
+  };
+  assert.equal(
+    workerWakeOrigin(valid, 'env-fixture'),
+    'http://pool.ai-worker.region.mkch2f03.com:8080',
+  );
+  for (const override of [
+    { InternalAccess: 'close' },
+    { OpenAccessTypes: ['PUBLIC'] },
+    { InternalDomain: 'other.example' },
+    { InternalDomain: `${valid.InternalDomain}@elsewhere.invalid` },
+    { EnvId: 'another-env' },
+    { ServerName: 'ai-bff' },
+    { Port: 80 },
+  ])
+    assert.throws(
+      () => workerWakeOrigin({ ...valid, ...override }, 'env-fixture'),
+      /private worker/,
+    );
+  const body = {
+    status: 'ready',
+    service: 'channel-ai-bff',
+    database: { database: 'live', isolation: 'snapshot' },
+  };
+  assert.equal(bffReady(body, 'docstore', true), false);
+  assert.equal(bffReady({ ...body, workerWake: true }, 'docstore', true), true);
+});

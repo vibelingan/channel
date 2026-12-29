@@ -43,6 +43,7 @@ import {
   selectedStoreBackend,
   withVpcInventory,
   workerStartupVerdict,
+  workerWakeOrigin,
 } from './ai-cloudrun-deploy-plan.mjs';
 import { buildCloudRunServiceDefs } from './cloudrun-service-manifest.mjs';
 
@@ -376,15 +377,17 @@ async function waitForDeploys(deployments) {
   }
 }
 
-async function waitForReady(url, backend) {
+async function waitForReady(url, backend, requireWake) {
   const deadline = Date.now() + READY_TIMEOUT_MS;
   let last = 'no response yet';
   while (Date.now() < deadline) {
     try {
       const response = await fetch(url, { redirect: 'error', signal: AbortSignal.timeout(10_000) });
       const body = await response.json().catch(() => ({}));
-      if (response.ok && bffReady(body, backend)) return;
-      last = `HTTP ${response.status} ${body.status ?? ''}`.trim();
+      if (response.ok && bffReady(body, backend, requireWake)) return;
+      if (requireWake && bffReady(body, backend)) {
+        last = 'private worker did not acknowledge the signed probe';
+      } else last = `HTTP ${response.status} ${body.status ?? ''}`.trim();
     } catch (error) {
       last = error instanceof Error ? error.message : String(error);
     }
@@ -393,7 +396,7 @@ async function waitForReady(url, backend) {
   }
   if (backend === 'docstore') {
     throw new Error(
-      'The BFF did not report a live document store. Check the collection, indexes, identity and startup mode.',
+      'The BFF did not confirm the live document store and configured worker link. Check the collection, indexes, identity, startup mode and private worker access.',
     );
   }
   throw new Error(
@@ -692,6 +695,17 @@ async function main() {
         }
         await waitForNetworkUpdates(repairs);
         verifyBatch(batch);
+        if (
+          usingDocuments &&
+          batch[0]?.def.name === 'ai-worker' &&
+          batch[0].def.envVariables.CLOUDBASE_APIKEY
+        ) {
+          const bff = defs.find((def) => def.name === 'ai-bff');
+          bff.envVariables.AI_WORKER_INTERNAL_ORIGIN = workerWakeOrigin(
+            batch[0].detail.service.ServerConfig,
+            ctx.envId,
+          );
+        }
         deployments.push(...batch);
       }
     } finally {
@@ -703,7 +717,9 @@ async function main() {
   const bff = deployments.find(({ def }) => def.publicAccess);
   const url = publicUrl(bff.detail);
   log(`AI BFF address: ${url}`);
-  await waitForReady(`${url}${bff.def.readyPath}`, backend);
+  const requireWake = Boolean(bff.def.envVariables.AI_WORKER_INTERNAL_ORIGIN);
+  await waitForReady(`${url}${bff.def.readyPath}`, backend, requireWake);
+  if (requireWake) log('Private worker acknowledged a signed BFF probe.');
   log('The BFF confirmed the selected database.');
 
   await smokeRoundTrip(url, backend);

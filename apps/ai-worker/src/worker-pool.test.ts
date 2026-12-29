@@ -355,3 +355,128 @@ test('the resting pause is never shorter than the active one', async () => {
   });
   assert.deepEqual(time.pauses, [5_000, 5_000]);
 });
+
+test('a confirmed push link costs at most 20 idle checks per five minutes, including startup', async () => {
+  let clock = 0;
+  let reads = 0;
+  const wake = {
+    connected: () => true,
+    wait: async (ms: number) => {
+      clock += ms;
+    },
+    notify: () => {},
+  };
+  await runWorkerPool(
+    {
+      wake,
+      claim: async () => {
+        reads++;
+        return null;
+      },
+      handle: async () => {},
+      sleep: async (ms) => {
+        clock += ms;
+      },
+      pollMs: POLL_MS,
+      shouldStop: () => clock >= 300_000,
+    },
+    4,
+  );
+  assert.equal(reads, 20);
+});
+
+test('a lost notification is recovered by the sweep and the completed job leaves no hot polling tail', async () => {
+  let clock = 0;
+  const times: number[] = [];
+  let done = false;
+  const wake = {
+    connected: () => true,
+    wait: async (ms: number) => {
+      await settle();
+      clock += ms;
+    },
+    notify: () => {},
+  };
+  await runWorkerPool(
+    {
+      wake,
+      claim: async () => {
+        times.push(clock);
+        return times.length === 2 ? 'orphan' : null;
+      },
+      handle: async () => {
+        done = true;
+      },
+      sleep: async (ms) => {
+        await settle();
+        clock += ms;
+      },
+      pollMs: POLL_MS,
+      shouldStop: () => clock >= 60_000,
+    },
+    1,
+  );
+  assert.equal(done, true);
+  assert.deepEqual(times, [0, 15000, 15000, 30000, 45000]);
+});
+
+test(
+  'a commit during an empty query wakes immediately, duplicates coalesce and backoff still wins',
+  { timeout: 1500 },
+  async () => {
+    const { WorkerWake } = await import('./wake.ts');
+    const wake = new WorkerWake();
+    wake.confirmLink();
+    const handled: number[] = [];
+    let reads = 0;
+    const backoff: number[] = [];
+    await runWorkerPool(
+      {
+        wake,
+        pollMs: POLL_MS,
+        claim: async () => {
+          reads++;
+          if (reads === 1) {
+            wake.notify();
+            wake.notify();
+            return null;
+          }
+          if (reads === 2) {
+            wake.notify();
+            throw Error('offline');
+          }
+          return reads === 3 ? 42 : null;
+        },
+        onError: () => {},
+        handle: async (job) => {
+          handled.push(job);
+        },
+        shouldStop: () => handled.length > 0,
+        sleep: async (ms) => {
+          backoff.push(ms);
+        },
+      },
+      4,
+    );
+    assert.deepEqual(backoff, [500]);
+    assert.deepEqual(handled, [42]);
+    assert.equal(reads, 4);
+  },
+);
+
+test(
+  'a lost link reverts to compatibility polling and a new notification interrupts a sleeping pool',
+  { timeout: 1500 },
+  async () => {
+    const { WorkerWake } = await import('./wake.ts');
+    const wake = new WorkerWake();
+    assert.equal(wake.connected(1), false);
+    wake.confirmLink(1000);
+    assert.equal(wake.connected(90999), true);
+    assert.equal(wake.connected(91000), false);
+    const asleep = wake.wait(15000);
+    await settle();
+    wake.notify();
+    await asleep;
+  },
+);
