@@ -22,6 +22,7 @@ import {
   GITHUB_SECRETS,
   deployContextFromEnv,
   requireSetting,
+  workerWakeOrigin,
 } from './ai-cloudrun-deploy-plan.mjs';
 import { ENGINE_IDS, buildCloudRunServiceDefs } from './cloudrun-service-manifest.mjs';
 
@@ -491,14 +492,28 @@ test('a failed or undelivered document worker leaves the public entrypoint untou
     script.indexOf('  const deployments = [];'),
     script.indexOf('  const bff = deployments.find'),
   );
-  const defs = [
-    { name: 'ai-bff', publicAccess: true },
-    { name: 'ai-worker', publicAccess: false },
-  ];
-  for (const fault of ['build', 'stale', 'partial', 'failed-repair', 'config', 'startup', null]) {
+  for (const fault of [
+    'build',
+    'stale',
+    'partial',
+    'failed-repair',
+    'config',
+    'startup',
+    'wake-target',
+    null,
+  ]) {
+    const defs = [
+      { name: 'ai-bff', publicAccess: true, envVariables: {} },
+      {
+        name: 'ai-worker',
+        publicAccess: false,
+        envVariables: { CLOUDBASE_APIKEY: crypto.randomUUID() },
+      },
+    ];
     const history = [];
     const check = runInNewContext(`(async () => { ${steps} })()`, {
       defs,
+      workerWakeOrigin,
       backend: 'docstore',
       usingDocuments: true,
       ctx: { envId: 'test' },
@@ -509,7 +524,14 @@ test('a failed or undelivered document worker leaves the public entrypoint untou
       log() {},
       currentDeployId: async () => '018',
       stageService: ({ name }) => name,
-      cloudRunDeployArgs: ({ name }) => name,
+      cloudRunDeployArgs: ({ name, envVariables }) => {
+        if (name === 'ai-bff')
+          assert.equal(
+            envVariables.AI_WORKER_INTERNAL_ORIGIN,
+            'http://pool.ai-worker.region.mkch2f03.com:8080',
+          );
+        return name;
+      },
       cloudRunNetworkApiArgs: ({ name }) => name,
       callTool(method, name) {
         history.push(`${method}:${name}`);
@@ -521,7 +543,14 @@ test('a failed or undelivered document worker leaves the public entrypoint untou
           item.detail = {
             latestDeploy: { Status: 'normal', DeployId: '019', IsReleasing: false },
             service: {
-              ServerConfig: {},
+              ServerConfig: {
+                EnvId: 'test',
+                ServerName: item.def.name,
+                Port: 8080,
+                InternalAccess: 'open',
+                OpenAccessTypes: item.def.publicAccess ? ['PUBLIC'] : ['VPC'],
+                InternalDomain: fault === 'wake-target' ? '' : 'pool.ai-worker.region.mkch2f03.com',
+              },
               OnlineVersionInfos: [
                 {
                   VersionName: item.def.name + (fault === 'stale' ? '-018' : '-019'),
@@ -546,7 +575,8 @@ test('a failed or undelivered document worker leaves the public entrypoint untou
       }),
     });
     if (fault) {
-      await assert.rejects(check);
+      if (fault === 'wake-target') await assert.rejects(check, /invalid private worker address/);
+      else await assert.rejects(check);
       assert.deepEqual(
         history.filter((item) => item.startsWith('manageCloudRun:')),
         ['manageCloudRun:ai-worker'],
