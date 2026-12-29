@@ -41,7 +41,7 @@ export interface VibeKbEngineConfig {
   maxOutputTokens?: number;
   thinkingMode?: 'enabled' | 'disabled';
   /** How long a reasoning model may think before it answers; its default can use up the run. */
-  reasoningEffort?: 'low' | 'medium' | 'high';
+  reasoningEffort?: 'low' | 'high' | 'max';
 }
 type Retrieval = Array<{ query: string; sources: EngineCitation[] }>;
 type ChatMessage = { role: string; content: string };
@@ -66,7 +66,7 @@ export class VibeKbEngine implements ConversationEngine {
       (config.thinkingMode !== undefined &&
         !['enabled', 'disabled'].includes(config.thinkingMode)) ||
       (config.reasoningEffort !== undefined &&
-        !['low', 'medium', 'high'].includes(config.reasoningEffort)) ||
+        !['low', 'high', 'max'].includes(config.reasoningEffort)) ||
       !config.modelApiKey ||
       !Number.isSafeInteger(perCallOutputTokens) ||
       perCallOutputTokens < 1 ||

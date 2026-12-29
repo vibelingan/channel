@@ -114,7 +114,7 @@ export function approvedChatModelEndpoint(def) {
       def.envVariables.AI_DOCSTORE_MODEL_PROFILE === GLM_PROFILE &&
       def.envVariables.AI_ENGINE_ID === 'vibekb' &&
       def.envVariables.AI_MODEL_ID === 'glm-5.3' &&
-      def.envVariables.AI_MODEL_REASONING_EFFORT === 'low' &&
+      def.envVariables.AI_MODEL_REASONING_EFFORT === 'high' &&
       url === GLM_ENDPOINT &&
       !Object.hasOwn(def.envVariables, 'AI_MODEL_THINKING_MODE')
     );

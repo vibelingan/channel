@@ -1405,8 +1405,8 @@ export function engineFromEnvironment(): ConversationEngine {
     if (
       reasoningEffort !== undefined &&
       reasoningEffort !== 'low' &&
-      reasoningEffort !== 'medium' &&
-      reasoningEffort !== 'high'
+      reasoningEffort !== 'high' &&
+      reasoningEffort !== 'max'
     )
       throw new Error('invalid_AI_MODEL_REASONING_EFFORT');
     const outputTokenLimit = process.env.AI_MAX_OUTPUT_TOKENS

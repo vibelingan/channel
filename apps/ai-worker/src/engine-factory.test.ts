@@ -12,7 +12,7 @@ const config: Record<string, string | undefined> = {
   AI_MODEL_ID: 'deepseek/deepseek-v4-pro',
   AI_MODEL_API_KEY: 'dummy',
   AI_MODEL_THINKING_MODE: 'disabled',
-  AI_MODEL_REASONING_EFFORT: 'low',
+  AI_MODEL_REASONING_EFFORT: 'high',
   VIBEKB_MCP_URL: 'https://kb.example.invalid/mcp',
   VIBEKB_PUBLIC_API_KEY: publicKey,
   VIBEKB_MCP_ALLOW_LOOPBACK_HTTP: '0',
@@ -67,7 +67,7 @@ test('runtime rejects a missing or non-public knowledge key, unsafe MCP transpor
     { VIBEKB_PUBLIC_API_KEY: 'kbpub_short' },
     { VIBEKB_MCP_URL: 'http://remote.example.invalid/mcp' },
     { AI_MODEL_THINKING_MODE: 'maybe' },
-    { AI_MODEL_REASONING_EFFORT: 'none' },
+    { AI_MODEL_REASONING_EFFORT: 'medium' },
     { AI_MODEL_API_KEY: '' },
   ])
     await withConfig({ ...config, ...patch }, () => assert.throws(engineFromEnvironment));

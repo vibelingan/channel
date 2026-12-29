@@ -152,7 +152,8 @@ export function engineEnv(ctx) {
           AI_MODEL_ID: 'glm-5.3',
           // Without it GLM thinks before every step (20 to 58 s for one step on
           // the live worker, 2026-12-30), so most answers took over a minute.
-          AI_MODEL_REASONING_EFFORT: 'low',
+          // `low` misreads some questions; GLM-5.3 has no `medium`.
+          AI_MODEL_REASONING_EFFORT: 'high',
           AI_MODEL_API_KEY: ctx.requireEnv('AI_DOCSTORE_GLM_API_KEY'),
         }
       : {

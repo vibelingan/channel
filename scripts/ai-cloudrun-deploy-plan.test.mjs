@@ -585,7 +585,7 @@ test('reviewed GLM uses its own key and cannot inherit incompatible options or c
   assert.ok(!JSON.stringify(worker).includes('fixture-model-key'));
   assert.equal(worker.envVariables.AI_MODEL_API_KEY, dedicated);
   assert.equal(worker.envVariables.AI_MODEL_ID, 'glm-5.3');
-  assert.equal(worker.envVariables.AI_MODEL_REASONING_EFFORT, 'low');
+  assert.equal(worker.envVariables.AI_MODEL_REASONING_EFFORT, 'high');
   assert.ok(!('AI_MODEL_THINKING_MODE' in worker.envVariables));
   assert.throws(() => build({ AI_DOCSTORE_MODEL_PROFILE: 'glm' }), /PROFILE/);
   assert.throws(() => build({ AI_ENGINE_ID: 'anythingllm' }), /PROFILE/);

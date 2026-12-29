@@ -30,7 +30,7 @@ function setup(
     delay?: boolean;
     finishReason?: string;
     thinkingMode?: 'enabled' | 'disabled';
-    reasoningEffort?: 'low' | 'medium' | 'high';
+    reasoningEffort?: 'low' | 'high' | 'max';
     usage?: Array<{ prompt_tokens: number; completion_tokens: number } | undefined>;
     documentText?: string;
   } = {},
@@ -344,7 +344,7 @@ test('website thinking mode is server-configured per request; omitted modes rema
 });
 
 test('reasoning effort goes out with every model call when set, and not at all otherwise', async () => {
-  for (const reasoningEffort of [undefined, 'low'] as const) {
+  for (const reasoningEffort of [undefined, 'high'] as const) {
     const f = setup(reasoningEffort ? { reasoningEffort } : {});
     await drain(f.engine, request);
     const sent = f.calls.filter((c) => c.url.includes('model.invalid'));
