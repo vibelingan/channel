@@ -82,6 +82,15 @@ upload/cleanup timings for making a deploy faster: the project skill
   `/api/health` before starting any deploy (2026-12-28: found only because a
   pre-deploy question to the assistant returned 503; that deploy was cancelled
   during its test job).
+- When the plan's resource points ran out in December 2026 the worker logged
+  `worker_iteration_failed` with code `EXCEED_REQUEST_LIMIT` for a few
+  minutes and then nothing until it was started again (2026-12-27 04:01 to
+  10:51 and 2026-12-28 00:30 to 11:08 CST). The usage page (套餐用量) shows
+  the points used against the plan.
+- A superseded CloudRun version keeps running for a while after the new one
+  has all traffic (2026-12-29: between 8 and 24 minutes). A service that
+  works from a queue, like `ai-worker`, goes on taking jobs with the old code
+  until then. See `docs/agents/assistant.md`, "Database reads".
 - A push-triggered run does not start when the pushed commit's message carries
   `[skip ci]`, and that includes tags: an `ai-cloudrun-deploy-inspect-*` tag
   must point at a commit without it, or nothing runs and nothing says why.

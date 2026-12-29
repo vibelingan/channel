@@ -72,7 +72,7 @@ model's raw text when a turn throws: that is how the blank reply was found.
 | "Our team needs to confirm that detail" for a question the public documents answer (samples, lead time) | `final`, no citations | The model answered from general knowledge with no knowledge step; the publication gate refuses an answer that cites nothing | The engine looks the visitor's question up once and asks again (`ebd2c03c`) |
 | A whole-sentence question finds nothing | search returns "无命中" | Literal search needs the exact words | Semantic search for the public workspace (KB side) |
 | Real-model probe dies with `provider_request_rejected` | relay answers 502 | The relay only allowed `stream:false`; the engine streams | Relay accepts the streaming form (`a576091d`) |
-| Every real question fails after about 4 s; "Hello" is still answered | `tool.progress(model_answer)`, then `run.failed(transient)` | The first attempt's model call threw. The job is retried 2 s later, the retry finds the run already marked running and closes it as failed ("reclaimed" in `worker.ts`), so the visitor always sees `transient` whatever the real error was | Read `outbox_attempt_failed` in the worker's log: `quota` is a 429 from the model provider, `invalid_request` a 401/403, `unavailable` anything else. Then fix the model key or plan; the worker is fine |
+| Every real question fails after about 4 s; "Hello" is still answered | `tool.progress(model_answer)`, then `run.failed(transient)` | The first attempt's model call threw. The job is retried 2 s later, the retry finds the run already marked running and closes it as failed ("reclaimed" in `worker.ts`), so the visitor always sees `transient` whatever the real error was | Read `outbox_attempt_failed` in the worker's log: `quota` is a 429 from the model provider, `invalid_request` a 401/403, `unavailable` anything else. With no `knowledge_search` step before the failure it is the model's own endpoint that refused the key, not the knowledge base (2026-12-29: `invalid_request` with `provider_request_rejected`, the same from the old and the new worker version). The log is in the CloudBase console under 云托管 → ai-worker → 日志; filter 日志全文 for `outbox_attempt_failed`. Then fix the model key or plan; the worker is fine |
 
 When a turn fails, find out which of three it is before touching code: the
 knowledge base (search it directly with the read-only key), the model (replay
@@ -109,6 +109,19 @@ above what visitors could cause, flat around the clock.
   already running go on. A poll that fails both tries is logged as
   `worker_iteration_failed`; one that succeeds on the second try leaves no
   line.
+- A deploy does not stop the old polling at once. The previous worker version
+  keeps its instance, keeps polling and keeps claiming questions after the
+  new one has all traffic: on 2026-12-29 it still claimed one 8 minutes later
+  and was gone 24 minutes later. The versions table goes on saying one
+  instance for it; 实例详情 on that row shows whether one is left.
+- The read rate shows the same day under 日志监控 → 运维监控 → 文档型数据库
+  at 5-minute granularity (times in the browser's zone): about 4,600 reads
+  per 5 minutes with the old loops, 415 in the first 5 minutes with only the
+  new version running. The plan's usage page counts once a day.
+- Cost, from the December 2026 usage page: 243,900 resource points for 12.18
+  million database calls, about 0.02 a call. The old loops burned about
+  27,600 points a day of a 330,000-point month; one idle instance now costs
+  about 1,700 a day.
 - To measure without the cloud: the offline fixture in
   `scripts/chat-store-tests/fixture.mjs` runs the real driver and database
   SDK; wrap `engine.execute` and count `database.getDocument` calls whose
