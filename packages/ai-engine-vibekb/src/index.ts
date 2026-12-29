@@ -40,6 +40,8 @@ export interface VibeKbEngineConfig {
   outputTokenLimit?: number;
   maxOutputTokens?: number;
   thinkingMode?: 'enabled' | 'disabled';
+  /** How long a reasoning model may think before it answers; its default can use up the run. */
+  reasoningEffort?: 'low' | 'medium' | 'high';
 }
 type Retrieval = Array<{ query: string; sources: EngineCitation[] }>;
 type ChatMessage = { role: string; content: string };
@@ -63,6 +65,8 @@ export class VibeKbEngine implements ConversationEngine {
       !config.model.trim() ||
       (config.thinkingMode !== undefined &&
         !['enabled', 'disabled'].includes(config.thinkingMode)) ||
+      (config.reasoningEffort !== undefined &&
+        !['low', 'medium', 'high'].includes(config.reasoningEffort)) ||
       !config.modelApiKey ||
       !Number.isSafeInteger(perCallOutputTokens) ||
       perCallOutputTokens < 1 ||
@@ -382,6 +386,7 @@ export class VibeKbEngine implements ConversationEngine {
         temperature: 0.2,
         response_format: { type: 'json_object' },
         ...(this.config.thinkingMode ? { thinking: { type: this.config.thinkingMode } } : {}),
+        ...(this.config.reasoningEffort ? { reasoning_effort: this.config.reasoningEffort } : {}),
       }),
     });
     let streamed = '';

@@ -30,6 +30,7 @@ function setup(
     delay?: boolean;
     finishReason?: string;
     thinkingMode?: 'enabled' | 'disabled';
+    reasoningEffort?: 'low' | 'medium' | 'high';
     usage?: Array<{ prompt_tokens: number; completion_tokens: number } | undefined>;
     documentText?: string;
   } = {},
@@ -114,6 +115,7 @@ function setup(
     model: 'model',
     modelApiKey: 'dummy',
     ...(options.thinkingMode ? { thinkingMode: options.thinkingMode } : {}),
+    ...(options.reasoningEffort ? { reasoningEffort: options.reasoningEffort } : {}),
     knowledge,
     fetch: api,
     provenance: {
@@ -338,6 +340,19 @@ test('website thinking mode is server-configured per request; omitted modes rema
     }
     for (const call of f.calls.filter((c) => c.url.includes('model.invalid')))
       assert.deepEqual(call.body.thinking, thinkingMode ? { type: 'disabled' } : undefined);
+  }
+});
+
+test('reasoning effort goes out with every model call when set, and not at all otherwise', async () => {
+  for (const reasoningEffort of [undefined, 'low'] as const) {
+    const f = setup(reasoningEffort ? { reasoningEffort } : {});
+    await drain(f.engine, request);
+    const sent = f.calls.filter((c) => c.url.includes('model.invalid'));
+    assert.equal(sent.length, 2);
+    for (const call of sent) {
+      assert.equal(call.body.reasoning_effort, reasoningEffort);
+      assert.equal('reasoning_effort' in call.body, reasoningEffort !== undefined);
+    }
   }
 });
 

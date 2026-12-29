@@ -1401,6 +1401,14 @@ export function engineFromEnvironment(): ConversationEngine {
     const thinkingMode = process.env.AI_MODEL_THINKING_MODE;
     if (thinkingMode !== undefined && thinkingMode !== 'enabled' && thinkingMode !== 'disabled')
       throw new Error('invalid_AI_MODEL_THINKING_MODE');
+    const reasoningEffort = process.env.AI_MODEL_REASONING_EFFORT;
+    if (
+      reasoningEffort !== undefined &&
+      reasoningEffort !== 'low' &&
+      reasoningEffort !== 'medium' &&
+      reasoningEffort !== 'high'
+    )
+      throw new Error('invalid_AI_MODEL_REASONING_EFFORT');
     const outputTokenLimit = process.env.AI_MAX_OUTPUT_TOKENS
       ? Math.min(envNumber('AI_MAX_OUTPUT_TOKENS', 4096), 4096)
       : undefined;
@@ -1410,6 +1418,7 @@ export function engineFromEnvironment(): ConversationEngine {
       modelApiKey: requiredEnv('AI_MODEL_API_KEY'),
       ...(outputTokenLimit !== undefined ? { outputTokenLimit } : {}),
       ...(thinkingMode ? { thinkingMode } : {}),
+      ...(reasoningEffort ? { reasoningEffort } : {}),
       provenance: provenanceFromEnvironment(),
       knowledge: {
         url: requiredEnv('VIBEKB_MCP_URL'),

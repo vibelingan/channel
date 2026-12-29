@@ -150,6 +150,9 @@ export function engineEnv(ctx) {
           AI_DOCSTORE_MODEL_PROFILE: profile,
           AI_MODEL_BASE_URL: GLM_ENDPOINT,
           AI_MODEL_ID: 'glm-5.3',
+          // Without it GLM thinks before every step (20 to 58 s for one step on
+          // the live worker, 2026-12-30), so most answers took over a minute.
+          AI_MODEL_REASONING_EFFORT: 'low',
           AI_MODEL_API_KEY: ctx.requireEnv('AI_DOCSTORE_GLM_API_KEY'),
         }
       : {

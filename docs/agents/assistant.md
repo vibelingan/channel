@@ -72,11 +72,21 @@ model's raw text when a turn throws: that is how the blank reply was found.
 | "Our team needs to confirm that detail" for a question the public documents answer (samples, lead time) | `final`, no citations | The model answered from general knowledge with no knowledge step; the publication gate refuses an answer that cites nothing | The engine looks the visitor's question up once and asks again (`ebd2c03c`) |
 | A whole-sentence question finds nothing | search returns "无命中" | Literal search needs the exact words | Semantic search for the public workspace (KB side) |
 | Real-model probe dies with `provider_request_rejected` | relay answers 502 | The relay only allowed `stream:false`; the engine streams | Relay accepts the streaming form (`a576091d`) |
-| Every real question fails after about 4 s; "Hello" is still answered | `tool.progress(model_answer)`, then `run.failed(transient)` | The first attempt's model call threw. The job is retried 2 s later, the retry finds the run already marked running and closes it as failed ("reclaimed" in `worker.ts`), so the visitor always sees `transient` whatever the real error was | Read `outbox_attempt_failed` in the worker's log: `quota` is a 429 from the model provider, `invalid_request` a 401/403, `unavailable` anything else. With no `knowledge_search` step before the failure it is the model's own endpoint that refused the key, not the knowledge base (2026-12-29: `invalid_request` with `provider_request_rejected`, the same from the old and the new worker version). The log is in the CloudBase console under 云托管 → ai-worker → 日志; filter 日志全文 for `outbox_attempt_failed`. Then fix the model key or plan; the worker is fine |
+| Every real question fails after about 4 s; "Hello" is still answered | `tool.progress(model_answer)`, then `run.failed(transient)` | The first attempt's model call threw. The job is retried 2 s later, the retry finds the run already marked running and closes it as failed ("reclaimed" in `worker.ts`), so the visitor always sees `transient` whatever the real error was | Read `outbox_attempt_failed` in the worker's log: `quota` is a 429 from the model provider, `invalid_request` a 401/403, `unavailable` anything else. With no `knowledge_search` step before the failure it is the model's own endpoint that refused the key, not the knowledge base (2026-12-29: `invalid_request` with `provider_request_rejected`, the same from the old and the new worker version). The log is in the CloudBase console under 云托管 → ai-worker → 日志; filter 日志全文 for `outbox_attempt_failed`. Then fix the model key or plan; the worker is fine. Fixed 2026-12-29 with a new key: see "Replace the model key" |
+| Answers take a minute or more, or the stream ends without one, though the key works | `tool.progress(model_answer)`, 20 to 58 s of nothing, then `knowledge_search` | GLM thinks at length before every step unless told otherwise | `AI_MODEL_REASONING_EFFORT=low`, set with the GLM profile in `scripts/cloudrun-service-manifest.mjs`. Five questions at once through the real engine: 4 to 18 s, all answered, against 23 to 94 s with one failure, same facts. This endpoint refuses `thinking: disabled` with a 400 |
 
 When a turn fails, find out which of three it is before touching code: the
 knowledge base (search it directly with the read-only key), the model (replay
 and print its raw text), or the worker (cold start, deploy in progress).
+
+## Replace the model key
+
+The worker's key is the secret `AI_DOCSTORE_GLM_API_KEY` of the GitHub
+environment `test`. Setting it changes nothing live: the worker gets it at the
+next *Deploy AI CloudRun* run (about 35 minutes). GitHub never gives a secret
+back, so save the owner's private copy in the same step. Check a new key with a
+real `chat/completions` request before storing it, then ask the live assistant
+real questions after the deploy; "Hello" proves nothing about the key.
 
 ## Database reads when nobody is chatting
 
