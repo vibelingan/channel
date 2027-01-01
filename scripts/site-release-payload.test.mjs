@@ -45,7 +45,7 @@ function run() {
     ref: policy.trustedRef,
     headSha: 'a'.repeat(40),
     runId: '1',
-    artifact: { id: '10', runId: '1', expired: false, expiresAt: '2026-12-31T00:00:00Z' },
+    artifact: { id: '10', runId: '1', expired: false, expiresAt: '2099-01-01T00:00:00Z' },
   };
 }
 test('full site payload keeps snapshot and ownership verifiable before any upload', (t) => {

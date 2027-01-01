@@ -38,7 +38,7 @@ function setup(
     id: 22,
     name: 'function-release-payload-11-1',
     expired: false,
-    expires_at: '2027-01-01T00:00:00Z',
+    expires_at: '2099-01-01T00:00:00Z',
     size_in_bytes: zip.length,
     digest: `sha256:${sha256(zip)}`,
     workflow_run: {

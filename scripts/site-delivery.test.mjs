@@ -129,7 +129,7 @@ async function setup(t, { video = false } = {}) {
       ref: policy.trustedRef,
       headSha: 'a'.repeat(40),
       runId: id,
-      artifact: { id, runId: id, expired: false, expiresAt: '2026-12-31T00:00:00Z' },
+      artifact: { id, runId: id, expired: false, expiresAt: '2099-01-01T00:00:00Z' },
     };
     const input = siteArtifact({ directory, policy, run });
     input.ownedPaths = [

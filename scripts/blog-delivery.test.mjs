@@ -97,7 +97,7 @@ async function fixture(t) {
         id: String(100 + Number(id)),
         runId: id,
         expired: false,
-        expiresAt: '2027-10-23T00:00:00.000Z',
+        expiresAt: '2099-01-01T00:00:00.000Z',
       },
     };
     const result = blogDummyArtifact({ directory: payload, run });
@@ -252,7 +252,7 @@ test('artifact metadata refuses another repository, workflow, branch, expiry or 
   const artifact = {
     id: 10,
     expired: false,
-    expires_at: '2027-10-23T00:00:00.000Z',
+    expires_at: '2099-01-01T00:00:00.000Z',
     size_in_bytes: 100,
     digest: `sha256:${'b'.repeat(64)}`,
     name: 'blog-dummy-payload-1-1',

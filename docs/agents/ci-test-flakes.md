@@ -116,6 +116,19 @@ times out.
 CI was checked for this cause and does not have it: the watcher saw no events
 and no reload was sent in 18 monitored shard runs.
 
+### C. A fixed date in a test passed (every run fails from that day on)
+
+Not intermittent: the same tests fail on every run and on every branch, and
+passed the day before. On 2027-01-01 25 release tests failed with `Artifact
+expired or missing expiry.` and `Untrusted GitHub artifact source`, which
+stopped every deploy. Their fixtures expired on 2026-12-31 and 2027-01-01 while
+the code under test reads the real clock.
+
+Fixtures read against the real clock now expire in 2099. To find the next one
+before its day, run the suite with a small `--import` file that replaces `Date`
+with one shifted a year or more ahead; only the tests that depend on the real
+clock fail.
+
 ## 2. A new intermittent failure: what to do, in this order
 
 ### Step 1. Read the failed attempt, not the rerun
