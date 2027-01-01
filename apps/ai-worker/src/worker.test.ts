@@ -933,7 +933,7 @@ test(
       ['m6', 'm7', 'm8'],
     );
     assert.deepEqual(second?.payload.resultSet, { batch: 2, hasMore: false });
-    assert.deepEqual(queries, ['earbuds:1', 'earbuds:1']);
+    assert.deepEqual(queries, ['earbud:1', 'earbud:1']);
 
     // An answer with nothing more (or another conversation's question) has no cursor.
     await store.appendVisitorMessage({
