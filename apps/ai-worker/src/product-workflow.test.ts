@@ -1,6 +1,11 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { PublicCatalog, isCatalogCursor, parseProductPlan } from './product-workflow.ts';
+import {
+  PublicCatalog,
+  catalogSearchText,
+  isCatalogCursor,
+  parseProductPlan,
+} from './product-workflow.ts';
 test('planner cannot select tools, private connections or arbitrary URLs', () => {
   assert.throws(() =>
     parseProductPlan('{"kind":"search","query":"headphones","url":"https://private.invalid"}'),
@@ -47,9 +52,53 @@ test('empty precise search may broaden once, using only the same public catalog'
     new AbortController().signal,
   );
   assert.equal(result.products.length, 1);
-  assert.deepEqual(queries, ['wireless headphones logo', 'headphones']);
+  assert.deepEqual(queries, ['wireless headphones logo', 'headphone']);
   assert.match(result.text, /broader/);
   assert.match(result.text, /confirm/);
+});
+
+test('a plural search finds products named in the singular, and short words only as words', async () => {
+  const names = [
+    'AI Plush Toy Cat',
+    'Custom Plush Toys',
+    'Cartoon Headphones',
+    'Gaming Headset',
+    'EVA Case',
+  ];
+  const asked: string[] = [];
+  // Matches as the live catalog does: the whole text, anywhere, any case.
+  const catalog = new PublicCatalog('https://catalog.invalid', async (input) => {
+    const search = new URL(String(input)).searchParams.get('search') ?? '';
+    asked.push(search);
+    const items = names
+      .filter((name) => name.toLowerCase().includes(search.toLowerCase()))
+      .map((name) => ({ _id: `p${names.indexOf(name)}`, name, published: true }));
+    return Response.json({ ok: true, data: { items, total: items.length } });
+  });
+  const find = async (query: string, fallbackQuery?: string) =>
+    (
+      await catalog.execute(
+        { kind: 'search', query, ...(fallbackQuery ? { fallbackQuery } : {}) },
+        new AbortController().signal,
+      )
+    ).products.map((p) => p.name);
+  assert.deepEqual(await find('plush toys'), names.slice(0, 2));
+  assert.deepEqual(await find('Toys'), names.slice(0, 2));
+  assert.deepEqual(await find('gaming headsets'), ['Gaming Headset']);
+  assert.deepEqual(await find('cars'), []);
+  assert.deepEqual(await find('cases'), ['EVA Case']);
+  asked.length = 0;
+  assert.deepEqual(await find('robots', 'Robot'), []);
+  assert.deepEqual(asked, ['robot'], 'the same search is not sent twice');
+  for (const [query, search] of [
+    ['watches', 'watch'],
+    ['glasses', 'glass'],
+    ['wireless', 'wireless'],
+    ['bus', 'bus'],
+    ['PS5s', 'PS5s'],
+    ['耳机', '耳机'],
+  ] as const)
+    assert.equal(catalogSearchText(query), search);
 });
 
 test('fallback stops after two empty searches and never retries a failed service', async () => {

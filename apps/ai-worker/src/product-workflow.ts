@@ -66,6 +66,17 @@ export function featureShown(feature: string, facts: string): boolean {
   const plain = (text: string) => text.toLowerCase().replace(/[\s_-]+/g, ' ');
   return plain(facts).includes(plain(feature.trim()));
 }
+/**
+ * The text the catalog is asked for. It matches a whole phrase as written, so
+ * "plush toys" misses every "Plush Toy"; the singular is inside the plural and
+ * finds both. Only the last word can change without breaking the phrase.
+ */
+export function catalogSearchText(query: string): string {
+  return query
+    .trim()
+    .replace(/(ch|sh|s|x|z)es$/i, '$1')
+    .replace(/([a-z]{2}[^s\W\d_])s$/i, '$1');
+}
 /** One catalog answer. `catalogCursor` stays worker-only (see CatalogCursor). */
 export interface CatalogResult {
   products: PublicProductCard[];
@@ -278,15 +289,22 @@ export class PublicCatalog {
   }
   /** One page of keyword candidates, in the catalog's own stable order. */
   private async candidates(query: string, page: number, signal: AbortSignal) {
+    const search = catalogSearchText(query);
     const data = await this.read(
-      `/api/products?search=${encodeURIComponent(query.trim())}&pageSize=${CANDIDATE_PAGE_SIZE}&page=${page}`,
+      `/api/products?search=${encodeURIComponent(search)}&pageSize=${CANDIDATE_PAGE_SIZE}&page=${page}`,
       signal,
     );
     if (!record(data) || !Array.isArray(data.items) || data.items.length > CANDIDATE_PAGE_SIZE)
       throw new Error('invalid_public_catalog');
     const total = Number.isSafeInteger(data.total) ? (data.total as number) : undefined;
+    // "cars" becomes "car", which is also inside "cartoon": a word this short
+    // counts only when the product's name has it as a word.
+    const short = search !== query.trim() && /^[a-z]{1,3}$/i.test(search);
+    const word = new RegExp(`\\b${short ? search : ''}(?:e|s|es)?\\b`, 'i');
     return {
-      items: data.items,
+      items: short
+        ? data.items.filter((item) => record(item) && word.test(String(item.name)))
+        : data.items,
       // Without a total, only a full page suggests there may be another.
       morePages:
         total === undefined
@@ -380,7 +398,8 @@ export class PublicCatalog {
       if (
         !result.products.length &&
         fallbackQuery &&
-        fallbackQuery.trim().toLowerCase() !== base.query.trim().toLowerCase()
+        catalogSearchText(fallbackQuery).toLowerCase() !==
+          catalogSearchText(base.query).toLowerCase()
       ) {
         broadened = true;
         result = await this.batch(first(fallbackQuery), signal);
